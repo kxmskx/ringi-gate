@@ -103,7 +103,7 @@ Options:
   -h, --help                    Show this help
 
 Exit code: 0 for a completed run, 1 for a stopped run, 2 for invalid arguments
-or an error outside the runner.
+or outside a Git repository.
 `,
   verify: `Usage: ringi verify <runId> [--json]
 

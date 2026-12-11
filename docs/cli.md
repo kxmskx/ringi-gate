@@ -419,8 +419,8 @@ A resumed run continues the ledger of the run it resumes: its first line's
 ledger only documents the lineage; the gates and the review still run again.
 
 Exit codes are those of `scripts/agent-review-loop.mjs`: `0` for a completed run (`APPROVE`
-or `DRY_RUN_OK`), `1` for a stopped run, `2` for invalid arguments or an
-error outside the runner. When `ringi.config.mjs` is missing, cannot be
+or `DRY_RUN_OK`), `1` for a stopped run, `2` for invalid arguments or
+outside a Git repository. When `ringi.config.mjs` is missing, cannot be
 loaded or is invalid, the run stops before any agent process with
 `INVALID_CONFIGURATION` (exit code `1`), and when it or a module it imports
 is not committed, with `PROFILE_UNCOMMITTED` (exit code `1`): the diagnostic line

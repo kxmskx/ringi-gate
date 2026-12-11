@@ -11,6 +11,9 @@ is published by hand, without provenance; later versions are published by
   the latest 2.x release.
 - Headings inside fenced code blocks of a task file are no longer read as
   sections; the block stays part of the section it stands in (#6).
+- The CLI's last-resort `UNEXPECTED_ERROR` report and its stop before the
+  run carry `publicationApproved: false` and exit `1` (was `2` for an
+  error that is not an `AgentWorkflowError`) (#3, #56).
 
 ## 2.0.0 — 2026-11-04
 

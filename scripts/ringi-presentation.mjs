@@ -116,10 +116,11 @@ export function createPresentation({ presenter, hooks }) {
 }
 
 // The flow of both entry points from the parsed arguments to the exit code
-// (0 completed, 1 stopped, 2 an error outside the runner). runAgentReviewLoop
-// is the entry point's loop; loopOptions are the options only one entry
-// point passes (`ringi run`: projectProfile). setExitCode, when given, gets
-// the code of a stopped run (1 or 2) as soon as it is known, before the
+// (0 completed, 1 stopped; invalid arguments exit 2 in the entry points,
+// before this flow). runAgentReviewLoop is the entry point's loop;
+// loopOptions are the options only one entry point passes (`ringi run`:
+// projectProfile). setExitCode, when given, gets the code of a stopped
+// run (1) as soon as it is known, before the
 // hooks' flush and dispose (scripts/agent-review-loop.mjs: process.exitCode);
 // a completed run never calls it. The other parameters default to the
 // process and exist for tests.
@@ -215,6 +216,7 @@ export async function runWithPresentation({
             status: 'STOPPED',
             code: 'UNEXPECTED_ERROR',
             error: redactSensitive(message),
+            publicationApproved: false,
           };
     presentation.finish(report, report.reportPath, {
       afterFinish: !parsed.dryRun,
@@ -228,7 +230,7 @@ export async function runWithPresentation({
         `${formatErrorDiagnostic(report, redactSensitive, internal.profileLocale(profile))}\n`,
       );
     }
-    exitCode = error instanceof AgentWorkflowError ? 1 : 2;
+    exitCode = 1;
     // Before the hooks' flush and dispose, as the earlier entry point always
     // set process.exitCode.
     setExitCode?.(exitCode);

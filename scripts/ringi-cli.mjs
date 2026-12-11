@@ -310,11 +310,12 @@ function stopBeforeRun(error, args) {
     resume:
       (error instanceof AgentWorkflowError ? error.resume : undefined) ??
       'Fix ringi.config.mjs (see docs/profile.md); `ringi doctor` checks it. Then run the task again.',
+    publicationApproved: false,
   };
   if (args.includes('--json'))
     process.stdout.write(`${JSON.stringify(report)}\n`);
   process.stderr.write(`${formatErrorDiagnostic(report, redactSensitive)}\n`);
-  return error instanceof AgentWorkflowError ? 1 : 2;
+  return 1;
 }
 
 async function runCommand(args) {

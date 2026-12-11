@@ -425,7 +425,8 @@ loaded or is invalid, the run stops before any agent process with
 `INVALID_CONFIGURATION` (exit code `1`), and when it or a module it imports
 is not committed, with `PROFILE_UNCOMMITTED` (exit code `1`): the diagnostic line
 `code=… | stage=preflight | error=… | resume=…` on standard error, and with
-`--json` the stopped report on standard output. The same holds when
+`--json` the stopped report on standard output. The stopped report
+carries `publicationApproved: false`. The same holds when
 `GIT_DIR` or `GIT_WORK_TREE` is set. Outside a Git repository the exit code
 is `2`.
 

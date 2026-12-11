@@ -840,7 +840,10 @@ role's `provider`, its validated `output`, stored once, and its `execution`. The
 [profile.md](profile.md#report-fields).
 `--dry-run` performs the preflight and prints a plan with status `DRY_RUN_OK`
 without starting agents; this plan has no `publicationApproved` field.
-`--json` prints the final report to stdout.
+`--json` prints the final report to stdout. The two CLI stop reports that
+are not run reports — a stop before the run and the last-resort
+`UNEXPECTED_ERROR` report — also carry `publicationApproved: false` and
+exit `1` (see [contract.md](contract.md)).
 
 Exit codes of the CLI: `0` for a completed run, `1` for any stopped run,
 including `UNEXPECTED_ERROR`, `2` for invalid arguments or an error outside

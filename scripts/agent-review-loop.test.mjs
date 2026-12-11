@@ -3185,12 +3185,13 @@ test('schemaVersion: CLI fallback preserves JSON and exit codes', async () => {
       ],
       { encoding: 'utf8', shell: false, timeout: 10_000 },
     );
-    assert.equal(child.status, workflowError ? 1 : 2, child.stderr);
+    assert.equal(child.status, 1, child.stderr);
     assert.deepEqual(JSON.parse(child.stdout), {
       schemaVersion: 2,
       status: 'STOPPED',
       code: 'UNEXPECTED_ERROR',
       error: 'Synthetic unexpected error.',
+      publicationApproved: false,
     });
     assert.equal(child.stdout.trim().split('\n').length, 1);
     assert.equal(child.stderr, 'UNEXPECTED_ERROR: workflow\n');
@@ -3225,7 +3226,7 @@ async function agentReviewLoopEntryArguments({ loop, profile, args }) {
   ];
 }
 
-test('agent-review-loop.mjs: the hooks flush and dispose see process.exitCode 1 or 2 of a stopped run, and none of a completed one', async () => {
+test('agent-review-loop.mjs: the hooks flush and dispose see process.exitCode 1 of a stopped run, and none of a completed one', async () => {
   const profile = `
     import { PROFILE as BASE } from ${JSON.stringify(scriptModuleUrl('agent-review-profile.mjs'))};
     const seen = (method) => () => {
@@ -3239,7 +3240,7 @@ test('agent-review-loop.mjs: the hooks flush and dispose see process.exitCode 1 
   for (const [outcome, status, code] of [
     ['complete', 0, 'undefined'],
     ['workflow-error', 1, '1'],
-    ['error', 2, '2'],
+    ['error', 1, '1'],
   ]) {
     const loop = `
       import { AgentWorkflowError } from ${JSON.stringify(scriptModuleUrl('agent-review-loop-lib.mjs'))};
@@ -30812,6 +30813,9 @@ async function legacyRunWithPresentation({
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    // The reference carries the issue-#3 fallback contract
+    // (publicationApproved: false, exit 1), so the byte-for-byte comparison
+    // below stays about boundary mechanics, not the report contract.
     const report =
       error instanceof AgentWorkflowError && error.report
         ? error.report
@@ -30820,6 +30824,7 @@ async function legacyRunWithPresentation({
             status: 'STOPPED',
             code: 'UNEXPECTED_ERROR',
             error: redactSensitive(message),
+            publicationApproved: false,
           };
     void present('beforeFinish', report);
     dashboard.finish(report, report.reportPath);
@@ -30832,7 +30837,7 @@ async function legacyRunWithPresentation({
         `${formatErrorDiagnostic(report, redactSensitive, dashboard.state.locale)}\n`,
       );
     }
-    exitCode = error instanceof AgentWorkflowError ? 1 : 2;
+    exitCode = 1;
     setExitCode?.(exitCode);
   } finally {
     dashboard.dispose();
@@ -31257,7 +31262,7 @@ test('presentation boundary: a presenter that throws in every method changes nei
         createRunner: ({ output }) => ({ output, cancel() {} }),
         createPresenter: () => throwing,
       });
-      assert.equal(exitCode, { approve: 0, 'workflow-error': 1, error: 2 }[outcome]);
+      assert.equal(exitCode, { approve: 0, 'workflow-error': 1, error: 1 }[outcome]);
       const written = log.filter(([name]) => ['stdout', 'stderr'].includes(name));
       const report =
         outcome === 'error'
@@ -31266,6 +31271,7 @@ test('presentation boundary: a presenter that throws in every method changes nei
               status: 'STOPPED',
               code: 'UNEXPECTED_ERROR',
               error: redactSensitive('Synthetic unexpected token=presented-secret'),
+              publicationApproved: false,
             }
           : presentedReport(outcome);
       assert.deepEqual(written, [

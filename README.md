@@ -234,9 +234,7 @@ Trust boundaries:
   a profile can skip review only for classes limited to the docs path rule
   (see [docs/profile.md](docs/profile.md#taskclasses)).
 - **Human** reads the report. Run reports (`APPROVE` or `STOPPED`) carry
-  `publicationApproved: false`; the runner never sets it to `true` (the CLI's
-  last-resort error report omits the field; see
-  [docs/good-first-issues.md](docs/good-first-issues.md)).
+  `publicationApproved: false`; the runner never sets it to `true`.
 
 Details: [docs/architecture.md](docs/architecture.md).
 

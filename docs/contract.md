@@ -227,17 +227,17 @@ report: it has `schemaVersion` `2` and `status: 'DRY_RUN_OK'`, no
 `agents.independentReview`. Its other fields are outside the contract. The 1.x provider-specific names are gone; see
 [migration-2.0.md](migration-2.0.md).
 
-Two stop reports of the CLI are not run reports and have neither `runId`
-nor `publicationApproved`:
+Two stop reports of the CLI are not run reports. Neither has a `runId`,
+and both carry `publicationApproved: false` and exit `1`:
 
 - A stop before the run of `ringi run` (no run directory yet: the profile
   is missing, invalid or uncommitted, or `GIT_DIR` or `GIT_WORK_TREE` is
   set) has exactly `schemaVersion` (`2`), `status` (`STOPPED`), `code`,
-  `stage`, `error` and `resume`; with `--json` it is printed on standard
-  output.
+  `stage`, `error`, `resume` and `publicationApproved` (`false`); with
+  `--json` it is printed on standard output.
 - The last-resort error report (`UNEXPECTED_ERROR` when the runner itself
   fails without a report of its own) has `schemaVersion` (`2`), `status`
-  (`STOPPED`), `code` and `error`.
+  (`STOPPED`), `code`, `error` and `publicationApproved` (`false`).
 
 The round files (`round-<n>-*.json`), the diagnostic logs and the
 checkpoint file are outside the contract; the checkpoint is checked only by

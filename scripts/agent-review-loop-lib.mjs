@@ -3081,12 +3081,23 @@ function normalizeHeading(value) {
 }
 
 // Headings that match an alias of the task schema are stored under the
-// canonical section name.
+// canonical section name. Headings inside fenced code blocks (the same fence
+// rule as markdownHeadings) are not sections; the block stays part of the
+// section it stands in, and an unclosed block hides the rest of the file.
 function parseMarkdownSections(markdown, taskSchema) {
   const headings = [];
+  const lines = markdownLines(markdown);
+  let lineIndex = 0;
   const pattern = /^(#{2,6})\s+(.+?)\s*$/gm;
   let match;
   while ((match = pattern.exec(markdown))) {
+    while (lines[lineIndex + 1]?.start <= match.index) lineIndex += 1;
+    if (lines[lineIndex].fenced) {
+      // Resume right after the match start rather than after the match
+      // (defensive).
+      pattern.lastIndex = match.index + 1;
+      continue;
+    }
     const title = normalizeHeading(match[2]);
     const alias = Object.hasOwn(taskSchema.aliases, title);
     headings.push({
@@ -7858,12 +7869,20 @@ async function atomicWritePrivateFile(targetPath, content, stage) {
   }
 }
 
-function markdownHeadings(content) {
-  const headings = [];
+// Splits Markdown into lines and marks the ones that belong to a fenced code
+// block (``` or ~~~, indented by at most three spaces; the block closes on a
+// line with the same character, at least the same length and no info string).
+// The fence lines themselves count as fenced; an unclosed block runs to the
+// end of the content. `start` is the line's offset in `content`.
+function markdownLines(content) {
+  const lines = [];
   let fence;
-  for (const line of content.split(/\r?\n/)) {
-    const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+  let start = 0;
+  for (const text of content.split(/\r?\n/)) {
+    const fenceMatch = text.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    let fenced = false;
     if (fence) {
+      fenced = true;
       if (
         fenceMatch &&
         fenceMatch[1][0] === fence.character &&
@@ -7872,16 +7891,25 @@ function markdownHeadings(content) {
       ) {
         fence = undefined;
       }
-      continue;
-    }
-    if (fenceMatch) {
+    } else if (fenceMatch) {
+      fenced = true;
       fence = {
         character: fenceMatch[1][0],
         length: fenceMatch[1].length,
       };
-      continue;
     }
-    const heading = line.match(/^ {0,3}#{1,6}[\t ]+\S.*$/);
+    lines.push({ text, start, fenced });
+    start +=
+      text.length + (content.startsWith('\r\n', start + text.length) ? 2 : 1);
+  }
+  return lines;
+}
+
+function markdownHeadings(content) {
+  const headings = [];
+  for (const { text, fenced } of markdownLines(content)) {
+    if (fenced) continue;
+    const heading = text.match(/^ {0,3}#{1,6}[\t ]+\S.*$/);
     if (heading) headings.push(heading[0].trim());
   }
   return headings;

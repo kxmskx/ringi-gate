@@ -11691,6 +11691,37 @@ test('the parser keeps old tasks working and recognizes the optional read and wr
   assert.deepEqual(focused.checks, TEST_GATES.checkSets.base);
 });
 
+test('the parser skips headings inside fenced code blocks (#6)', () => {
+  const blocks = [
+    '```markdown',
+    '## Scope',
+    '## Cel',
+    '```',
+    '',
+    ' ~~~~',
+    '## Scope',
+    '~~~',
+    '```',
+    '## Scope',
+    '~~~~~',
+  ].join('\n');
+  const parsed = validateTaskMarkdown(
+    taskMarkdown.replace(
+      '## Kryteria akceptacji',
+      `${blocks}\n\n## Kryteria akceptacji`,
+    ),
+  );
+  assert.deepEqual(
+    Object.keys(parsed.sections),
+    Object.keys(validateTaskMarkdown(taskMarkdown).sections),
+  );
+  assert.equal(
+    parsed.sections.zakres,
+    `Wyłącznie plik \`implementation.txt\`.\n\n${blocks}`,
+  );
+  assert.equal(parsed.sections.cel, 'Dodać syntetyczny plik tekstowy.');
+});
+
 // Default task schema of a profile with locale 'pl' (canonical Polish names,
 // English aliases); byte-identical to the legacy default schema.
 const PL_DEFAULT_TASK_SCHEMA = deepFreeze({

@@ -739,7 +739,9 @@ runs of whitespace collapsed. The section names come from the profile's
 `taskSchema` (see [profile.md](profile.md#taskschema)). The default schema
 depends on the profile's `locale`: with `'en'` (the default) the English
 names below are canonical and the Polish names are aliases of the same
-sections; with `'pl'` it is the reverse.
+sections; with `'pl'` it is the reverse. Headings inside fenced code blocks
+(```` ``` ```` or `~~~`) are not sections: the block stays part of the
+section it stands in, and an unclosed block hides the rest of the file.
 
 | English name | Polish name | Required |
 | --- | --- | --- |

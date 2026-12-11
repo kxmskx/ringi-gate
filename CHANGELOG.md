@@ -9,6 +9,8 @@ is published by hand, without provenance; later versions are published by
 
 - `SECURITY.md` states the supported versions: security fixes only for
   the latest 2.x release.
+- Headings inside fenced code blocks of a task file are no longer read as
+  sections; the block stays part of the section it stands in (#6).
 
 ## 2.0.0 — 2026-11-04
 

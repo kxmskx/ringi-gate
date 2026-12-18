@@ -5,6 +5,11 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## Unreleased
+
+- A lone `\r` ends a line in a task file, as in CommonMark, so headings
+  and code fences after it are recognised (#60, #61).
+
 ## 2.0.1 — 2026-12-12
 
 - `SECURITY.md` states the supported versions: security fixes only for

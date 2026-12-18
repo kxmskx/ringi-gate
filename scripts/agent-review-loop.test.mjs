@@ -11723,6 +11723,28 @@ test('the parser skips headings inside fenced code blocks (#6)', () => {
   assert.equal(parsed.sections.cel, 'Dodać syntetyczny plik tekstowy.');
 });
 
+test('the parser treats a lone \\r as a line ending for headings and fences (#60)', () => {
+  const blocks = [
+    '```markdown',
+    '## Scope',
+    '## Cel',
+    '```',
+  ].join('\r');
+  const crMarkdown = taskMarkdown
+    .replace('## Kryteria akceptacji', `${blocks}\n\n## Kryteria akceptacji`)
+    .replace(/\r?\n/g, '\r');
+  const parsed = validateTaskMarkdown(crMarkdown);
+  assert.deepEqual(
+    Object.keys(parsed.sections),
+    Object.keys(validateTaskMarkdown(taskMarkdown).sections),
+  );
+  assert.equal(
+    parsed.sections.zakres,
+    `Wyłącznie plik \`implementation.txt\`.\r\r${blocks}`,
+  );
+  assert.equal(parsed.sections.cel, 'Dodać syntetyczny plik tekstowy.');
+});
+
 // Default task schema of a profile with locale 'pl' (canonical Polish names,
 // English aliases); byte-identical to the legacy default schema.
 const PL_DEFAULT_TASK_SCHEMA = deepFreeze({

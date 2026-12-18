@@ -7878,7 +7878,7 @@ function markdownLines(content) {
   const lines = [];
   let fence;
   let start = 0;
-  for (const text of content.split(/\r?\n/)) {
+  for (const text of content.split(/\r\n|\r|\n/)) {
     const fenceMatch = text.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     let fenced = false;
     if (fence) {

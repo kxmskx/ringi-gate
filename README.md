@@ -323,7 +323,10 @@ names were removed or renamed in 2.0; see
 nothing staged) through the gates and a single independent review without
 starting the writer, for a change written by hand or a second opinion; any
 finding stops the run for a human decision (see
-[docs/cli.md](docs/cli.md#review-only)).
+[docs/cli.md](docs/cli.md#review-only)). Under an agent host whose main
+chat sends subagents to do the work, the main chat can run the same check
+on a subagent's change before it accepts it; see
+[docs/agent-hosts.md](docs/agent-hosts.md).
 
 The earlier entry point still works:
 `node scripts/agent-review-loop.mjs path/to/task.md` runs on the repository

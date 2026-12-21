@@ -1,5 +1,6 @@
 // The ringi command: init, doctor, run, verify, sabotage
-// (scripts/ringi-sabotage.mjs) and ci (scripts/ringi-ci.mjs).
+// (scripts/ringi-sabotage.mjs), hook (scripts/ringi-hook.mjs) and ci
+// (scripts/ringi-ci.mjs).
 // `ringi run` is the runner of
 // scripts/agent-review-loop.mjs with two differences: the profile comes from
 // ringi.config.mjs at the root of the Git repository of the current
@@ -36,7 +37,8 @@ import {
   runDoctor,
 } from './ringi-doctor.mjs';
 import { CI_HELP, ciCommand } from './ringi-ci.mjs';
-import { runInit } from './ringi-init.mjs';
+import { HOOK_HELP, hookCommand, HOSTS } from './ringi-hook.mjs';
+import { runHostInit, runInit } from './ringi-init.mjs';
 import {
   DEFAULT_BUGS,
   MAX_BUGS,
@@ -54,6 +56,7 @@ Commands:
   run       Run the writer, the gates and the independent review on a task
   sabotage  Plant small bugs in a copy of the change and see if the gates catch them
   verify    Verify the evidence ledger of a run (read-only)
+  hook      Check a subagent's change; called by an agent host (Claude Code)
   ci        Choose the lane of a change and aggregate the required check in CI
 
 Options:
@@ -64,7 +67,7 @@ Run \`ringi <command> --help\` for the options of a command.
 `;
 
 export const COMMAND_HELP = {
-  init: `Usage: ringi init [--dry-run]
+  init: `Usage: ringi init [--host <host>] [--dry-run]
 
 Creates ringi.config.mjs (gates inferred from the scripts check, lint and test
 of package.json, plus git diff --check) and tasks/example-task.md in the root
@@ -72,9 +75,14 @@ of the current Git repository. Existing files are never overwritten;
 AGENTS.md and CLAUDE.md are never created. No Git command that changes state
 is run: commit ringi.config.mjs before ringi run.
 
+With --host it creates only the hook settings of the agent host for ringi hook
+(claude: .claude/settings.json). An existing settings file is not changed: the
+settings to add are printed.
+
 Options:
-  --dry-run   Print what would be created; write nothing
-  -h, --help  Show this help
+  --host <host>  Create the hook settings of an agent host: ${Object.keys(HOSTS).join(', ')}
+  --dry-run      Print what would be created; write nothing
+  -h, --help     Show this help
 `,
   doctor: `Usage: ringi doctor [--json]
 
@@ -132,6 +140,7 @@ Exit code: 0 when the ledger verifies, 1 at the first mismatch or when it is
 unverified, 2 for invalid arguments or outside a Git repository.
 `,
   sabotage: SABOTAGE_HELP,
+  hook: HOOK_HELP,
   ci: CI_HELP,
 };
 
@@ -178,6 +187,7 @@ export async function main(argv) {
   if (command === 'doctor') return doctorCommand(args);
   if (command === 'verify') return verifyCommand(args);
   if (command === 'sabotage') return sabotageCommand(args);
+  if (command === 'hook') return hookCommand(args);
   if (command === 'ci') return ciCommand(args);
   return runCommand(args);
 }
@@ -259,7 +269,18 @@ async function verifyCommand(args) {
 }
 
 async function initCommand(args) {
-  const unknown = args.find((argument) => argument !== '--dry-run');
+  const hostAt = args.indexOf('--host');
+  const hostId = hostAt === -1 ? undefined : (args[hostAt + 1] ?? '');
+  if (hostId !== undefined && !Object.hasOwn(HOSTS, hostId))
+    return usageError(
+      `--host must be one of: ${Object.keys(HOSTS).join(', ')}.`,
+      COMMAND_HELP.init,
+    );
+  const unknown = args.find(
+    (argument, index) =>
+      argument !== '--dry-run' &&
+      (hostAt === -1 || (index !== hostAt && index !== hostAt + 1)),
+  );
   if (unknown !== undefined)
     return usageError(
       `unknown option or argument ${JSON.stringify(unknown)} for init.`,
@@ -285,7 +306,11 @@ async function initCommand(args) {
     );
     return 1;
   }
-  const lines = await runInit({ root, dryRun: args.includes('--dry-run') });
+  const dryRun = args.includes('--dry-run');
+  const lines =
+    hostId === undefined
+      ? await runInit({ root, dryRun })
+      : await runHostInit({ root, dryRun, host: HOSTS[hostId] });
   write(process.stdout, lines.join('\n'));
   return 0;
 }

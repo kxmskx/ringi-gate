@@ -1,9 +1,10 @@
 // ringi init: creates ringi.config.mjs and tasks/example-task.md in the root
 // of the Git repository it runs in. It never overwrites a file (exclusive
 // create), never creates AGENTS.md or CLAUDE.md, runs no Git command that
-// changes state, installs nothing and starts no agent.
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+// changes state, installs nothing and starts no agent. With --host it creates
+// the hook settings of an agent host instead, with the same rules.
+import { access, constants, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { delimiter, dirname, join } from 'node:path';
 import { internal } from './agent-review-loop-lib.mjs';
 
 export const EXAMPLE_TASK_PATH = 'tasks/example-task.md';
@@ -207,6 +208,60 @@ export async function runInit({ root, dryRun }) {
   lines.push(
     'next     commit ringi.config.mjs before ringi run (ringi init commits nothing; doctor and run refuse an uncommitted profile)',
     'next     ringi doctor',
+  );
+  return lines;
+}
+
+async function onPath(name, environment = process.env) {
+  for (const directory of (environment.PATH ?? '').split(delimiter)) {
+    if (directory === '') continue;
+    if (
+      await access(join(directory, name), constants.X_OK).then(
+        () => true,
+        () => false,
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+// ringi init --host: the project settings that make an agent host call
+// ringi hook. A file that exists is never changed, its settings are printed.
+export async function runHostInit({ root, dryRun, host }) {
+  const { settingsPath } = host;
+  const content = `${JSON.stringify(host.settings(), null, 2)}\n`;
+  const absolute = join(root, settingsPath);
+  const directory = dirname(absolute);
+  const lines = dryRun ? ['ringi init --dry-run: nothing is written.'] : [];
+  const byHand = (reason) =>
+    lines.push(`skip     ${settingsPath}: ${reason}. Add these hooks by hand:`, '', content);
+  const isDirectory = async () => {
+    const metadata = await present(directory);
+    return metadata === undefined ? undefined : metadata.isDirectory();
+  };
+  if ((await isDirectory()) === false) byHand(`${dirname(settingsPath)} is not a directory`);
+  else if (await present(absolute)) byHand('already exists, not changed');
+  else if (dryRun) lines.push(`create   ${settingsPath}`);
+  else {
+    await mkdir(directory, { recursive: true });
+    if (!(await isDirectory())) byHand(`${dirname(settingsPath)} is not a directory`);
+    else
+      try {
+        await writeFile(absolute, content, { flag: 'wx' });
+        lines.push(`created  ${settingsPath}`);
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error;
+        byHand('already exists, not changed');
+      }
+  }
+  if (!(await onPath('ringi')))
+    lines.push(
+      'note     ringi is not on PATH: the hooks would fail, and the host would show no verdict at all.',
+    );
+  lines.push(
+    "next     add hosts: { checks: ['<check>'] } to ringi.config.mjs and commit it (docs/profile.md)",
+    `next     review ${settingsPath}; the hooks run ringi on this machine, and each review calls a model (docs/agent-hosts.md)`,
   );
   return lines;
 }

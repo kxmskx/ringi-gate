@@ -89,6 +89,7 @@ const IMPLEMENTER_EFFORTS = DEFAULT_IMPLEMENTER.allowedEfforts;
 import './ringi-cli.test.mjs';
 import './ringi-ci.test.mjs';
 import './ringi-ci-review.test.mjs';
+import './ringi-hook.test.mjs';
 import './ringi-package.test.mjs';
 import './ringi-sabotage.test.mjs';
 import {
@@ -1665,6 +1666,7 @@ async function commandStopCodes() {
     'ringi-ci-lanes.mjs',
     'ringi-ci-review.mjs',
     'ringi-sabotage.mjs',
+    'ringi-hook.mjs',
     'agent-review-loop.mjs',
     // The flow both entry points share (runWithPresentation).
     'ringi-presentation.mjs',
@@ -1687,10 +1689,15 @@ const CONTRACT_STOP_CODES_OUTSIDE_CORE = [
   'INVALID_CONFIGURATION',
   // ringi ci review: the file of the generated task.
   'INVALID_TASK_PATH',
+  // ringi hook: the directory of the generated task.
+  'PATH_ESCAPE',
   // ringi run, ringi doctor and ringi ci classify: the profile is not
   // committed.
   'PROFILE_UNCOMMITTED',
+  // ringi hook: its own time limit, a file it cannot fingerprint.
+  'TIMEOUT',
   'UNEXPECTED_ERROR',
+  'UNSUPPORTED_FILE_TYPE',
 ];
 
 test('contract: STOP codes are the codes of the core and the ringi command, each in docs/contract.md with its resumable flag', async () => {
@@ -1759,6 +1766,7 @@ test('contract: top-level profile keys', async () => {
     'ci',
     'createPresenters',
     'docsCandidatePolicy',
+    'hosts',
     'implementer',
     'locale',
     'prompts',
@@ -1931,6 +1939,7 @@ test('contract: CLI commands and options', async () => {
     '--full-jobs',
     '--head',
     '--help',
+    '--host',
     '--implementer-effort',
     '--implementer-model',
     '--json',
@@ -1964,12 +1973,12 @@ test('contract: CLI commands and options', async () => {
   const { COMMAND_HELP } = await import('./ringi-cli.mjs');
   assertSurfaceContract(
     Object.keys(COMMAND_HELP).sort(),
-    ['ci', 'doctor', 'init', 'run', 'sabotage', 'verify'],
+    ['ci', 'doctor', 'hook', 'init', 'run', 'sabotage', 'verify'],
     'ringi commands',
   );
   assertSurfaceContract(
     [...(await contractDocumentList('cli-commands'))].sort(),
-    ['ci', 'doctor', 'init', 'run', 'sabotage', 'verify'],
+    ['ci', 'doctor', 'hook', 'init', 'run', 'sabotage', 'verify'],
     'docs/contract.md commands',
   );
 });

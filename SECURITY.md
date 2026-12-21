@@ -175,7 +175,13 @@ on.
   runs the gates and the review again, so `APPROVE` after a resume requires
   passing fresh gates and, for a task class with review, a fresh review with
   no unresolved findings.
-  Without these options nothing is written in the state directory.
+  Without these options a run writes nothing in the state directory.
+- `ringi hook` keeps its own state there, in `hosts/` (directories `0700`,
+  files `0600`): fingerprints, the paths and content hashes of uncommitted
+  files, findings and verdicts, no key, no brief and no file content. It
+  is a convenience, not a security control: a subagent runs with the rights of
+  the user and can go around it (see
+  [agent-hosts.md](docs/agent-hosts.md#what-to-know-before-you-use-it)).
 - Every run with a run directory writes an append-only evidence ledger
   (`ledger.jsonl`, see [ledger.md](docs/ledger.md)): a SHA-256 hash chain of
   its phases, and an HMAC of each line when the checkpoint key exists. Only

@@ -254,7 +254,7 @@ Everything below "Later (after 2.0)" is a plan, not a feature. The
   if a project needs it (the key stays reserved). Part 1 is in 1.2.0.
 - Tests split into a generic part and synthetic example repositories
   (Node.js/pnpm first).
-- Agent hosts, part 2: review-only without a task file (brief from an
-  argument or stdin) and an example host hook, only if the recipe in
-  [docs/agent-hosts.md](docs/agent-hosts.md) shows friction. Part 1 is
-  that recipe (documentation only).
+- Agent hosts, part 2: hooks for Codex. Codex 0.178.0 encrypts the brief of a
+  subagent in its session file, so a hook cannot tell what the subagent was
+  asked to do. Part 1, the hooks for Claude Code (`ringi hook claude`), is
+  implemented; see [docs/agent-hosts.md](docs/agent-hosts.md).

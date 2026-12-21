@@ -119,8 +119,7 @@ Everything below "Later (after 2.0)" is a plan, not a feature. The
   `npm test` on Linux and macOS with Node.js 24;
   `.github/workflows/release.yml` publishes to npm with provenance on a
   `v*` tag, behind the `release` GitHub environment, through npm trusted
-  publishing, without an npm token, from the version after 0.1.0; it has
-  not run yet.
+  publishing, without an npm token, from the version after 0.1.0.
 - Release 0.1.0. `package.json` has version `0.1.0` and
   `"private": false`; version 0.1.0 is published by hand, without
   provenance.
@@ -251,5 +250,7 @@ Everything below "Later (after 2.0)" is a plan, not a feature. The
   if a project needs it (the key stays reserved). Part 1 is in 1.2.0.
 - Tests split into a generic part and synthetic example repositories
   (Node.js/pnpm first).
-- After the first publication: npm trusted publishing configured for the
-  package, so that `release.yml` publishes the versions after 0.1.0.
+- Agent hosts, part 2: review-only without a task file (brief from an
+  argument or stdin) and an example host hook, only if the recipe in
+  [docs/agent-hosts.md](docs/agent-hosts.md) shows friction. Part 1 is
+  that recipe (documentation only).

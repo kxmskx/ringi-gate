@@ -1,4 +1,5 @@
-// The ringi command: init, doctor, run, verify and ci (scripts/ringi-ci.mjs).
+// The ringi command: init, doctor, run, verify, sabotage
+// (scripts/ringi-sabotage.mjs) and ci (scripts/ringi-ci.mjs).
 // `ringi run` is the runner of
 // scripts/agent-review-loop.mjs with two differences: the profile comes from
 // ringi.config.mjs at the root of the Git repository of the current
@@ -36,17 +37,24 @@ import {
 } from './ringi-doctor.mjs';
 import { CI_HELP, ciCommand } from './ringi-ci.mjs';
 import { runInit } from './ringi-init.mjs';
+import {
+  DEFAULT_BUGS,
+  MAX_BUGS,
+  runSabotage,
+  SABOTAGE_HELP,
+} from './ringi-sabotage.mjs';
 
 const RUNNER_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const HELP = `Usage: ringi <command> [options]
 
 Commands:
-  init     Create ringi.config.mjs and tasks/example-task.md in the repository root
-  doctor   Check the repository and this machine before a run (read-only)
-  run      Run the writer, the gates and the independent review on a task
-  verify   Verify the evidence ledger of a run (read-only)
-  ci       Choose the lane of a change and aggregate the required check in CI
+  init      Create ringi.config.mjs and tasks/example-task.md in the repository root
+  doctor    Check the repository and this machine before a run (read-only)
+  run       Run the writer, the gates and the independent review on a task
+  sabotage  Plant small bugs in a copy of the change and see if the gates catch them
+  verify    Verify the evidence ledger of a run (read-only)
+  ci        Choose the lane of a change and aggregate the required check in CI
 
 Options:
   -h, --help     Show this help (or the help of a command)
@@ -123,6 +131,7 @@ Options:
 Exit code: 0 when the ledger verifies, 1 at the first mismatch or when it is
 unverified, 2 for invalid arguments or outside a Git repository.
 `,
+  sabotage: SABOTAGE_HELP,
   ci: CI_HELP,
 };
 
@@ -168,6 +177,7 @@ export async function main(argv) {
   if (command === 'init') return initCommand(args);
   if (command === 'doctor') return doctorCommand(args);
   if (command === 'verify') return verifyCommand(args);
+  if (command === 'sabotage') return sabotageCommand(args);
   if (command === 'ci') return ciCommand(args);
   return runCommand(args);
 }
@@ -295,6 +305,28 @@ async function doctorCommand(args) {
       : formatDoctorTable(result),
   );
   return result.status === 'fail' ? 1 : 0;
+}
+
+async function sabotageCommand(args) {
+  const wrong = (message) => usageError(message, COMMAND_HELP.sabotage);
+  const options = { max: DEFAULT_BUGS, dryRun: false, json: false };
+  const operands = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (argument === '--dry-run') options.dryRun = true;
+    else if (argument === '--json') options.json = true;
+    else if (argument === '--max') {
+      index += 1;
+      const value = args[index] ?? '';
+      if (!/^[1-9]\d?$/.test(value) || Number(value) > MAX_BUGS)
+        return wrong(`--max must be a whole number from 1 to ${MAX_BUGS}.`);
+      options.max = Number(value);
+    } else if (argument.startsWith('-'))
+      return wrong(`unknown option ${JSON.stringify(argument)} for sabotage.`);
+    else operands.push(argument);
+  }
+  if (operands.length !== 1) return wrong('sabotage takes exactly one task file.');
+  return runSabotage({ ...options, taskPath: operands[0] });
 }
 
 // A stop before the runner starts (profile not committed, not loadable or

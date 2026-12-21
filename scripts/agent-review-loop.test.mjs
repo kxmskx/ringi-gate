@@ -90,6 +90,7 @@ import './ringi-cli.test.mjs';
 import './ringi-ci.test.mjs';
 import './ringi-ci-review.test.mjs';
 import './ringi-package.test.mjs';
+import './ringi-sabotage.test.mjs';
 import {
   dashboardPhases,
   terminalOutcome,
@@ -1663,6 +1664,7 @@ async function commandStopCodes() {
     'ringi-ci.mjs',
     'ringi-ci-lanes.mjs',
     'ringi-ci-review.mjs',
+    'ringi-sabotage.mjs',
     'agent-review-loop.mjs',
     // The flow both entry points share (runWithPresentation).
     'ringi-presentation.mjs',
@@ -1933,6 +1935,7 @@ test('contract: CLI commands and options', async () => {
     '--implementer-model',
     '--json',
     '--lane',
+    '--max',
     '--needs',
     '--no-animation',
     '--out',
@@ -1961,12 +1964,12 @@ test('contract: CLI commands and options', async () => {
   const { COMMAND_HELP } = await import('./ringi-cli.mjs');
   assertSurfaceContract(
     Object.keys(COMMAND_HELP).sort(),
-    ['ci', 'doctor', 'init', 'run', 'verify'],
+    ['ci', 'doctor', 'init', 'run', 'sabotage', 'verify'],
     'ringi commands',
   );
   assertSurfaceContract(
     [...(await contractDocumentList('cli-commands'))].sort(),
-    ['ci', 'doctor', 'init', 'run', 'verify'],
+    ['ci', 'doctor', 'init', 'run', 'sabotage', 'verify'],
     'docs/contract.md commands',
   );
 });

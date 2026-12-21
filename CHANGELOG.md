@@ -5,6 +5,15 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## Unreleased
+
+- `ringi sabotage <task.md>`: plants small bugs in the changed lines of the
+  uncommitted changes, one at a time, in a temporary copy of the repository,
+  runs the gates of the task there and shows which bugs were caught and
+  which survived. No model and no agent CLI; the repository is not changed.
+  Options `--max`, `--dry-run` and `--json` (experimental shape). See
+  [docs/sabotage.md](docs/sabotage.md).
+
 ## 2.0.2 — 2026-12-21
 
 - A lone `\r` ends a line in a task file, as in CommonMark, so headings

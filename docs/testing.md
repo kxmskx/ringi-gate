@@ -109,7 +109,9 @@ file of the core. It imports `scripts/ringi-cli.test.mjs`, the tests of the
 synthetic repositories with stand-in agent CLIs that only answer
 `--version`; its `run --dry-run` test uses the real pnpm offline from the
 local Corepack cache. It also imports `scripts/ringi-package.test.mjs`, the
-tests of the npm package (see [Package tests](#package-tests)).
+tests of the npm package (see [Package tests](#package-tests)), and
+`scripts/ringi-sabotage.test.mjs`, the tests of `ringi sabotage`, which use
+the real pnpm offline on a synthetic workspace.
 
 The examples are checked separately and are not part of `npm test`:
 

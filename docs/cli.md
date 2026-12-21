@@ -2,13 +2,15 @@
 
 `ringi` runs Ringi Gate on the Git repository of the current directory, with
 the project profile from `ringi.config.mjs` at that repository's root. It has
-five commands:
+six commands:
 
 - `ringi init` prepares a project: a profile and a task template;
 - `ringi doctor` checks the repository and the machine before a run;
 - `ringi run <task.md> [options]` runs the writer, the gates and the
   independent review;
 - `ringi verify <runId>` verifies the evidence ledger of a run;
+- `ringi sabotage <task.md>` plants small bugs in a copy of the change and
+  shows which ones the gates catch;
 - `ringi ci classify|aggregate|review` chooses the lane of a change in CI,
   aggregates the required check and reviews a pull request with a model
   (see [ringi ci](#ringi-ci)).
@@ -496,6 +498,27 @@ Exit codes: `0` when the ledger verifies (`ok`), `1` at the first mismatch
 (also a missing ledger or report) or for `unverified`, `2` for invalid
 arguments (not exactly one run id, an unknown option) or outside a Git
 repository.
+
+## `ringi sabotage`
+
+```sh
+ringi sabotage <path/to/task.md> [--max <n>] [--dry-run] [--json]
+```
+
+Would the gates catch a bug in this change? The command plants small bugs in
+the changed lines of the uncommitted changes, one at a time, in a temporary
+copy of the repository, runs the gates of the task there and shows which
+bugs were caught and which survived. The repository itself is not changed.
+No agent CLI and no model. The kinds of bugs, the steps and the limits are
+in [sabotage.md](sabotage.md).
+
+- `--max <n>`: at most `n` bugs, 1 to 50 (default 10).
+- `--dry-run`: print the chosen bugs; make no copy and run no gate.
+- `--json`: print the result as JSON (experimental shape).
+
+Exit codes: `0` when the measurement is complete, also when bugs survived,
+`1` when there is no valid measurement (a STOP code), `2` for invalid
+arguments or outside a Git repository.
 
 ## `ringi ci`
 

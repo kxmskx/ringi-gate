@@ -50,6 +50,10 @@ The `ringi` command and its exit codes are described in [cli.md](cli.md).
   runner.
 - `verify`: [cli.md](cli.md#ringi-verify); `0` for `ok`, `1` for `fail` or
   `unverified`, `2` for invalid arguments or outside a Git repository.
+- `sabotage`: [cli.md](cli.md#ringi-sabotage); `0` when the measurement is
+  complete, also when planted bugs survived, `1` when there is no valid
+  measurement, `2` for invalid arguments or outside a Git repository. The
+  choice of the bugs is outside the contract.
 - `ci`: [ci.md](ci.md), subcommands `classify`, `aggregate` and `review`.
   `classify`: `0` when the diff is classified (either lane), `1` when it
   cannot be (a STOP code, never a lane), `2` for invalid arguments or
@@ -68,8 +72,11 @@ the same options and codes and the same report apart from
 - `--help`, `-h`: help, exit code `0`.
 - `--version`: `ringi (Ringi Gate) <version>`.
 - `--dry-run`: `init` writes nothing; `run` runs the preflight and prints
-  the plan.
-- `--json`: machine output of `doctor`, `run`, `verify` and `ci classify`.
+  the plan; `sabotage` prints the chosen bugs and runs no gate.
+- `--json`: machine output of `doctor`, `run`, `verify`, `sabotage` and
+  `ci classify`.
+- `--max`: `sabotage`, the largest number of planted bugs
+  ([cli.md](cli.md#ringi-sabotage)).
 - `--base`, `--head`: `ci classify` and `ci review`, the two commits of
   the diff (full SHAs).
 - `--checks`: `ci classify`, also print the lane's checks.
@@ -99,7 +106,9 @@ The standard output of `ringi run --json` is the report (below). The
 [cli.md](cli.md#ringi-verify)) is in the contract in the same way: fields
 are only added in 2.x; the check ids and the messages are outside the
 contract. `ringi ci classify --json` is described under
-[CI classification](#ci-classification). The terminal output without
+[CI classification](#ci-classification). The shape of
+`ringi sabotage --json` is `experimental` and outside the contract
+([sabotage.md](sabotage.md)). The terminal output without
 `--json` is presentation and outside the contract.
 
 ## Profile

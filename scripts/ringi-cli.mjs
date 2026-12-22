@@ -56,7 +56,7 @@ Commands:
   run       Run the writer, the gates and the independent review on a task
   sabotage  Plant small bugs in a copy of the change and see if the gates catch them
   verify    Verify the evidence ledger of a run (read-only)
-  hook      Check a subagent's change; called by an agent host (Claude Code)
+  hook      Check a change; called by an agent host (Claude Code, Codex)
   ci        Choose the lane of a change and aggregate the required check in CI
 
 Options:
@@ -76,8 +76,8 @@ AGENTS.md and CLAUDE.md are never created. No Git command that changes state
 is run: commit ringi.config.mjs before ringi run.
 
 With --host it creates only the hook settings of the agent host for ringi hook
-(claude: .claude/settings.json). An existing settings file is not changed: the
-settings to add are printed.
+(claude: .claude/settings.json, codex: .codex/hooks.json). An existing settings
+file is not changed: the settings to add are printed.
 
 Options:
   --host <host>  Create the hook settings of an agent host: ${Object.keys(HOSTS).join(', ')}

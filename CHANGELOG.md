@@ -5,7 +5,7 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
-## Unreleased
+## 2.1.0 — 2026-12-22
 
 - `ringi sabotage <task.md>`: plants small bugs in the changed lines of the
   uncommitted changes, one at a time, in a temporary copy of the repository,
@@ -21,6 +21,16 @@ is published by hand, without provenance; later versions are published by
   hook settings and never changes a file that exists. New optional profile key
   `hosts`. `ringi run` does not change. See
   [docs/agent-hosts.md](docs/agent-hosts.md).
+- `ringi hook codex`: Codex calls it when a turn of the main chat starts and
+  ends. When files changed, the gates and one independent review check every
+  uncommitted change, with the messages of the user as the task. The user gets
+  `APPROVE`, `NEEDS YOU` (after one correction round) or `NO VERDICT`, also with
+  the next message when a turn was interrupted, and `NOTHING TO CHECK` when no
+  uncommitted change is left. `ringi init --host codex`
+  creates `.codex/hooks.json` and never changes a file that exists; the hooks
+  must be trusted in Codex. Ringi keeps the messages in its private state
+  directory while the task needs them. See
+  [docs/agent-hosts.md](docs/agent-hosts.md#with-hooks-codex).
 
 ## 2.0.2 — 2026-12-21
 

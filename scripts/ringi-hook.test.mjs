@@ -1,6 +1,7 @@
 // Tests of ringi hook and ringi init --host: the event and transcript shapes
-// recorded from Claude Code 2.1.348, synthetic repositories, a stand-in
-// claude CLI or a stand-in review. No agent CLI, no model, no network.
+// recorded from Claude Code 2.1.348 and Codex 0.179.0, synthetic repositories,
+// a stand-in claude CLI or a stand-in review. No agent CLI, no model, no
+// network.
 // Imported by agent-review-loop.test.mjs.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -152,6 +153,22 @@ console.log(JSON.stringify({ type: 'result', is_error: false, structured_output:
       session_crons: [],
     }),
   };
+  // Codex: the same turn_id for every event of a turn.
+  const codexEvent = (name, turn, extra) => ({
+    session_id: SESSION,
+    turn_id: turn,
+    transcript_path: join(base, `rollout-${SESSION}.jsonl`),
+    cwd: project,
+    hook_event_name: name,
+    model: 'gpt-6.3-astra',
+    permission_mode: 'default',
+    ...extra,
+  });
+  const codex = {
+    prompt: (turn, prompt) => codexEvent('UserPromptSubmit', turn, { prompt }),
+    stop: (turn, { active = false, answer = 'Done.' } = {}) =>
+      codexEvent('Stop', turn, { stop_hook_active: active, last_assistant_message: answer }),
+  };
   return {
     base,
     project,
@@ -159,10 +176,11 @@ console.log(JSON.stringify({ type: 'result', is_error: false, structured_output:
     env,
     git,
     events,
+    codex,
     write: (content, directory = project) => writeFile(join(directory, 'value.txt'), content),
     // The command, as the host starts it.
-    hook(event) {
-      const child = spawnSync(process.execPath, [ringiBin, 'hook', 'claude'], {
+    hook(event, host = 'claude') {
+      const child = spawnSync(process.execPath, [ringiBin, 'hook', host], {
         cwd: project,
         env,
         input: typeof event === 'string' ? event : JSON.stringify(event),
@@ -173,8 +191,8 @@ console.log(JSON.stringify({ type: 'result', is_error: false, structured_output:
       return JSON.parse(child.stdout);
     },
     // The same in this process, with a stand-in review.
-    handle: (event, options) =>
-      handleHook({ host: HOSTS.claude, input: JSON.stringify(event), environment: env, ...options }),
+    handle: (event, { host = HOSTS.claude, ...options } = {}) =>
+      handleHook({ host, input: JSON.stringify(event), environment: env, ...options }),
     reviews: async () =>
       (await readFile(join(home, 'reviews.jsonl'), 'utf8').catch(() => ''))
         .split('\n')
@@ -421,6 +439,178 @@ test('ringi init --host: creates the hook settings, never changes a file that ex
     assert.match(init(), /^created {2}\.claude\/settings\.json$/m);
     const created = JSON.parse(await readFile(path, 'utf8'));
     assert.deepEqual(created, HOSTS.claude.settings());
+    await writeFile(path, '{ "mine": true }\n');
+    const output = init();
+    assert.match(output, /already exists, not changed/);
+    assert.ok(output.includes(JSON.stringify(created, null, 2)));
+    assert.equal(await readFile(path, 'utf8'), '{ "mine": true }\n');
+  } finally {
+    await fixture.remove();
+  }
+});
+
+test('ringi hook codex: a turn without a change is silent, a clean change is APPROVE, findings give one correction round and then NEEDS YOU', async () => {
+  const fixture = await createFixture({ install: true });
+  const { codex, write } = fixture;
+  const hook = (event) => fixture.hook(event, 'codex');
+  try {
+    assert.deepEqual(hook(codex.prompt('t1', 'What is the value?')), {});
+    assert.deepEqual(hook(codex.stop('t1')), {});
+    assert.equal((await fixture.reviews()).length, 0);
+
+    assert.deepEqual(hook(codex.prompt('t2', 'Write "two" in value.txt.')), {});
+    await write('two\n');
+    const approved = hook(codex.stop('t2'));
+    assert.match(approved.systemMessage, /^Ringi: APPROVE\n.*pnpm run test/);
+    assert.equal(approved.decision, undefined);
+    const [review] = await fixture.reviews();
+    assert.match(review.prompt, /Write \\"two\\" in value\.txt\./);
+    assert.equal(review.hook, '1');
+
+    assert.deepEqual(hook(codex.prompt('t3', 'Write "three" in value.txt.')), {});
+    await write('BUG 1\n');
+    const block = hook(codex.stop('t3'));
+    assert.equal(block.decision, 'block');
+    assert.match(block.reason, /one correction round[\s\S]*The value is a bug[\s\S]*do not guess: ask/);
+    await write('BUG 2\n');
+    const last = hook(codex.stop('t3', { active: true }));
+    assert.equal(last.decision, undefined);
+    assert.match(last.systemMessage, /^Ringi: NEEDS YOU\n[\s\S]*The value is a bug/);
+    assert.equal((await fixture.reviews()).length, 3);
+  } finally {
+    await fixture.remove();
+  }
+});
+
+test('ringi hook codex: NO VERDICT for invalid JSON, a commit in the turn, the time limit and an earlier turn without a verdict', async () => {
+  const fixture = await createFixture();
+  const { codex, write, git } = fixture;
+  const handle = (event, options) => fixture.handle(event, { host: HOSTS.codex, ...options });
+  try {
+    assert.match(
+      fixture.hook('{"hook_event_name":', 'codex').systemMessage,
+      /^Ringi: NO VERDICT \(INVALID_CONFIGURATION\)/,
+    );
+
+    await handle(codex.prompt('t1', 'Write "two".'));
+    await write('two\n');
+    git('commit', '--quiet', '-am', 'test: a commit in the turn');
+    assert.match(
+      (await handle(codex.stop('t1'))).systemMessage,
+      /^Ringi: NO VERDICT \(UNEXPECTED_GIT_MUTATION\)/,
+    );
+
+    await handle(codex.prompt('t2', 'Write "three".'));
+    await write('three\n');
+    const late = await handle(codex.stop('t2'), {
+      limits: { reviewMs: 60_000, answerMs: 3_000, shortMs: 60_000, cancelMs: 50 },
+      runReview: () => new Promise(() => {}),
+    });
+    assert.match(late.systemMessage, /^Ringi: NO VERDICT \(TIMEOUT\)/);
+    assert.equal(late.decision, undefined);
+
+    // Interrupted: no Stop. Reported once, with the next message.
+    assert.deepEqual(await handle(codex.prompt('t3', 'Write "four".')), {});
+    await write('four\n');
+    const next = await handle(codex.prompt('t4', 'What is the value?'));
+    assert.match(next.systemMessage, /^Ringi: NO VERDICT \(INTERRUPTED\)/);
+    assert.equal(next.decision, undefined);
+    assert.deepEqual(await handle(codex.stop('t4')), {});
+    assert.deepEqual(await handle(codex.prompt('t5', 'And now?')), {});
+  } finally {
+    await fixture.remove();
+  }
+});
+
+test('ringi hook codex: the task has the messages of the user and the answers before them, not the answer of the turn that ends', async () => {
+  const fixture = await createFixture();
+  const { project, codex, write, git } = fixture;
+  const handle = (event, options) => fixture.handle(event, { host: HOSTS.codex, ...options });
+  let task;
+  const runReview = async ({ repositoryRoot, taskPath }) => {
+    task = await readFile(join(repositoryRoot, taskPath), 'utf8');
+    return {
+      status: 'APPROVE',
+      runMode: 'review-only',
+      head: git('rev-parse', 'HEAD'),
+      task: { sha256: createHash('sha256').update(task).digest('hex') },
+    };
+  };
+  try {
+    await handle(codex.prompt('t1', 'The value should be two.'));
+    await handle(codex.stop('t1', { answer: 'I would write it in value.txt. Shall I?' }));
+    await handle(codex.prompt('t2', 'Yes, do it.'));
+    await write('two\n');
+    await handle(codex.prompt('t2', 'And add a note.'));
+    await writeFile(join(project, 'note.txt'), 'note\n');
+    assert.match(
+      (await handle(codex.stop('t2', { answer: 'All of it is correct.' }), { runReview })).systemMessage,
+      /^Ringi: APPROVE\n/,
+    );
+    assert.deepEqual(
+      [...task.matchAll(/^ {2}- (Message of the user|Text of the agent, not a requirement): (".*")$/gm)].map(
+        ([, from, value]) => [from, JSON.parse(value)],
+      ),
+      [
+        ['Message of the user', 'The value should be two.'],
+        ['Text of the agent, not a requirement', 'I would write it in value.txt. Shall I?'],
+        ['Message of the user', 'Yes, do it.'],
+        ['Message of the user', 'And add a note.'],
+      ],
+    );
+    assert.doesNotMatch(task, /All of it is correct/);
+
+    // A plan with a requirement while the files are changed, then a commit by
+    // hand: the turn of the plan stays in the task.
+    await handle(codex.prompt('t3', 'Now plan a list. It must be in Polish.'));
+    await handle(codex.stop('t3', { answer: 'I would write it in list.txt. Shall I?' }));
+    git('add', '-A');
+    git('commit', '--quiet', '-m', 'test: a commit of the user');
+    await handle(codex.prompt('t4', 'Yes, do the list.'));
+    await writeFile(join(project, 'list.txt'), 'list\n');
+    await handle(codex.stop('t4'), { runReview });
+    assert.deepEqual(
+      [...task.matchAll(/^ {2}- .*?: (".*")$/gm)].map(([, value]) => JSON.parse(value)),
+      ['Now plan a list. It must be in Polish.', 'I would write it in list.txt. Shall I?', 'Yes, do the list.'],
+    );
+  } finally {
+    await fixture.remove();
+  }
+});
+
+test('ringi hook: an uncommitted change from before that is written back to HEAD is NO VERDICT, for both hosts', async () => {
+  const fixture = await createFixture();
+  const { project, events, codex, handle, write } = fixture;
+  try {
+    for (const [host, start, stop] of [
+      [HOSTS.claude, await events.start('d1', 'Write a note.'), events.stop('d1')],
+      [HOSTS.codex, codex.prompt('t1', 'Write a note.'), codex.stop('t1')],
+    ]) {
+      await write('mine\n');
+      await handle(start, { host });
+      await write('one\n');
+      await writeFile(join(project, 'note.txt'), `${host.id}\n`);
+      assert.match(
+        (await handle(stop, { host })).systemMessage,
+        /^Ringi: NO VERDICT \(WORKING_TREE_CHANGED\)[\s\S]*"value\.txt"/,
+      );
+    }
+  } finally {
+    await fixture.remove();
+  }
+});
+
+test('ringi init --host codex: creates the hooks, says that they must be trusted, never changes a file that exists', async () => {
+  const fixture = await createFixture();
+  const { project, env } = fixture;
+  try {
+    const init = () => run(process.execPath, [ringiBin, 'init', '--host', 'codex'], project, env);
+    const path = join(project, '.codex', 'hooks.json');
+    const first = init();
+    assert.match(first, /^created {2}\.codex\/hooks\.json$/m);
+    assert.match(first, /\/hooks in the CLI, "Review hooks" in the app/);
+    const created = JSON.parse(await readFile(path, 'utf8'));
+    assert.deepEqual(created, HOSTS.codex.settings());
     await writeFile(path, '{ "mine": true }\n');
     const output = init();
     assert.match(output, /already exists, not changed/);

@@ -112,7 +112,7 @@ synthetic repositories with stand-in agent CLIs that only answer
 local Corepack cache. It also imports `scripts/ringi-package.test.mjs`, the
 tests of the npm package (see [Package tests](#package-tests)),
 `scripts/ringi-sabotage.test.mjs`, the tests of `ringi sabotage`, which use
-the real pnpm offline on a synthetic workspace,
+the real pnpm offline on a synthetic workspace and a stand-in reviewer,
 `scripts/ringi-npm.test.mjs`, the tests of npm projects and of the regression
 proof, which use the real npm offline on hand-written lockfiles, and
 `scripts/ringi-hook.test.mjs`, the tests of `ringi hook` and

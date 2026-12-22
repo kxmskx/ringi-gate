@@ -14,6 +14,12 @@ is published by hand, without provenance; later versions are published by
   copy and otherwise stops with the new code `REGRESSION_NOT_PROVEN`. New
   report field `regressionProof`. Nothing changes without the key. The hooks
   ignore it. See [docs/profile.md](docs/profile.md#regressionproof).
+- `ringi sabotage --review [<n>]`: at most `n` of the planted bugs that
+  survived the gates (default 3) go to the reviewer of the profile, one at a
+  time and without a hint, and the output shows which it found, with the number
+  of model calls and the cost and tokens that the agent CLI reports. Without
+  the option no model is called, as before. See
+  [docs/sabotage.md](docs/sabotage.md#--review-would-the-reviewer-find-them).
 - Projects that copy the runner's `scripts/` by a list of files need three
   more: `ringi-copy.mjs`, `ringi-proof.mjs` and `ringi-sabotage-mutations.mjs`.
 

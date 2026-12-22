@@ -343,8 +343,9 @@ Under another agent host the main chat runs the check itself. See
 `ringi sabotage path/to/task.md` answers another question: would the gates
 catch a bug in this change? It plants small bugs in the changed lines, one
 at a time, in a temporary copy of the repository, runs the gates of the task
-there and shows which bugs survived. No model is called and the repository
-is not changed (see [docs/sabotage.md](docs/sabotage.md)).
+there and shows which bugs survived. With `--review` some of these then go to
+the reviewer, to see which of them it finds. Without it no model is called.
+The repository is not changed (see [docs/sabotage.md](docs/sabotage.md)).
 
 The earlier entry point still works:
 `node scripts/agent-review-loop.mjs path/to/task.md` runs on the repository

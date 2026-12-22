@@ -1,8 +1,8 @@
 // ringi sabotage: would the gates of a task catch a bug in this change? It
 // plants small bugs (scripts/ringi-sabotage-mutations.mjs) in the changed
 // lines of the uncommitted candidate, one at a time, runs the task's gates
-// and reports which bugs they caught and which survived. No model, no agent
-// CLI. See docs/sabotage.md.
+// and reports which bugs they caught and which survived. Only --review calls a
+// model (scripts/ringi-sabotage-review.mjs). See docs/sabotage.md.
 //
 // Two rules come before everything else here:
 // - The repository is only read. The bugs are written in a copy of it in a
@@ -54,23 +54,31 @@ import {
   mutationLines,
   selectMutations,
 } from './ringi-sabotage-mutations.mjs';
+import { plannedReviews, reviewBugs, usageText } from './ringi-sabotage-review.mjs';
 
 export const DEFAULT_BUGS = 10;
 export const MAX_BUGS = 50;
+export const DEFAULT_REVIEWS = 3;
+export const MAX_REVIEWS = 10;
 
-export const SABOTAGE_HELP = `Usage: ringi sabotage <path/to/task.md> [--max <n>] [--dry-run] [--json]
+export const SABOTAGE_HELP = `Usage: ringi sabotage <path/to/task.md> [--max <n>] [--review [<n>]] [--dry-run] [--json]
 
 Would the gates catch a bug in this change? Plants small bugs in the changed
 lines of the uncommitted changes, one at a time, in a temporary copy of the
 repository, runs the gates of the task there and shows which bugs were caught
-and which survived. The repository itself is not changed. No model and no
-agent CLI. The gates run once per bug and twice without one.
+and which survived. The repository itself is not changed. The gates run once
+per bug and twice without one. Only --review calls a model.
 
 Options:
-  --max <n>   At most n bugs, 1 to ${MAX_BUGS} (default ${DEFAULT_BUGS})
-  --dry-run   Print the chosen bugs; make no copy and run no gate
-  --json      Print the result as JSON on stdout
-  -h, --help  Show this help
+  --max <n>       At most n bugs, 1 to ${MAX_BUGS} (default ${DEFAULT_BUGS})
+  --review [<n>]  Then give at most n of the bugs that survived, 1 to ${MAX_REVIEWS}
+                  (default ${DEFAULT_REVIEWS}), to the reviewer of the profile, one review per
+                  bug and one without a bug, and show which it found. The
+                  gates run before each review too
+  --dry-run       Print the chosen bugs; make no copy, run no gate and call no
+                  model
+  --json          Print the result as JSON on stdout
+  -h, --help      Show this help
 
 Exit code: 0 when the measurement is complete (also when bugs survived), 1
 when there is no valid measurement, 2 for invalid arguments or outside a Git
@@ -95,7 +103,7 @@ const printable = (value) =>
 const shortened = (text) =>
   text.length > MAX_LINE_WIDTH ? `${text.slice(0, MAX_LINE_WIDTH - 1)}…` : text;
 
-// options: { taskPath, max, dryRun, json }; the arguments are read in
+// options: { taskPath, max, review, dryRun, json }; the arguments are read in
 // ringi-cli.mjs. Returns the exit code.
 export async function runSabotage(options) {
   const { runner, git, last } = createCopyRunner();
@@ -258,9 +266,14 @@ async function planBugs({ git, root, profile, profileFiles, options, known }) {
       'See docs/sabotage.md for the kinds of bugs and the files that are left out.',
     );
   const bugs = selectMutations(places, options.max);
+  if (options.review)
+    note(
+      `--review: ${options.dryRun ? 'a run would call the reviewer' : 'the reviewer will be called'} at most ${plannedReviews(profile, task, Math.min(options.review, bugs.length)).most} times`,
+    );
   return {
     profile,
     task,
+    review: options.review,
     state,
     sources,
     bugs,
@@ -418,6 +431,18 @@ async function measure({ runner, git, last, root, plan }) {
         sources,
         bugs,
       });
+      if (plan.review)
+        outcome.reviews = await reviewBugs({
+          git,
+          copy,
+          profile,
+          task,
+          sources,
+          survivors: bugs.filter((_, index) => outcome.mutations[index].result === 'survived'),
+          max: plan.review,
+          environment: { ...process.env, PATH: path },
+          note: (text) => note(printable(text)),
+        });
       // The result is valid only for the repository that was measured.
       const changed = stateDifference(original, await readState(git, root, 'checks'));
       if (changed !== undefined)
@@ -431,12 +456,26 @@ async function measure({ runner, git, last, root, plan }) {
     },
   );
   const caught = results.mutations.filter(({ result }) => result === 'caught');
+  const reviewed = (bug) => {
+    const { review, finding } = results.reviews?.outcomes.get(bug) ?? {};
+    return {
+      ...(review ? { review } : {}),
+      ...(finding
+        ? {
+            finding: Object.fromEntries(
+              ['severity', 'location', 'anchor', 'impact'].map((key) => [key, printable(finding[key])]),
+            ),
+          }
+        : {}),
+    };
+  };
   return {
     ...report,
     baseline: results.baseline,
     mutations: report.mutations.map((mutation, index) => ({
       ...mutation,
       ...results.mutations[index],
+      ...reviewed(bugs[index]),
     })),
     summary: {
       ...report.summary,
@@ -451,6 +490,7 @@ async function measure({ runner, git, last, root, plan }) {
         };
       }),
     },
+    ...(results.reviews ? { review: results.reviews.summary } : {}),
   };
 }
 
@@ -539,7 +579,7 @@ async function plantBugs({ gate, checks, limits, copy, clean, sources, bugs }) {
   return { baseline: { beforeMs, afterMs }, mutations };
 }
 
-function formatReport({ status, mutations, summary }) {
+function formatReport({ status, mutations, summary, review }) {
   const count = (number, noun) => `${number} ${noun}${number === 1 ? '' : 's'}`;
   const list = (entries) =>
     entries.flatMap(({ file, line, kind, before, after }) => [
@@ -562,6 +602,26 @@ function formatReport({ status, mutations, summary }) {
       ...places,
     ].join('\n');
   const survived = mutations.filter(({ result }) => result === 'survived');
+  const formatReview = ({ found, missed, ...usage }) => {
+    if (found + missed === 0) return ['Review: no bug survived, so the reviewer was not called.'];
+    const overlooked = mutations.filter((entry) => entry.review === 'missed');
+    return [
+      `Review: the reviewer got ${found + missed} of the ${survived.length} that survived, one at a time`,
+      '',
+      `  ${found} found`,
+      ...mutations
+        .filter((entry) => entry.review === 'found')
+        .map(
+          ({ file, line, kind, finding }) =>
+            `    ${file}:${line}  ${kind}, ${finding.severity}: ${shortened(finding.impact)}`,
+        ),
+      `  ${missed} missed`,
+      '',
+      ...(overlooked.length > 0 ? ['Missed by the reviewer:', ...list(overlooked), ''] : []),
+      'An estimate from a few planted bugs, not a rate: another review can answer differently.',
+      `${usageText(usage)}.`,
+    ];
+  };
   const width = String(summary.planted).length;
   const row = (number, text) => `  ${String(number).padStart(width)} ${text}`;
   return [
@@ -578,5 +638,6 @@ function formatReport({ status, mutations, summary }) {
       ? ['Survived:', ...list(survived), '', 'A survivor is a missing test or a change that makes no difference.']
       : ['No planted bug survived. Other bugs are possible.']),
     ...places,
+    ...(review ? ['', ...formatReview(review)] : []),
   ].join('\n');
 }

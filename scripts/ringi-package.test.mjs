@@ -125,6 +125,7 @@ const REQUIRED_FILES = [
   'scripts/ringi-copy.mjs',
   'scripts/ringi-proof.mjs',
   'scripts/ringi-sabotage-mutations.mjs',
+  'scripts/ringi-sabotage-review.mjs',
   'scripts/messages/index.mjs',
   'scripts/messages/en.mjs',
   'scripts/messages/pl.mjs',

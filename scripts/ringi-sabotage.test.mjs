@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -17,7 +18,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { internal } from './agent-review-loop-lib.mjs';
@@ -100,7 +101,9 @@ function run(program, args, cwd, env) {
 
 // A workspace where the test of packages/api covers packages/core, with an
 // uncommitted change in packages/core. temporary is the TMPDIR of ringi.
-async function createWorkspace() {
+// reviewer: the body of a stand-in claude, which has the prompt, the reviewed
+// source, the number of earlier calls and answer(findings).
+async function createWorkspace({ reviewer } = {}) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'ringi-sabotage-')));
   const project = join(base, 'project');
   const temporary = join(base, 'temporary');
@@ -123,7 +126,10 @@ async function createWorkspace() {
       private: true,
       packageManager: `pnpm@${PNPM_VERSION}`,
       scripts: { test: 'pnpm -r run test' },
+      // A review needs the metadata of an installed dependency.
+      dependencies: { 'synthetic-dep': 'file:./synthetic-dep' },
     }),
+    'synthetic-dep/package.json': json({ name: 'synthetic-dep', version: '1.0.0' }),
     'packages/core/package.json': json({
       name: '@synthetic/core',
       version: '1.0.0',
@@ -171,6 +177,31 @@ async function createWorkspace() {
     NO_COLOR: '1',
   };
   delete env.FORCE_COLOR;
+  const reviews = join(base, 'reviews.jsonl');
+  if (reviewer) {
+    const bin = join(base, 'bin');
+    await mkdir(bin);
+    await writeFile(reviews, '');
+    await writeFile(
+      join(bin, 'claude'),
+      `#!${process.execPath}
+const { appendFileSync, readFileSync } = require('node:fs');
+if (process.argv[2] === '--version') { console.log('2.1.348 (Claude Code)'); process.exit(0); }
+const prompt = readFileSync(0, 'utf8');
+const source = readFileSync('packages/core/index.mjs', 'utf8');
+const log = ${JSON.stringify(reviews)};
+const calls = readFileSync(log, 'utf8').split('\\n').length - 1;
+appendFileSync(log, JSON.stringify({ prompt, cwd: process.cwd(), source }) + '\\n');
+const answer = (findings) => console.log(JSON.stringify({ type: 'result', is_error: false, total_cost_usd: 0.25,
+  usage: { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 50 },
+  structured_output: { verdict: findings.length ? 'REQUEST_CHANGES' : 'APPROVE', findings, checks: ['read the diff'], confirmedNoChanges: true } }));
+const finding = { severity: 'HIGH', file: 'packages/core/index.mjs', anchor: 'vip', category: 'wrong-boundary', location: 'line 7', impact: 'A total of exactly 1000 is refused.', recommendation: 'Compare with >=.' };
+${reviewer}
+`,
+    );
+    await chmod(join(bin, 'claude'), 0o755);
+    env.PATH = `${bin}${delimiter}${process.env.PATH}`;
+  }
   const git = (...args) =>
     run(
       'git',
@@ -194,18 +225,19 @@ async function createWorkspace() {
       '  return 10;',
       '}',
       '',
+      ...(reviewer ? ['export function vip(total) {', '  return total >= 1000;', '}', ''] : []),
     ].join('\n'),
   });
   // The index is out of date for this file: Git would like to refresh it.
   await utimes(join(project, 'AGENTS.md'), 1, 1);
-  const sabotage = () =>
-    spawnSync(process.execPath, [ringiBin, 'sabotage', 'tasks/example-task.md', '--json'], {
+  const sabotage = (...options) =>
+    spawnSync(process.execPath, [ringiBin, 'sabotage', ...options, 'tasks/example-task.md', '--json'], {
       cwd: project,
       env,
       encoding: 'utf8',
       shell: false,
     });
-  return { base, project, temporary, write, sabotage };
+  return { base, project, temporary, reviews, write, sabotage };
 }
 
 // Every entry of a directory, .git and node_modules included, with its
@@ -265,5 +297,77 @@ test('ringi sabotage: gates that fail on the clean copy give exit code 1 and no 
     assert.deepEqual(await readdir(temporary), []);
   } finally {
     await rm(base, { recursive: true, force: true });
+  }
+});
+
+// pnpm, started by the review as in ringi run, keeps a cache of Node.js here.
+const leftovers = async (temporary) =>
+  (await readdir(temporary)).filter((name) => name !== 'node-compile-cache');
+
+test('ringi sabotage --review: the reviewer finds one bug that survived and misses one, and nothing tells it about them', async () => {
+  const { base, project, temporary, reviews, sabotage } = await createWorkspace({
+    reviewer: "answer(source.includes('total > 1000') ? [finding] : []);",
+  });
+  try {
+    const before = await contents(project);
+    const child = sabotage('--review');
+    assert.equal(child.status, 0, child.stderr);
+    assert.match(child.stderr, /the reviewer is called 3 times \(at most 6\): once without a bug/);
+    const report = JSON.parse(child.stdout);
+    assert.deepEqual(
+      report.mutations.map(({ line, kind, result, review, finding }) => [
+        line, kind, result, review, finding?.location,
+      ]),
+      [
+        [2, 'guard', 'caught', undefined, undefined],
+        [2, 'boundary', 'survived', 'missed', undefined],
+        [7, 'boundary', 'survived', 'found', 'line 7'],
+      ],
+    );
+    assert.deepEqual(report.review, {
+      found: 1, missed: 1,
+      calls: 3, callsWithCost: 3, costUsd: 0.75, inputTokens: 3330, outputTokens: 150,
+    });
+    assert.deepEqual(await contents(project), before);
+    assert.deepEqual(await leftovers(temporary), []);
+
+    const calls = (await readFile(reviews, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+    assert.equal(new Set(calls.map(({ source }) => source)).size, 3);
+    assert.equal(new Set(calls.map(({ prompt }) => prompt)).size, 1);
+    for (const { prompt, cwd } of calls)
+      assert.doesNotMatch(`${prompt}\n${cwd.slice(temporary.length)}`, /sabotage|planted|mutation|survive/i);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('ringi sabotage --review: a finding that is there without the bug is not found; a reviewer that fails stops the measurement', async () => {
+  for (const [reviewer, check] of [
+    [
+      'answer([finding]);',
+      ({ status, stderr }, report) => {
+        assert.equal(status, 0, stderr);
+        assert.deepEqual([report.review.found, report.review.missed], [0, 2]);
+      },
+    ],
+    [
+      'if (calls === 1) process.exit(1);\nanswer([]);',
+      ({ status, stderr }, report) => {
+        assert.equal(status, 1, stderr);
+        assert.deepEqual([report.status, report.code], ['STOPPED', 'REVIEWER_PROCESS_FAILED']);
+        for (const field of ['mutations', 'review'])
+          assert.equal(Object.hasOwn(report, field), false, field);
+        assert.match(stderr, /used until the stop: 2 model calls, 0\.25 USD \(reported for 1 of them\)/);
+      },
+    ],
+  ]) {
+    const { base, temporary, sabotage } = await createWorkspace({ reviewer });
+    try {
+      const child = sabotage('--review', '2');
+      check(child, JSON.parse(child.stdout));
+      assert.deepEqual(await leftovers(temporary), []);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   }
 });

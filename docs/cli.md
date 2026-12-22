@@ -519,18 +519,23 @@ repository.
 ## `ringi sabotage`
 
 ```sh
-ringi sabotage <path/to/task.md> [--max <n>] [--dry-run] [--json]
+ringi sabotage <path/to/task.md> [--max <n>] [--review [<n>]] [--dry-run] [--json]
 ```
 
 Would the gates catch a bug in this change? The command plants small bugs in
 the changed lines of the uncommitted changes, one at a time, in a temporary
 copy of the repository, runs the gates of the task there and shows which
 bugs were caught and which survived. The repository itself is not changed.
-No agent CLI and no model. The kinds of bugs, the steps and the limits are
+Only `--review` starts an agent CLI and calls a model. The kinds of bugs, the steps and the limits are
 in [sabotage.md](sabotage.md).
 
 - `--max <n>`: at most `n` bugs, 1 to 50 (default 10).
-- `--dry-run`: print the chosen bugs; make no copy and run no gate.
+- `--review [<n>]`: then give at most `n` of the bugs that survived, 1 to 10
+  (default 3), to the reviewer of the profile, and show which it found: one
+  model call without a bug and one per bug, for each review lane. See
+  [sabotage.md](sabotage.md#--review-would-the-reviewer-find-them).
+- `--dry-run`: print the chosen bugs; make no copy, run no gate and call no
+  model.
 - `--json`: print the result as JSON (experimental shape).
 
 Exit codes: `0` when the measurement is complete, also when bugs survived,

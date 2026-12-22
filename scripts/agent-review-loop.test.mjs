@@ -1674,6 +1674,7 @@ async function commandStopCodes() {
     'ringi-ci-lanes.mjs',
     'ringi-ci-review.mjs',
     'ringi-sabotage.mjs',
+    'ringi-sabotage-review.mjs',
     'ringi-hook.mjs',
     'agent-review-loop.mjs',
     // The flow both entry points share (runWithPresentation).
@@ -1962,6 +1963,7 @@ test('contract: CLI commands and options', async () => {
     '--no-animation',
     '--out',
     '--resume',
+    '--review',
     '--review-job',
     '--review-only',
     '--review-profile',

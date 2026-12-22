@@ -82,13 +82,17 @@ the same options and codes and the same report apart from
 - `--help`, `-h`: help, exit code `0`.
 - `--version`: `ringi (Ringi Gate) <version>`.
 - `--dry-run`: `init` writes nothing; `run` runs the preflight and prints
-  the plan; `sabotage` prints the chosen bugs and runs no gate.
+  the plan; `sabotage` prints the chosen bugs, runs no gate and calls no
+  model.
 - `--json`: machine output of `doctor`, `run`, `verify`, `sabotage` and
   `ci classify`.
 - `--host`: `init`, the agent host whose hook settings are created
   ([cli.md](cli.md#ringi-init)).
 - `--max`: `sabotage`, the largest number of planted bugs
   ([cli.md](cli.md#ringi-sabotage)).
+- `--review`: `sabotage`, the bugs that survived also go to the reviewer; an
+  optional number limits them ([cli.md](cli.md#ringi-sabotage)). Without it
+  `sabotage` calls no model. What counts as found is outside the contract.
 - `--base`, `--head`: `ci classify` and `ci review`, the two commits of
   the diff (full SHAs).
 - `--checks`: `ci classify`, also print the lane's checks.

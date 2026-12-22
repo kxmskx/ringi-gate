@@ -1,7 +1,7 @@
 # `ringi sabotage`
 
 ```sh
-ringi sabotage <path/to/task.md> [--max <n>] [--dry-run] [--json]
+ringi sabotage <path/to/task.md> [--max <n>] [--review [<n>]] [--dry-run] [--json]
 ```
 
 Green gates say that nothing failed. They do not say that anything would
@@ -9,8 +9,10 @@ fail if the change were wrong. `ringi sabotage` asks that question: it
 plants small bugs in the changed lines, one at a time, runs the gates of
 the task and shows which bugs they caught and which survived.
 
-It works in a temporary copy: the repository itself is not changed. It
-starts no agent CLI and calls no model.
+It works in a temporary copy: the repository itself is not changed. Without
+`--review` it starts no agent CLI and calls no model. With
+[`--review`](#--review-would-the-reviewer-find-them) the reviewer of the
+profile then gets some of the bugs that survived.
 
 ## Example
 
@@ -59,7 +61,7 @@ run, the estimated time are on standard error.
   all of them are copied.
 
 `--max` limits the number of bugs (1 to 50, default 10). `--dry-run` prints
-the chosen bugs and makes no copy and runs no gate.
+the chosen bugs, makes no copy, runs no gate and calls no model.
 
 ## The bugs
 
@@ -137,6 +139,66 @@ with exit code 0. When it does the latter in 3 runs, none of them paused, the
 bug counts as caught by timeout. Otherwise, without a verdict in 3 runs, the
 measurement stops (`PROCESS_FAILED`).
 
+## `--review`: would the reviewer find them?
+
+`APPROVE` says that the reviewer found nothing. With `--review` you see
+whether it finds something that is there: after the measurement above, at
+most `n` of the bugs that survived (1 to 10, default 3, the same choice every
+time) go to the reviewer of the profile, one at a time.
+
+```sh
+ringi sabotage tasks/shipping.md --review 2
+```
+
+1. The copy is reviewed without a bug.
+2. For each bug: the bug is written in the copy, the copy is reviewed, and the
+   file gets its original bytes back.
+
+Each review is a new `ringi run --review-only` of the task on the copy: the
+same preflight, gates, prompt, read-only snapshot, isolation, lanes,
+[routing](profile.md#routing) and fallback. The reviewer is not told that a
+bug was planted, and the report of a review is removed before the next one
+starts. When no bug survived, no model is called.
+
+A bug is `found` when a finding of its review points at its place and no
+finding of the review without a bug does. Otherwise it is `missed`. A finding
+points at the place when all of this holds:
+
+- its severity is `BLOCKER`, `HIGH` or `MEDIUM`;
+- its file is the file of the bug;
+- its `location` names a line, or a range of at most 20 lines, that is at most
+  3 lines away from the bug. When the location names no line, its `anchor`
+  must contain the name of the function, method or class around the bug.
+
+A reviewer that does not start, fails, runs out of time or gives an invalid
+answer, and a gate that is red in one of the reviews, stop the measurement
+with exit code `1`. They never count as `found` or `missed`.
+
+**Cost.** Before the copy is made, standard error shows the largest possible
+number of model calls, with `--dry-run` too; before the first review it shows
+the number for the bugs that survived. It is one review more than there are
+bugs, times the [review lanes](profile.md#reviewlanes); the largest number
+also counts the fallback attempts and a routing that escalates. The gates run
+once more for every review. At the end you see the calls, and the cost and the
+tokens as the agent CLI reports them (input tokens include the cached ones),
+or `not reported`. After a stop, standard error shows what was used until
+then.
+
+**What the result says.** It is an estimate from a few planted bugs, not a
+rate:
+
+- A reviewer can answer differently the next time. The one review without a
+  bug does not show how much its answers vary.
+- `found` can be another problem near the bug, or a right place with a wrong
+  reason. The output shows the impact of the finding: read it.
+- `missed` can be a bug that makes no difference to the program, so that there
+  was nothing to report, or one that the reviewer described at another place,
+  for example at its caller. It is also a place that the review without a bug
+  already criticized.
+- A gate that only routing adds runs in the reviews but not before them. When
+  it catches a bug that survived the others, the measurement stops
+  (`CHECK_FAILED`).
+
 ## Limits
 
 - **A survivor is not always a gap.** Some of the planted changes make no
@@ -178,8 +240,13 @@ partial result. `2`: invalid arguments or outside a Git repository.
 `--dry-run`), `mutations[]` (`file`, `line`, `kind`, `before`, `after`,
 `result`, and for a caught bug `gate` and `reason`: `failed` or `timeout`)
 and `summary` (`places`, `files`, `unreadable`, `planted`, `caught`,
-`survived`, `gates[]`). A stopped measurement has `code`, `stage`, `error`
-and `resume` instead of `baseline`, `mutations` and `summary`. This shape is
+`survived`, `gates[]`). With `--review`, each bug that went to the reviewer
+also has `review` (`found` or `missed`) and, when it was found, `finding`
+(`severity`, `location`, `anchor`, `impact`), and the object has `review`
+(`found`, `missed`, `calls`, `callsWithCost`, `costUsd`, `inputTokens`,
+`outputTokens`; the last three are `null` when no call reported them). A
+stopped measurement has `code`, `stage`, `error` and `resume` instead of
+`baseline`, `mutations`, `summary` and `review`. This shape is
 experimental and outside the [contract](contract.md).
 
 Text from the repository is shown without control characters and with

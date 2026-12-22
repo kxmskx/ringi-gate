@@ -5,7 +5,7 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
-## Unreleased
+## 2.1.0 — 2026-12-22
 
 - `ringi sabotage <task.md>`: plants small bugs in the changed lines of the
   uncommitted changes, one at a time, in a temporary copy of the repository,

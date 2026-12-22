@@ -215,6 +215,8 @@ export default Object.freeze({
     'package-lock.json is not a valid lockfile of version 2 or 3.',
   'deps.npmLockMismatch':
     'The installed dependencies are not the ones of package-lock.json (first difference: {path}).',
+  'deps.npmVersionOnDisk':
+    'The package in {path} is missing or has another version than the one npm recorded.',
   'deps.npmTreeUnverifiable':
     'Cannot check node_modules with npm ls',
   'deps.npmTreeInvalid':
@@ -232,14 +234,19 @@ export default Object.freeze({
     'npm-shrinkwrap.json is not supported. Use package-lock.json.',
   'npm.versionUnreadable':
     'Cannot read the npm version',
+  'npm.versionInvalid': 'npm on PATH does not give an exact version, but {actual}.',
   'npm.versionMismatch':
     'npm on PATH has version {actual}, expected {expected}.',
   'npm.settingsUnreadable':
     'Cannot read the npm settings of the project',
   'npm.workspaceSetting':
     'npm would run the scripts of another package here: .npmrc sets workspace, or the repository is a workspace of a project above it. Remove that setting ({detail}).',
+  'npm.globalConfigSetting':
+    '.npmrc sets globalconfig. The file it names could change what a gate runs without Ringi seeing it. Move its settings to .npmrc.',
   'npm.workspaceUnreadable':
     'npm cannot read the workspace of the check {check} ({detail}).',
+  'npm.ignoredScript':
+    '.npmrc sets ignore-scripts, so npm would leave out the script {script} of the check {check}. Call it in the script of the check itself, or remove that setting.',
   'npm.emptyScript':
     'The script of the check {check} is empty, so it would pass without checking anything.',
 

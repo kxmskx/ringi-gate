@@ -284,8 +284,8 @@ recognized in both languages, whatever the locale.
 uses: `pnpm@<exact version>` or `npm@<exact version>`. A hash after the npm
 version is refused, because Ringi would not check it. Without the field, a
 project is an npm project when it has `package-lock.json` and no
-`pnpm-lock.yaml`, `yarn.lock` or `bun.lock`; more than one lockfile stops with
-`INVALID_PACKAGE_MANAGER`. `npm-shrinkwrap.json` is not supported.
+`pnpm-lock.yaml`, `yarn.lock`, `bun.lock` or `bun.lockb`; more than one lockfile
+stops with `INVALID_PACKAGE_MANAGER`. `npm-shrinkwrap.json` is not supported.
 
 ```js
 checks: {
@@ -303,18 +303,30 @@ checks: {
 - Every gate runs with the package manager of the project or with `git`; a
   `pnpm` check in an npm project, or the other way round, stops the run before
   any model (`INVALID_CONFIGURATION`).
-- Ringi sets `if-present`, `ignore-scripts`, `usage`, `workspaces`, `global`
-  and `location` for every npm it starts, so that `.npmrc` cannot make a gate
-  pass without running its script. `workspace` in `.npmrc`, and a gate whose
-  script is empty, stop with `INVALID_CONFIGURATION`. `script-shell` and
-  `node-options` stay as the project sets them.
+- Ringi sets `if-present`, `usage`, `workspaces`, `global` and `location` for
+  every npm it starts, so that `.npmrc` cannot make a gate pass without running
+  its script. `workspace` in `.npmrc`, and a gate whose script is empty, stop
+  with `INVALID_CONFIGURATION`. `script-shell` and `node-options` stay as the
+  project sets them.
+- `ignore-scripts` stays as the project sets it, also for an npm that a gate
+  itself starts, so Ringi never turns on install scripts that the project
+  turned off. npm then also leaves out `pre` and `post` scripts: a gate that
+  has one stops with `INVALID_CONFIGURATION`. The `pre` and `post` scripts of
+  scripts that a gate calls (`npm run` inside a script) are left out by npm
+  without a message.
+- The global npm configuration of the machine is not read. `globalconfig` in
+  `.npmrc` stops with `INVALID_CONFIGURATION`: npm lets it win over the
+  environment, and Ringi would not see a change of the file it names.
 - Dependencies must be installed with `npm ci`. Before the first round Ringi
   compares `node_modules/.package-lock.json` with `package-lock.json` (only an
-  optional package may be missing), the dependencies in every `package.json`
-  with the lockfile, and runs `npm ls` and `npm ci --dry-run`, both offline.
+  optional package may be missing), the version of every installed package on
+  disk with that record, the dependencies in every `package.json` with the
+  lockfile, and runs `npm ls --all` and `npm ci --dry-run`, both offline.
   The lockfile must have version 2 or 3 and must not be ignored by Git.
 - Known limits: a file changed by hand inside an installed package is not
-  detected. A project that needs `legacy-peer-deps` can fail the check of
+  detected, only another version. The two npm commands take about 2 seconds each
+  for 1,500 packages, but 20 seconds and more for 4,000 (`npm ci` has the same
+  cost); after 5 minutes each stops the run with `TIMEOUT`. A project that needs `legacy-peer-deps` can fail the check of
   `npm ls`, which then stops the run. `install-strategy=linked` is not
   supported.
 

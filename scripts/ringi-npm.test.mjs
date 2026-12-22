@@ -88,8 +88,9 @@ function projectFiles() {
 }
 
 // change({ manifest, lock, installed, files }) edits the project before it is
-// written and committed on a working branch.
-async function createProject(t, change = () => {}, { writes = 'two', attempts = [] } = {}) {
+// written and committed on a working branch. otherNpm: the writer replaces npm
+// on PATH by one with another version.
+async function createProject(t, change = () => {}, { writes = 'two', attempts = [], otherNpm = false } = {}) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'ringi-npm-test-')));
   t.after(() => rm(base, { recursive: true, force: true }));
   const project = join(base, 'project');
@@ -121,17 +122,21 @@ async function createProject(t, change = () => {}, { writes = 'two', attempts = 
     join(bin, 'claude'),
     `#!${process.execPath}
 const { spawnSync } = require('node:child_process');
-const { readFileSync, writeFileSync } = require('node:fs');
+const { readFileSync, unlinkSync, writeFileSync } = require('node:fs');
 if (process.argv[2] === '--version') { console.log('2.1.348 (Claude Code)'); process.exit(0); }
 const prompt = readFileSync(0, 'utf8');
 let output = { verdict: 'APPROVE', findings: [], checks: ['read the diff'], confirmedNoChanges: true };
 if (process.argv.includes('Read,Glob,Grep,Edit,Write,Bash')) {
   writeFileSync('value.txt', ${JSON.stringify(`${writes}\n`)});
   const codes = ${JSON.stringify(attempts)}.map(([program, ...args]) => {
-    const child = spawnSync(program, args, { encoding: 'utf8', env: { ...process.env, NPM_CONFIG_IF_PRESENT: 'true', 'npm_config_ignore-scripts': 'true' } });
+    const child = spawnSync(program, args, { encoding: 'utf8', env: { ...process.env, NPM_CONFIG_IF_PRESENT: 'true', 'npm_config_usage': 'true' } });
     return [[program, ...args].join(' '), child.status];
   });
   writeFileSync(${JSON.stringify(log)}, JSON.stringify({ prompt, codes }));
+  if (${otherNpm}) {
+    unlinkSync(${JSON.stringify(join(bin, 'npm'))});
+    writeFileSync(${JSON.stringify(join(bin, 'npm'))}, '#!/bin/sh\\necho 1.2.3\\n', { mode: 0o755 });
+  }
   output = { status: 'COMPLETED', changes: ['value.txt'], checks: [], deferred: [], summary: 'Changed the value.', findingResponses: [] };
 }
 console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', session_id: '1e99e819-3806-43e7-9309-14f57d3e0d05', structured_output: output }));
@@ -200,7 +205,7 @@ async function table(t, rows) {
   );
 }
 
-test('npm: ringi run passes a good change and stops on a red gate, without pnpm and Corepack; the guard of the writer allows only the gates', async (t) => {
+test('npm: ringi run passes a good change and stops on a red gate and on another npm version, without pnpm and Corepack; the guard of the writer allows only the gates', async (t) => {
   const allowed = [['npm', 'test'], ['npm', 'run', 'test'], ['npm', '--version']];
   const refused = [
     ['npm', 'install'],
@@ -220,11 +225,12 @@ test('npm: ringi run passes a good change and stops on a red gate, without pnpm 
   const named = (parts) => {
     parts.files[TASK] = parts.files[TASK].replace('- `git', '- `npm test`\n- `git');
   };
-  const [good, bad] = await Promise.all([
+  const [good, bad, changed] = await Promise.all([
     createProject(t, named, { attempts: [...allowed, ...refused] }),
     createProject(t, named, { writes: 'BUG', attempts: [['npm', 'test']] }),
+    createProject(t, named, { otherNpm: true }),
   ]);
-  const [approved, red] = await Promise.all([good.report(), bad.report()]);
+  const [approved, red, other] = await Promise.all([good, bad, changed].map((project) => project.report()));
   assert.equal(approved.status, 'APPROVE', approved.error);
   assert.deepEqual(approved.npm, { required: `npm@${NPM_VERSION}`, version: NPM_VERSION });
   assert.deepEqual(approved.quality.effectiveGates, ['npm test', 'git diff --check']);
@@ -237,10 +243,11 @@ test('npm: ringi run passes a good change and stops on a red gate, without pnpm 
   assert.doesNotMatch(prompt, /pinned pnpm/);
   assert.equal(red.code, 'CHECK_FAILED', red.error);
   assert.deepEqual((await bad.writerLog()).codes, [['npm test', 1]]);
+  assert.equal(other.code, 'NPM_VERSION_MISMATCH', other.error);
 });
 
 test('npm: settings in .npmrc and empty scripts never make a gate green that checked nothing', async (t) => {
-  const npmrc = 'if-present=true\nworkspaces=true\nusage=true\nignore-scripts=true\n';
+  const npmrc = 'if-present=true\nworkspaces=true\nusage=true\n';
   const workspace = (parts) => {
     parts.files['.npmrc'] = npmrc;
     parts.manifest.workspaces = ['packages/*'];
@@ -276,6 +283,16 @@ test('npm: settings in .npmrc and empty scripts never make a gate green that che
     }),
     table(t, [
       ['workspace in .npmrc', 'INVALID_CONFIGURATION', (parts) => (parts.files['.npmrc'] = 'workspace=a\n'), /workspace/],
+      ['globalconfig in .npmrc', 'INVALID_CONFIGURATION', (parts) => (parts.files['.npmrc'] = 'globalconfig=./npmrc\n'), /globalconfig/],
+      ['pre script and ignore-scripts', 'INVALID_CONFIGURATION', (parts) => (parts.files['.npmrc'] = 'ignore-scripts=true\n'), /script pretest/],
+      [
+        'ignore-scripts without a pre script',
+        'DRY_RUN_OK',
+        (parts) => {
+          parts.files['.npmrc'] = 'ignore-scripts=true\n';
+          delete parts.manifest.scripts.pretest;
+        },
+      ],
       ['empty script', 'INVALID_CONFIGURATION', (parts) => (parts.manifest.scripts.test = ' '), /is empty/],
       [
         'gate of another package manager',
@@ -299,6 +316,28 @@ test('npm: the installed dependencies, the lockfile and the manifests must agree
       (parts) => {
         parts.installed.packages = { 'node_modules/dep': { ...parts.installed.packages['node_modules/dep'], version: '1.0.1' } };
         parts.files['node_modules/dep/package.json'] = json({ name: 'dep', version: '1.0.1', license: 'MIT' });
+      },
+    ],
+    ['other version only on disk', 'DEPENDENCY_STATE_STALE', (parts) => (parts.files['node_modules/dep/package.json'] = json({ name: 'dep', version: '1.0.1', license: 'MIT' })), /node_modules\/dep/],
+    [
+      'other version everywhere but on disk (npm install --package-lock-only)',
+      'DEPENDENCY_STATE_STALE',
+      (parts) => {
+        const dep = { ...parts.installed.packages['node_modules/dep'], version: '1.1.0' };
+        parts.lock.packages['node_modules/dep'] = dep;
+        parts.installed.packages = { 'node_modules/dep': dep };
+      },
+      /node_modules\/dep/,
+    ],
+    [
+      'only optional packages, none installed',
+      'DRY_RUN_OK',
+      (parts) => {
+        delete parts.manifest.dependencies;
+        delete parts.lock.packages[''].dependencies;
+        delete parts.lock.packages['node_modules/dep'];
+        parts.files['node_modules/dep/package.json'] = null;
+        parts.installed = null;
       },
     ],
     ['dependency added without the lockfile', 'DEPENDENCY_MANIFEST_MISMATCH', (parts) => (parts.manifest.dependencies = { dep: '^1.0.0', other: '1.0.0' })],
@@ -407,4 +446,23 @@ test('npm: ringi init writes a profile with npm gates that doctor and run accept
   await writeFile(join(project, 'value.txt'), 'two\n');
   const reviewed = await report('--review-only');
   assert.equal(reviewed.status, 'APPROVE', reviewed.error);
+
+  // An error is one line. A stray package-lock.json next to pnpm-lock.yaml
+  // does not make a project an npm project.
+  const bare = (change) =>
+    createProject(t, (parts) => {
+      parts.files['ringi.config.mjs'] = null;
+      change(parts);
+    });
+  const range = await bare((parts) => (parts.manifest.packageManager = 'npm@11'));
+  const refused = await range.ringi('init');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /^ringi init: [^\n]*npm@<exact-version>[^\n]*\n$/);
+  const pnpm = await bare((parts) => {
+    delete parts.manifest.packageManager;
+    parts.files['pnpm-lock.yaml'] = '';
+  });
+  const created = await pnpm.ringi('init');
+  assert.equal(created.status, 0, created.stderr);
+  assert.match(created.stdout, /gates: pnpm run test, git diff --check\)/);
 });

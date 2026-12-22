@@ -219,6 +219,8 @@ export default Object.freeze({
     'package-lock.json nie jest poprawnym lockfile w wersji 2 lub 3.',
   'deps.npmLockMismatch':
     'Zainstalowane zależności nie są zgodne z package-lock.json (pierwsza różnica: {path}).',
+  'deps.npmVersionOnDisk':
+    'Pakietu w {path} brakuje albo ma inną wersję niż zapisana przez npm.',
   'deps.npmTreeUnverifiable':
     'Nie można sprawdzić node_modules poleceniem npm ls',
   'deps.npmTreeInvalid':
@@ -236,14 +238,19 @@ export default Object.freeze({
     'npm-shrinkwrap.json nie jest obsługiwany. Użyj package-lock.json.',
   'npm.versionUnreadable':
     'Nie można odczytać wersji npm',
+  'npm.versionInvalid': 'npm z PATH nie podaje dokładnej wersji, tylko {actual}.',
   'npm.versionMismatch':
     'npm z PATH ma wersję {actual}, oczekiwano {expected}.',
   'npm.settingsUnreadable':
     'Nie można odczytać ustawień npm projektu',
   'npm.workspaceSetting':
     'npm uruchomiłby tu skrypty innego pakietu: .npmrc ustawia workspace albo repozytorium jest workspace projektu nadrzędnego. Usuń to ustawienie ({detail}).',
+  'npm.globalConfigSetting':
+    '.npmrc ustawia globalconfig. Wskazany plik mógłby zmienić to, co uruchamia kontrola, bez wiedzy Ringi. Przenieś jego ustawienia do .npmrc.',
   'npm.workspaceUnreadable':
     'npm nie może odczytać workspace kontroli {check} ({detail}).',
+  'npm.ignoredScript':
+    '.npmrc ustawia ignore-scripts, więc npm pominąłby skrypt {script} kontroli {check}. Wywołaj go w samym skrypcie kontroli albo usuń to ustawienie.',
   'npm.emptyScript':
     'Skrypt kontroli {check} jest pusty, więc przeszłaby bez sprawdzenia czegokolwiek.',
 

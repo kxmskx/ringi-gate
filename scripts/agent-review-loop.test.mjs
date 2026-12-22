@@ -24613,8 +24613,8 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // context packages: reviewer.laneCoverage, dashboard.laneContext; the
   // reserved review context: repo.reviewContextReserved; linked parent
   // directories: repo.linkParent; npm projects: profile.checkProgram,
-  // writer.npmConfig, guard.npmBlocked, 6 deps.npm* and 10 npm.* keys.
-  assert.equal(keys.length, 412);
+  // writer.npmConfig, guard.npmBlocked, 7 deps.npm* and 13 npm.* keys.
+  assert.equal(keys.length, 416);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
     assert.doesNotMatch(enMessages[key], POLISH_WORDS, key);

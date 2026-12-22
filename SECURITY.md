@@ -357,8 +357,11 @@ CLI's admin-managed settings.
 - In an npm project, npm comes from `PATH` and is trusted like Node.js and
   Git: Ringi compares only its version, not its files. Ringi overrides the npm
   settings that can make a gate exit with 0 without running its script
-  (`if-present`, `ignore-scripts`, `usage`, `workspaces`, `global`,
-  `location`) and refuses `workspace`. Settings that choose how a script runs,
+  (`if-present`, `usage`, `workspaces`, `global`, `location`) and refuses
+  `workspace` and `globalconfig`. `ignore-scripts` stays as the project sets it,
+  so install scripts that it turned off stay off in the gates; a gate with a
+  `pre` or `post` script is then refused, but npm leaves out those of nested
+  scripts without a message. Settings that choose how a script runs,
   such as `script-shell` and `node-options`, stay with the project: `.npmrc`
   is a dependency input, so a change during a run stops it, but what it says
   before the run is trusted like the scripts of `package.json`.

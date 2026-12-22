@@ -437,19 +437,20 @@ const NPM_BLOCKED_PACKAGE_MANAGERS = [
   ...BLOCKED_PACKAGE_MANAGERS.filter((name) => name !== 'npm'),
 ];
 // Lockfiles of other package managers: with one of them and no packageManager
-// field, package-lock.json alone does not make a project an npm project.
-const OTHER_LOCKFILES = ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+// field, package-lock.json alone does not make a project an npm project. One
+// with pnpm-lock.yaml takes the pnpm path (readNpmProject).
+const OTHER_LOCKFILES = ['yarn.lock', 'bun.lock', 'bun.lockb'];
 // npm settings Ringi sets for every npm it starts. The environment wins over
 // the .npmrc of the project, where each of these can make npm exit 0 without
 // running the script or run another one: if-present (missing script), usage
-// (prints the help), ignore-scripts (no pre and post scripts), workspaces and
-// global. 'null' is npm's own default of workspaces; 'false' would refuse
-// --workspace. Lower case, as npm passes its settings to nested calls, so
-// that there is only one spelling. The setting workspace cannot be set back
-// to its default here; assertNpmSettings refuses it.
+// (prints the help), workspaces and global. 'null' is npm's own default of
+// workspaces; 'false' would refuse --workspace. Lower case, as npm passes its
+// settings to nested calls, so that there is only one spelling. Not here:
+// workspace, which cannot be set back to its default (assertNpmSettings
+// refuses it), and ignore-scripts, which may protect the project from install
+// scripts and stays as the project sets it (assertNpmScripts).
 const NPM_ENVIRONMENT = Object.freeze({
   npm_config_if_present: 'false',
-  npm_config_ignore_scripts: 'false',
   npm_config_usage: 'false',
   npm_config_workspaces: 'null',
   npm_config_global: 'false',
@@ -3794,10 +3795,19 @@ function validReviewerCredentials(value) {
   return Object.freeze(Object.fromEntries(entries));
 }
 
-// The variables of the project's package manager in both environments.
-function packageManagerEnvironment({ corepackHome, npm }) {
+// The variables of the project's package manager in both environments. root:
+// the directory of the environment. npm gets an empty global configuration
+// instead of the one of the machine. It must not be the file of the user
+// configuration; npm refuses to load one file twice.
+async function packageManagerEnvironment({ root, corepackHome, npm }) {
+  const globalConfig = join(root, 'npmrc-global');
+  if (npm) await writeFile(globalConfig, ISOLATED_NPMRC, { mode: 0o600 });
   return npm
-    ? { COREPACK_ENABLE_NETWORK: '0', ...NPM_ENVIRONMENT }
+    ? {
+        COREPACK_ENABLE_NETWORK: '0',
+        npm_config_globalconfig: globalConfig,
+        ...NPM_ENVIRONMENT,
+      }
     : {
         COREPACK_HOME: corepackHome,
         COREPACK_ENABLE_NETWORK: '0',
@@ -3829,7 +3839,7 @@ async function createIsolatedCodexEnvironment({
     ...env,
     ZDOTDIR: zdotdir,
     NPM_CONFIG_USERCONFIG: npmConfig,
-    ...packageManagerEnvironment({ corepackHome, npm }),
+    ...(await packageManagerEnvironment({ root, corepackHome, npm })),
     DO_NOT_TRACK: '1',
     NEXT_TELEMETRY_DISABLED: '1',
     TURBO_TELEMETRY_DISABLED: '1',
@@ -3935,7 +3945,7 @@ async function createIsolatedCheckEnvironment({
     DO_NOT_TRACK: '1',
     NEXT_TELEMETRY_DISABLED: '1',
     TURBO_TELEMETRY_DISABLED: '1',
-    ...packageManagerEnvironment({ corepackHome, npm }),
+    ...(await packageManagerEnvironment({ root, corepackHome, npm })),
   };
   for (const key of ['LANG', 'LC_ALL', 'TERM']) {
     if (source[key]) env[key] = source[key];
@@ -4039,7 +4049,7 @@ async function createDependencyMetadataFingerprint({
       await readDependencyMetadataEntry({
         repositoryRoot,
         path: NPM_INSTALLED_LOCK_PATH,
-        required: !(await npmLockIsEmpty(repositoryRoot)),
+        required: !(await npmMayInstallNothing(repositoryRoot)),
         stage,
         missingCode,
         install: NPM_INSTALL_COMMAND,
@@ -4088,17 +4098,19 @@ async function createDependencyMetadataFingerprint({
   };
 }
 
-// npm writes no state of what it installed for a project without any
-// dependency. True only when package-lock.json has nothing but the entry of
-// the root.
-async function npmLockIsEmpty(repositoryRoot) {
+// npm writes no state of what it installed when it installed nothing. True
+// only when package-lock.json has nothing but the entry of the root and
+// optional packages.
+async function npmMayInstallNothing(repositoryRoot) {
   const path = join(repositoryRoot, 'package-lock.json');
   const metadata = await lstat(path).catch(() => undefined);
   if (!metadata?.isFile()) return false;
   const lock = parseJsonObject(await readFile(path));
   return (
     isPlainObject(lock?.packages) &&
-    Object.keys(lock.packages).every((key) => key === '')
+    Object.entries(lock.packages).every(
+      ([key, entry]) => key === '' || entry?.optional === true,
+    )
   );
 }
 
@@ -4253,10 +4265,55 @@ function npmDependencyFields(manifest) {
   return fields;
 }
 
+// The version of a package as npm compares it: without a leading v or = and
+// without build metadata, which a registry leaves out.
+const npmVersion = (version) =>
+  typeof version === 'string'
+    ? version.trim().replace(/^[v=\s]+/, '').replace(/\+.*$/s, '')
+    : undefined;
+
+// The first installed package whose package.json is missing or has another
+// version than its entry, or undefined. npm trusts its record of what it
+// installed, and npm install --package-lock-only changes that record without
+// the packages. Links have no version here, and the directories they lead to
+// (workspaces) are not installed. An optional package may be absent: npm 10
+// then also records the ones that do not fit this platform.
+async function findOtherInstalledVersion({ repositoryRoot, installed }) {
+  const paths = Object.keys(installed).filter(
+    (path) =>
+      path.split('/').includes('node_modules') && installed[path]?.link !== true,
+  );
+  for (let index = 0; index < paths.length; index += 64) {
+    const matches = await Promise.all(
+      paths.slice(index, index + 64).map(async (path) => {
+        const directory = join(repositoryRoot, path);
+        if (
+          installed[path]?.optional === true &&
+          (await lstat(directory).catch((error) => error))?.code === 'ENOENT'
+        )
+          return true;
+        const manifest = await readFile(join(directory, 'package.json')).then(
+          parseJsonObject,
+          () => undefined,
+        );
+        return (
+          manifest !== undefined &&
+          npmVersion(manifest.version) === npmVersion(installed[path]?.version)
+        );
+      }),
+    );
+    const other = matches.indexOf(false);
+    if (other !== -1) return paths[index + other];
+  }
+  return undefined;
+}
+
 // The installed state and the manifests of an npm project against its
-// package-lock.json. npm ls does not see a missing optional package or a
-// version changed within its range, and npm ci --dry-run does not see a
-// removed dependency; the comparisons here do.
+// package-lock.json. npm ls trusts npm's record and does not see another
+// version on disk or a missing optional package, and npm ci --dry-run does not
+// see a removed dependency; the comparisons here do. npm ls --all adds a stray
+// copy of a package that is nested where another one would be used, a missing
+// link of a workspace and a lockfile that contradicts itself.
 async function verifyInstalledNpmState({
   runner,
   repositoryRoot,
@@ -4316,13 +4373,22 @@ async function verifyInstalledNpmState({
       'DEPENDENCY_STATE_STALE',
       msg('deps.npmLockMismatch', { path: JSON.stringify(different) }),
     );
+  const other = await findOtherInstalledVersion({ repositoryRoot, installed });
+  if (other !== undefined)
+    throw stop(
+      'DEPENDENCY_STATE_STALE',
+      msg('deps.npmVersionOnDisk', { path: JSON.stringify(other) }),
+    );
 
+  // For every dependency npm walks all packages that lead to it, as npm ci
+  // does too: about 2 s each for 1,500 packages, 20 s and more for 4,000. A
+  // timeout is a STOP (safeRun).
   const runNpm = (args, cwd, label) =>
     safeRun(
       runner,
       'npm',
       [...args],
-      { cwd, env: environment, stage: 'preflight', timeoutMs: 2 * 60_000 },
+      { cwd, env: environment, stage: 'preflight', timeoutMs: 5 * 60_000 },
       label,
     );
   // The root ('') and the workspaces and linked directories of the project.
@@ -4495,7 +4561,11 @@ async function readNpmProject(repositoryRoot) {
   const { packageManager: specification = null } = packageJson;
   let version = null;
   if (!Object.hasOwn(packageJson, 'packageManager')) {
-    if (!(await present('package-lock.json'))) return undefined;
+    if (
+      !(await present('package-lock.json')) ||
+      (await present('pnpm-lock.yaml'))
+    )
+      return undefined;
     for (const name of OTHER_LOCKFILES)
       if (await present(name)) throw stop(msg('npm.lockfiles', { name }));
   } else {
@@ -4542,10 +4612,12 @@ async function verifyNpmVersion({
     msg('npm.versionUnreadable'),
   );
   const version = result.stdout.trim();
-  if (
-    !EXACT_SEMVER_PATTERN.test(version) ||
-    (expected !== null && version !== expected)
-  )
+  if (expected === null && !EXACT_SEMVER_PATTERN.test(version))
+    throw new AgentWorkflowError(
+      msg('npm.versionInvalid', { actual: JSON.stringify(version) }),
+      { code: 'NPM_VERSION_MISMATCH', stage },
+    );
+  if (expected !== null && version !== expected)
     throw new AgentWorkflowError(
       msg('npm.versionMismatch', {
         actual: JSON.stringify(version),
@@ -4558,12 +4630,15 @@ async function verifyNpmVersion({
 
 // npm refuses this command when workspace is set (.npmrc) and when the
 // repository is itself a workspace of a project above it. In both cases
-// npm run would run the script of another package.
+// npm run would run the script of another package. globalconfig in .npmrc wins
+// over the environment and even over an option, and the file it names is no
+// dependency input, so it is refused. Returns whether npm leaves out scripts:
+// anything but false counts.
 async function assertNpmSettings({ runner, repositoryRoot, environment }) {
   const result = await safeRun(
     runner,
     'npm',
-    ['config', 'get', 'workspace'],
+    ['config', 'get', 'ignore-scripts', 'globalconfig'],
     { cwd: repositoryRoot, env: environment, stage: 'preflight', timeoutMs: 30_000 },
     msg('npm.settingsUnreadable'),
   );
@@ -4572,6 +4647,13 @@ async function assertNpmSettings({ runner, repositoryRoot, environment }) {
       msg('npm.workspaceSetting', { detail: conciseProcessFailure(result) }),
       { code: 'INVALID_CONFIGURATION', stage: 'preflight' },
     );
+  const [ignoreScripts, globalConfig] = result.stdout.trim().split('\n');
+  if (globalConfig !== `globalconfig=${environment.npm_config_globalconfig}`)
+    throw new AgentWorkflowError(msg('npm.globalConfigSetting'), {
+      code: 'INVALID_CONFIGURATION',
+      stage: 'preflight',
+    });
+  return { ignoreScripts: ignoreScripts !== 'ignore-scripts=false' };
 }
 
 // The program of every gate is Git or the package manager of the project.
@@ -4588,7 +4670,14 @@ function assertCheckPrograms(profile, manager) {
 
 // npm run exits 0 for a script that is an empty text, so a gate with one
 // would be green without a check. A missing script stays with npm: exit 1.
-async function assertNpmScripts({ runner, repositoryRoot, environment, profile }) {
+// With ignore-scripts npm leaves out the pre and post scripts of a gate.
+async function assertNpmScripts({
+  runner,
+  repositoryRoot,
+  environment,
+  profile,
+  ignoreScripts,
+}) {
   const manifests = new Map();
   const readScripts = async (check, workspace) => {
     if (workspace === undefined) {
@@ -4625,20 +4714,24 @@ async function assertNpmScripts({ runner, repositoryRoot, environment, profile }
     const { script, workspace } = parseNpmScriptArgv(args);
     if (!manifests.has(workspace))
       manifests.set(workspace, await readScripts(check, workspace));
-    if (
+    const texts = (name) =>
       manifests
         .get(workspace)
-        .some(
-          (scripts) =>
-            isPlainObject(scripts) &&
-            typeof scripts[script] === 'string' &&
-            scripts[script].trim() === '',
-        )
-    )
+        .filter((scripts) => typeof scripts?.[name] === 'string')
+        .map((scripts) => scripts[name].trim());
+    if (texts(script).includes(''))
       throw new AgentWorkflowError(msg('npm.emptyScript', { check }), {
         code: 'INVALID_CONFIGURATION',
         stage: 'preflight',
       });
+    const left = [`pre${script}`, `post${script}`].find((name) =>
+      texts(name).some((text) => text !== ''),
+    );
+    if (ignoreScripts && left !== undefined)
+      throw new AgentWorkflowError(
+        msg('npm.ignoredScript', { check, script: left }),
+        { code: 'INVALID_CONFIGURATION', stage: 'preflight' },
+      );
   }
 }
 
@@ -5085,9 +5178,19 @@ async function createNpmCheckEnvironment({
     environment,
     expected: pinned.version,
   });
-  await assertNpmSettings({ runner, repositoryRoot, environment });
+  const { ignoreScripts } = await assertNpmSettings({
+    runner,
+    repositoryRoot,
+    environment,
+  });
   if (profile !== undefined)
-    await assertNpmScripts({ runner, repositoryRoot, environment, profile });
+    await assertNpmScripts({
+      runner,
+      repositoryRoot,
+      environment,
+      profile,
+      ignoreScripts,
+    });
   return {
     environment,
     codexEnvironment,
@@ -7130,7 +7233,8 @@ async function createPackageManagerGuards({
     ],
   );
   // npm runs with Ringi's settings (NPM_ENVIRONMENT), whatever the shell of
-  // the writer or the calling script has set, in any spelling.
+  // the writer or the calling script has set, in any spelling. Other settings
+  // pass, so ignore-scripts of the project also holds in nested calls.
   const npmSource = `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
 const allowed = new Map(${JSON.stringify(allowed)});
@@ -9615,6 +9719,7 @@ async function runCodexRound({
   if (
     npmPath !== undefined &&
     (!environment?.NPM_CONFIG_USERCONFIG ||
+      !environment.npm_config_globalconfig ||
       Object.entries(NPM_ENVIRONMENT).some(
         ([name, value]) => environment[name] !== value,
       ))

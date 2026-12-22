@@ -41,7 +41,7 @@ The `ringi` command and its exit codes are described in [cli.md](cli.md).
 
 <!-- contract:cli-commands -->
 - `init`: [cli.md](cli.md#ringi-init); exit code `0`, `1` outside a
-  repository root, `2` for an unknown option.
+  repository root, `2` for an unknown option or host.
 - `doctor`: [cli.md](cli.md#ringi-doctor); `0` when no check fails, `1`
   when one fails, `2` for an unknown option. The JSON output has its own
   `schemaVersion: 1`.
@@ -54,6 +54,14 @@ The `ringi` command and its exit codes are described in [cli.md](cli.md).
   complete, also when planted bugs survived, `1` when there is no valid
   measurement, `2` for invalid arguments or outside a Git repository. The
   choice of the bugs is outside the contract.
+- `hook`: [cli.md](cli.md#ringi-hook); `0` with an answer for the host, also
+  for `NO VERDICT`, `1` for a missing or unknown host, never `2`. In the
+  contract: a message that starts with `Ringi: APPROVE` approves the change of
+  exactly one subagent, and no other message starts so. A message about
+  several subagents starts with `Ringi: NO VERDICT for <n>`, and its approvals
+  are numbered entries that start with `APPROVE`. The rest of
+  the messages, the JSON of a host and the state files are outside the
+  contract.
 - `ci`: [ci.md](ci.md), subcommands `classify`, `aggregate` and `review`.
   `classify`: `0` when the diff is classified (either lane), `1` when it
   cannot be (a STOP code, never a lane), `2` for invalid arguments or
@@ -75,6 +83,8 @@ the same options and codes and the same report apart from
   the plan; `sabotage` prints the chosen bugs and runs no gate.
 - `--json`: machine output of `doctor`, `run`, `verify`, `sabotage` and
   `ci classify`.
+- `--host`: `init`, the agent host whose hook settings are created
+  ([cli.md](cli.md#ringi-init)).
 - `--max`: `sabotage`, the largest number of planted bugs
   ([cli.md](cli.md#ringi-sabotage)).
 - `--base`, `--head`: `ci classify` and `ci review`, the two commits of
@@ -134,6 +144,7 @@ starts: an unknown key, at the top level or inside any section, is
 - `prompts`: [profile.md](profile.md#prompts).
 - `providerModules`: [profile.md](profile.md#providermodules).
 - `ci`: [profile.md](profile.md#ci); read only by `ringi ci`.
+- `hosts`: [profile.md](profile.md#hosts); read only by `ringi hook`.
 <!-- /contract:profile-keys -->
 
 Extension rule: a new optional key, at the top level or in a section, is a
@@ -142,7 +153,8 @@ reserved for later (any key of `routing` other than `rules`, any key of
 `ci` other than `docsPaths`, `lanes` and `review`, any lane of `ci.lanes`
 or `ci.review.profiles` other than `docs` and `full`, any key of
 `ci.review` other than `profiles`, `maxAttempts`, `timeoutMinutes` and
-`credentials`, a cost limit among them, any key of `prompts` other than
+`credentials`, a cost limit among them, any key of `hosts` other than
+`checks`, any key of `prompts` other than
 `implementer` and `reviewer`, any key of a role in `prompts` other than
 `guidance`) stay `INVALID_CONFIGURATION` until a version defines them.
 

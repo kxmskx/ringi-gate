@@ -19,9 +19,10 @@ and what may change is in [contract.md](contract.md).
 | `scripts/agent-review-dashboard.mjs` | Argument parser and the terminal dashboard (state, render, the `interactive`, `append` and `json` modes). Presentation never changes the report or the exit code. |
 | `scripts/ringi-presentation.mjs` | The presentation boundary: `runWithPresentation`, the flow both entry points share (loop, JSON report, stop diagnostics, signals, exit code), and the one place that calls presenters. See [Presentation boundary](#presentation-boundary). |
 | `scripts/agent-review-profile.mjs` | The project profile (binding point). See [profile.md](profile.md). |
-| `bin/ringi.mjs`, `scripts/ringi-cli.mjs` | The `ringi` command: `init`, `doctor` and `run`. `run` is the flow of `agent-review-loop.mjs` with the profile from `ringi.config.mjs` (`loadProjectProfile` in the core). See [cli.md](cli.md). |
+| `bin/ringi.mjs`, `scripts/ringi-cli.mjs` | The `ringi` command: the options and output of its subcommands. `run` is the flow of `agent-review-loop.mjs` with the profile from `ringi.config.mjs` (`loadProjectProfile` in the core). See [cli.md](cli.md). |
 | `scripts/ringi-init.mjs`, `scripts/ringi-doctor.mjs` | `ringi init` (profile and task templates, never overwrites) and `ringi doctor` (read-only checks with the core's preflight functions). |
 | `scripts/ringi-sabotage.mjs`, `scripts/ringi-sabotage-mutations.mjs` | `ringi sabotage`: the copy of the repository and the gate runs with a planted bug, and the pure functions that find and choose the bugs (see [sabotage.md](sabotage.md)). |
+| `scripts/ringi-hook.mjs`, `scripts/hosts/claude.mjs` | `ringi hook`: the record of a subagent's start, the review of its change and the delivery of the verdict; and what is special to one host: its events, its answers and its settings (see [agent-hosts.md](agent-hosts.md#with-hooks-claude-code)). |
 | `scripts/ringi-ci.mjs`, `scripts/ringi-ci-lanes.mjs` | `ringi ci`: the options and output of `classify` and `aggregate`, and the classifier of a diff and the aggregator of the required check (see [ci.md](ci.md)). |
 
 `scripts/agent-review-loop.mjs` treats the parent directory of `scripts/` as

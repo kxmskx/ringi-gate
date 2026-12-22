@@ -254,7 +254,7 @@ function reportStop(error, { json, known }) {
 // system monitor, a lazy fetch or hooks, and without the GIT_* variables of
 // the caller, which could name another index or object directory. The user's
 // Git configuration stays.
-function repositoryRunner(runner) {
+export function repositoryRunner(runner) {
   const kept = ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM'];
   return {
     ...runner,
@@ -307,8 +307,8 @@ const fileState = (content, executable) =>
   `file ${executable ? 'x' : '-'} ${createHash('sha256').update(content).digest('hex')}`;
 
 // HEAD, the branch, the staged paths and every tracked or not ignored file
-// of a working tree, for an exact comparison.
-async function readState(git, root, stage) {
+// of a working tree, for an exact comparison. Used by ringi hook too.
+export async function readState(git, root, stage) {
   const text = async (...args) => (await gitOutput(git, root, args, stage)).trim();
   const state = {
     head: await text('rev-parse', 'HEAD'),

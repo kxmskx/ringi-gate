@@ -13,6 +13,14 @@ is published by hand, without provenance; later versions are published by
   which survived. No model and no agent CLI; the repository is not changed.
   Options `--max`, `--dry-run` and `--json` (experimental shape). See
   [docs/sabotage.md](docs/sabotage.md).
+- `ringi hook claude`: Claude Code calls it when a subagent starts and ends.
+  A changed working tree goes through the gates and the independent review,
+  with the subagent's brief as the task. The main chat gets `APPROVE`,
+  `NEEDS YOU` (after one correction round) or `NO VERDICT`, also when the hook
+  itself crashed or ran out of time. `ringi init --host claude` creates the
+  hook settings and never changes a file that exists. New optional profile key
+  `hosts`. `ringi run` does not change. See
+  [docs/agent-hosts.md](docs/agent-hosts.md).
 
 ## 2.0.2 — 2026-12-21
 

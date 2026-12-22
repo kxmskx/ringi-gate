@@ -1039,6 +1039,10 @@ const MAX_CI_REVIEW_CREDENTIALS = 4;
 const CI_REVIEW_CREDENTIAL_NAME =
   /^(?!(?:GITHUB|ACTIONS|RUNNER|GIT|NODE|NPM|PNPM|COREPACK)_)[A-Z][A-Z0-9_]{0,62}_(?:KEY|TOKEN)$/;
 
+// Agent hosts (hosts, read by ringi hook): the added gates of a subagent's
+// change are its only key; others are reserved for later options.
+const HOSTS_KEYS = new Set(['checks']);
+
 // True when routing rule `to` is at least as strict as rule `from`: its
 // review effort is not lower, its lanes and added checks are supersets.
 // Review profiles (defaultProfile without reviewProfile) compare only with
@@ -3686,6 +3690,9 @@ function safeAgentEnvironment(source = process.env) {
     'NO_COLOR',
     'CODEX_HOME',
     'CLAUDE_CONFIG_DIR',
+    // Set only by ringi hook: a hook started inside its review sees it and
+    // starts no other review.
+    'RINGI_HOOK',
   ];
   const env = { CI: '1', NO_COLOR: '1' };
   for (const key of allowed) {
@@ -5757,6 +5764,7 @@ const RUNNER_PROFILE_KEYS = new Set([
   ...Object.keys(DEFAULT_RUNNER_PROFILE),
   'ci',
   'createPresenters',
+  'hosts',
   'prompts',
   'providerModules',
   'reviewLanes',
@@ -6481,6 +6489,19 @@ function resolveRunnerProfileFields(profile = DEFAULT_RUNNER_PROFILE) {
         ? { review: resolveCiReview(ci.review) }
         : {}),
     });
+  }
+  // Agent hosts: optional, absent from the default profile; only ringi hook
+  // reads it. checks: names from checks, not empty. The review of a
+  // subagent's change runs the full-track class, so its check set always
+  // runs too: hosts adds gates and never removes one.
+  if (Object.hasOwn(fields, 'hosts')) {
+    const hosts = record(resolved.hosts, HOSTS_KEYS);
+    const names = uniqueList(
+      hosts.checks,
+      (check) => typeof check === 'string' && Object.hasOwn(checks, check),
+    );
+    if (names.length === 0) invalid();
+    resolved.hosts = Object.freeze({ checks: names });
   }
   return Object.freeze(resolved);
 }

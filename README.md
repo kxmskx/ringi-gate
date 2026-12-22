@@ -323,9 +323,13 @@ names were removed or renamed in 2.0; see
 nothing staged) through the gates and a single independent review without
 starting the writer, for a change written by hand or a second opinion; any
 finding stops the run for a human decision (see
-[docs/cli.md](docs/cli.md#review-only)). Under an agent host whose main
-chat sends subagents to do the work, the main chat can run the same check
-on a subagent's change before it accepts it; see
+[docs/cli.md](docs/cli.md#review-only)).
+
+Under Claude Code, hooks can run the same check by themselves when a subagent
+ends with a changed working tree: `ringi init --host claude` writes the hook
+settings, and `ringi hook claude` gives the main chat `APPROVE`, `NEEDS YOU`
+or `NO VERDICT`. No message is not approval. Each review calls a model. Under
+another agent host the main chat runs the check itself. See
 [docs/agent-hosts.md](docs/agent-hosts.md).
 
 `ringi sabotage path/to/task.md` answers another question: would the gates

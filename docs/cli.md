@@ -2,7 +2,7 @@
 
 `ringi` runs Ringi Gate on the Git repository of the current directory, with
 the project profile from `ringi.config.mjs` at that repository's root. It has
-six commands:
+seven commands:
 
 - `ringi init` prepares a project: a profile and a task template;
 - `ringi doctor` checks the repository and the machine before a run;
@@ -11,6 +11,7 @@ six commands:
 - `ringi verify <runId>` verifies the evidence ledger of a run;
 - `ringi sabotage <task.md>` plants small bugs in a copy of the change and
   shows which ones the gates catch;
+- `ringi hook <host>` checks a subagent's change; an agent host calls it;
 - `ringi ci classify|aggregate|review` chooses the lane of a change in CI,
   aggregates the required check and reviews a pull request with a model
   (see [ringi ci](#ringi-ci)).
@@ -71,7 +72,7 @@ English.
 ## `ringi init`
 
 ```sh
-ringi init [--dry-run]
+ringi init [--host <host>] [--dry-run]
 ```
 
 Run it in the root of a Git repository (the directory that contains `.git`);
@@ -122,6 +123,13 @@ note     CLAUDE.md is missing at the repository root; the runner requires it (ri
 next     commit ringi.config.mjs before ringi run (ringi init commits nothing; doctor and run refuse an uncommitted profile)
 next     ringi doctor
 ```
+
+With `--host claude`, `init` creates only `.claude/settings.json`, the project
+settings that make Claude Code call [`ringi hook`](#ringi-hook), and no other
+file. A settings file that exists is never changed: `init` prints the hooks to
+add by hand. The settings of the user in `~/.claude` are not touched. When
+`ringi` is not on `PATH`, `init` prints a note, because the hooks would then
+fail without a verdict.
 
 `init` does not edit `package.json`: pinning `packageManager` and installing
 dependencies stay with you, and `ringi doctor` checks them.
@@ -519,6 +527,27 @@ in [sabotage.md](sabotage.md).
 Exit codes: `0` when the measurement is complete, also when bugs survived,
 `1` when there is no valid measurement (a STOP code), `2` for invalid
 arguments or outside a Git repository.
+
+## `ringi hook`
+
+```sh
+ringi hook claude
+```
+
+Called by an agent host, not by hand. It reads one event of the host from
+standard input and answers in the host's JSON on standard output. When a
+subagent ends with a changed working tree, it runs the gates and the
+independent review of `--review-only` and gives the main chat `APPROVE`,
+`NEEDS YOU` or `NO VERDICT`. The review calls a model. The events, the
+verdicts, the limits and the state are described in
+[agent-hosts.md](agent-hosts.md#with-hooks-claude-code). It needs `hosts` in
+the profile ([profile.md](profile.md#hosts)).
+
+The only host is `claude`. Input that is not valid JSON and an unknown event
+give the answer `NO VERDICT`.
+
+Exit codes: `0` with an answer, also when it is `NO VERDICT`, `1` for a
+missing or unknown host. Never `2`, which hosts read as an order to go on.
 
 ## `ringi ci`
 

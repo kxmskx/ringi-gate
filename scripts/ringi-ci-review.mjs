@@ -131,14 +131,42 @@ export function quoteData(text, max) {
 
 const heading = (name) => `${name[0].toUpperCase()}${name.slice(1)}`;
 
-// The task of the review in the profile's task schema: every required
-// section under its canonical name, the git checks of the full track's
-// check set as the required checks, and the pull request's title and
-// description as quoted data in the scope (or the first other section).
+// A generated task in the profile's task schema: every required section
+// under its canonical name with its text (texts, by the English name), the
+// names of checks as the required checks, and the quoted data in the scope
+// (or the first other section). Used by ringi hook too.
+export function generatedTaskMarkdown({ profile, title, texts, checks, data }) {
+  const { taskSchema } = internal.resolveRunnerProfile(profile);
+  const roles = internal.taskSchemaRoles(taskSchema);
+  const sections = taskSchema.requiredSections;
+  // A section by its English name, or by an English alias of the schema
+  // (the default Polish schema has the English names as aliases).
+  const known = (name) =>
+    Object.hasOwn(texts, name)
+      ? name
+      : (Object.entries(taskSchema.aliases).find(
+          ([alias, canonical]) => canonical === name && Object.hasOwn(texts, alias),
+        )?.[0] ?? name);
+  const dataSection =
+    sections.find((name) => known(name) === 'scope') ??
+    sections.find((name) => name !== roles.requiredChecks);
+  const lines = [`# ${title}`, ''];
+  for (const name of sections) {
+    const body =
+      name === roles.requiredChecks
+        ? checks.map((check) => `- \`${check}\``)
+        : [...(texts[known(name)] ?? ['- See the goal and the scope of this review.'])];
+    if (name === dataSection) body.push(...data);
+    lines.push(`## ${heading(name)}`, '', ...body, '');
+  }
+  return lines.join('\n');
+}
+
+// The task of the review: the git checks of the full track's check set as
+// the required checks, and the pull request's title and description as
+// quoted data.
 export function reviewTaskMarkdown({ profile, pullRequest, base, head, lane }) {
   const resolved = internal.resolveRunnerProfile(profile);
-  const { taskSchema } = resolved;
-  const roles = internal.taskSchemaRoles(taskSchema);
   const gitChecks = resolved.checkSets[
     resolved.taskClasses.implementation.checkSet
   ].filter((name) => resolved.checks[name].program === 'git');
@@ -168,28 +196,13 @@ export function reviewTaskMarkdown({ profile, pullRequest, base, head, lane }) {
     ],
     'deferred items': ['- None.'],
   };
-  const sections = taskSchema.requiredSections;
-  // A section by its English name, or by an English alias of the schema
-  // (the default Polish schema has the English names as aliases).
-  const known = (name) =>
-    Object.hasOwn(texts, name)
-      ? name
-      : (Object.entries(taskSchema.aliases).find(
-          ([alias, canonical]) => canonical === name && Object.hasOwn(texts, alias),
-        )?.[0] ?? name);
-  const dataSection =
-    sections.find((name) => known(name) === 'scope') ??
-    sections.find((name) => name !== roles.requiredChecks);
-  const lines = [`# Review of pull request #${pullRequest.number}`, ''];
-  for (const name of sections) {
-    const body =
-      name === roles.requiredChecks
-        ? gitChecks.map((check) => `- \`${check}\``)
-        : [...(texts[known(name)] ?? ['- See the goal and the scope of this review.'])];
-    if (name === dataSection) body.push(...data);
-    lines.push(`## ${heading(name)}`, '', ...body, '');
-  }
-  return lines.join('\n');
+  return generatedTaskMarkdown({
+    profile,
+    title: `Review of pull request #${pullRequest.number}`,
+    texts,
+    checks: gitChecks,
+    data,
+  });
 }
 
 // The pull request of a pull_request event (GITHUB_EVENT_PATH): its number,

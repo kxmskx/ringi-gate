@@ -5,7 +5,7 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
-## Unreleased
+## 2.3.0 — 2026-12-23
 
 - New optional profile key `regressionProof`, for example
   `{ severities: ['BLOCKER', 'HIGH'] }`: when the writer corrects such a

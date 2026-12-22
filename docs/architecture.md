@@ -21,7 +21,8 @@ and what may change is in [contract.md](contract.md).
 | `scripts/agent-review-profile.mjs` | The project profile (binding point). See [profile.md](profile.md). |
 | `bin/ringi.mjs`, `scripts/ringi-cli.mjs` | The `ringi` command: the options and output of its subcommands. `run` is the flow of `agent-review-loop.mjs` with the profile from `ringi.config.mjs` (`loadProjectProfile` in the core). See [cli.md](cli.md). |
 | `scripts/ringi-init.mjs`, `scripts/ringi-doctor.mjs` | `ringi init` (profile and task templates, never overwrites) and `ringi doctor` (read-only checks with the core's preflight functions). |
-| `scripts/ringi-sabotage.mjs`, `scripts/ringi-sabotage-mutations.mjs` | `ringi sabotage`: the copy of the repository and the gate runs with a planted bug, and the pure functions that find and choose the bugs (see [sabotage.md](sabotage.md)). |
+| `scripts/ringi-sabotage.mjs`, `scripts/ringi-sabotage-mutations.mjs` | `ringi sabotage`: the gate runs with a planted bug, and the pure functions that find and choose the bugs (see [sabotage.md](sabotage.md)). |
+| `scripts/ringi-copy.mjs` | The temporary copy of a repository and the gate runs in it. |
 | `scripts/ringi-hook.mjs`, `scripts/hosts/claude.mjs`, `scripts/hosts/codex.mjs` | `ringi hook`: the record of the start of a subagent or a turn, the review of its change and the delivery of the verdict; and what is special to one host: its events, its answers and its settings (see [agent-hosts.md](agent-hosts.md)). |
 | `scripts/ringi-ci.mjs`, `scripts/ringi-ci-lanes.mjs` | `ringi ci`: the options and output of `classify` and `aggregate`, and the classifier of a diff and the aggregator of the required check (see [ci.md](ci.md)). |
 

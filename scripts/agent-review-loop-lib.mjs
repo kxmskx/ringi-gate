@@ -6171,21 +6171,24 @@ function validateClaudeReview(
       },
     );
   }
-  if (selectedTaskMode === 'analysis') {
+  if (selectedTaskMode === 'analysis')
     validateAnalysisReviewConfirmation(
       value.reviewConfirmation,
       expectedConfirmation,
     );
-    if (
-      (value.verdict === 'APPROVE' && value.findings.length !== 0) ||
-      (value.verdict === 'REQUEST_CHANGES' && value.findings.length === 0)
-    ) {
-      throw new AgentWorkflowError(
-        msg('reviewer.verdictConflict'),
-        { code: 'INVALID_AGENT_OUTPUT', stage: 'reviewer' },
-      );
-    }
-  }
+  // Without a finding there is nothing to correct, and the run would end with
+  // APPROVE. APPROVE with findings is corrected like any other review, but not
+  // in an analysis.
+  if (
+    (value.verdict === 'REQUEST_CHANGES' && value.findings.length === 0) ||
+    (selectedTaskMode === 'analysis' &&
+      value.verdict === 'APPROVE' &&
+      value.findings.length !== 0)
+  )
+    throw new AgentWorkflowError(msg('reviewer.verdictConflict'), {
+      code: 'INVALID_AGENT_OUTPUT',
+      stage: 'reviewer',
+    });
   const analysisHeadingSet = new Set(analysisHeadings);
   for (const finding of value.findings) {
     if (isPlainObject(finding)) {

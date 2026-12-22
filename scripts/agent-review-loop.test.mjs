@@ -4310,6 +4310,19 @@ test('analysis rejects missing fullyRead, a mismatched SHA and an incomplete doc
   }
 });
 
+test('a review that asks for changes without a finding is invalid', () => {
+  assert.throws(
+    () =>
+      internal.validateClaudeReview({
+        verdict: 'REQUEST_CHANGES',
+        findings: [],
+        checks: [],
+        confirmedNoChanges: true,
+      }),
+    (error) => error.code === 'INVALID_AGENT_OUTPUT',
+  );
+});
+
 test('analysis requires a verdict consistent with the findings list', () => {
   const sha256 = 'a'.repeat(64);
   const expectedConfirmation = {

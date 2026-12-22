@@ -357,7 +357,7 @@ export default Object.freeze({
   'reviewer.filesMismatch':
     'Reviewer zwróciłniepełny, obcy albo zduplikowany zestaw plików review.',
   'reviewer.invalidResult': 'Reviewer zwróciłniepoprawny wynik strukturalny.',
-  'reviewer.verdictConflict': 'Verdict review analizy jest sprzeczny z listą findings.',
+  'reviewer.verdictConflict': 'Verdict reviewera jest sprzeczny z jego listą findings.',
   'reviewer.invalidFinding': 'Reviewer zwróciłniepoprawne finding.',
   'reviewer.findingOutside': 'Reviewer zwróciłfinding ze ścieżką poza repo.',
   'reviewer.analysisFindingTarget':

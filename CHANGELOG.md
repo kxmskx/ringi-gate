@@ -22,6 +22,9 @@ is published by hand, without provenance; later versions are published by
   of model calls and the cost and tokens that the agent CLI reports. Without
   the option no model is called, as before. See
   [docs/sabotage.md](docs/sabotage.md#--review-would-the-reviewer-find-them).
+- Fixed: a reviewer that asked for changes (`REQUEST_CHANGES`) without a single
+  finding ended the run with `APPROVE`. Such an answer is now invalid, as in an
+  analysis task: the run stops with `INVALID_AGENT_OUTPUT`.
 - Projects that copy the runner's `scripts/` by a list of files need three
   more: `ringi-copy.mjs`, `ringi-proof.mjs` and `ringi-sabotage-mutations.mjs`.
 

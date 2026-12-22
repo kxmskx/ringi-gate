@@ -352,7 +352,7 @@ export default Object.freeze({
   'reviewer.filesMismatch':
     'The reviewer returned an incomplete, unexpected or duplicated set of review files.',
   'reviewer.invalidResult': 'The reviewer returned an invalid structured result.',
-  'reviewer.verdictConflict': 'The analysis review verdict contradicts the findings list.',
+  'reviewer.verdictConflict': 'The verdict of the reviewer contradicts its list of findings.',
   'reviewer.invalidFinding': 'The reviewer returned an invalid finding.',
   'reviewer.findingOutside': 'The reviewer returned a finding with a path outside the repository.',
   'reviewer.analysisFindingTarget':

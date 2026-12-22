@@ -293,6 +293,8 @@ or the `pnpm` field of `package.json`:
   outside. When `pnpm-workspace.yaml` sets one of them (not to `false`) and the
   profile has a pnpm check, the run stops with `INVALID_CONFIGURATION`;
   `recursive` only matters for a check without `--filter`.
+- `legacyDirFiltering: true` makes `pnpm -r run` inside a script leave out every
+  package below the root and pass. Ringi does not check it: do not combine the two.
 - The same code stops a run when a check of the profile has a `--filter` that
   matches no package, a `--filter` package without the script `test` (pnpm
   accepts only that missing script), or an empty script.

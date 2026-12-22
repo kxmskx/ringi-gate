@@ -4796,7 +4796,8 @@ async function assertNpmScripts({
 // override says so, when --filter matches no package, when the filtered package
 // has no script test, and for a script of blanks only. Any other missing
 // script stays with pnpm: exit 1. package.json and pnpm-workspace.yaml are
-// dependency inputs, so what holds here holds for the gates.
+// dependency inputs, so what holds here holds for the gates (package.yaml,
+// package.json5 and a pnpmfile of another name are not: SECURITY.md).
 async function assertPnpmGates({ runner, repositoryRoot, environment, profile }) {
   const gates = Object.entries(resolveRunnerProfile(profile).checks)
     .filter(([, { program }]) => program === 'pnpm')
@@ -4822,13 +4823,19 @@ async function assertPnpmGates({ runner, repositoryRoot, environment, profile })
       },
       msg('pnpm.settingsUnreadable'),
     );
+    let answer;
     try {
-      if (result.code === 0) return JSON.parse(result.stdout);
+      answer = JSON.parse(result.stdout);
+      if (result.code === 0) return answer;
     } catch {
       // Refused below.
     }
+    // The message of pnpm goes on with an excerpt of the broken file.
+    const { code, message } = answer?.error ?? {};
     return refuse('pnpm.settingsInvalid', {
-      detail: conciseProcessFailure(result),
+      detail: code
+        ? redactSensitive(`${code}: ${String(message).split('\n')[0]}`)
+        : conciseProcessFailure(result),
     });
   };
   const settings = await readJson(['config', 'list']);

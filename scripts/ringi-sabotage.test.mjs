@@ -306,7 +306,8 @@ const leftovers = async (temporary) =>
 
 test('ringi sabotage --review: the reviewer finds one bug that survived and misses one, and nothing tells it about them', async () => {
   const { base, project, temporary, reviews, sabotage } = await createWorkspace({
-    reviewer: "answer(source.includes('total > 1000') ? [finding] : []);",
+    // A reviewer often quotes the code instead of naming a line.
+    reviewer: "answer(source.includes('total > 1000') ? [{ ...finding, location: 'vip: `return total > 1000;`' }] : [{ ...finding, severity: 'LOW' }]);",
   });
   try {
     const before = await contents(project);
@@ -321,11 +322,11 @@ test('ringi sabotage --review: the reviewer finds one bug that survived and miss
       [
         [2, 'guard', 'caught', undefined, undefined],
         [2, 'boundary', 'survived', 'missed', undefined],
-        [7, 'boundary', 'survived', 'found', 'line 7'],
+        [7, 'boundary', 'survived', 'found', 'vip: `return total > 1000;`'],
       ],
     );
     assert.deepEqual(report.review, {
-      found: 1, missed: 1,
+      found: 1, missed: 1, unclear: 0,
       calls: 3, callsWithCost: 3, costUsd: 0.75, inputTokens: 3330, outputTokens: 150,
     });
     assert.deepEqual(await contents(project), before);
@@ -341,13 +342,13 @@ test('ringi sabotage --review: the reviewer finds one bug that survived and miss
   }
 });
 
-test('ringi sabotage --review: a finding that is there without the bug is not found; a reviewer that fails stops the measurement', async () => {
+test('ringi sabotage --review: a finding that is there without the bug is unclear; a reviewer that fails stops the measurement', async () => {
   for (const [reviewer, check] of [
     [
       'answer([finding]);',
       ({ status, stderr }, report) => {
         assert.equal(status, 0, stderr);
-        assert.deepEqual([report.review.found, report.review.missed], [0, 2]);
+        assert.deepEqual([report.review.found, report.review.missed, report.review.unclear], [0, 1, 1]);
       },
     ],
     [

@@ -6,7 +6,7 @@
 //
 // Only a valid answer of the reviewer counts. A review that did not start, was
 // killed, ran out of time or gave an invalid answer stops the measurement and
-// is neither found nor missed.
+// has no outcome.
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -19,7 +19,8 @@ import {
 import { stopped } from './ringi-copy.mjs';
 import { applyMutation, selectMutations } from './ringi-sabotage-mutations.mjs';
 
-const SEVERITIES = new Set(['BLOCKER', 'HIGH', 'MEDIUM']);
+// The most severe first.
+const SEVERITIES = ['BLOCKER', 'HIGH', 'MEDIUM', 'LOW'];
 // How far from a line that a finding names the bug may be, and how many lines
 // a range may have to name a place at all.
 const NEAR_LINES = 3;
@@ -61,10 +62,27 @@ export function enclosingName(source, line) {
   return undefined;
 }
 
-// Does the finding point at the place of the bug? See docs/sabotage.md.
+// The lines of the source that a text quotes: a whole line of code, or a piece
+// of code in backticks that is in one line only.
+export function quotedLines(text, source) {
+  const plain = (value) => value.replace(/\s+/g, ' ').trim();
+  const lines = source.split(/\r?\n/).map(plain);
+  const quoted = new Set();
+  for (const [, code] of text.matchAll(/`([^`]+)`/g)) {
+    const piece = plain(code);
+    const matches = [...lines.keys()].filter((index) => lines[index].includes(piece));
+    if (piece.length >= 5 && /[^\w$]/.test(piece) && matches.length === 1)
+      quoted.add(matches[0] + 1);
+  }
+  for (const [index, line] of lines.entries())
+    if (line.length >= 10 && plain(text).includes(line)) quoted.add(index + 1);
+  return quoted;
+}
+
+// Does the finding point at the place of the bug? source: the file as it was
+// reviewed. See docs/sabotage.md.
 export function pointsAt(finding, bug, source) {
-  if (!SEVERITIES.has(finding.severity) || finding.file !== bug.path.normalize('NFC'))
-    return false;
+  if (finding.file !== bug.path.normalize('NFC')) return false;
   const ranges = locationLines(finding.location);
   if (ranges.length > 0)
     return ranges.some(
@@ -73,8 +91,26 @@ export function pointsAt(finding, bug, source) {
         bug.line >= first - NEAR_LINES &&
         bug.line <= last + NEAR_LINES,
     );
+  const quoted = quotedLines(`${finding.location}\n${finding.anchor}`, source);
+  if (quoted.size > 0) return quoted.has(bug.line);
   const name = enclosingName(source, bug.line);
   return name !== undefined && finding.anchor.split(/[^\w$]+/).includes(name);
+}
+
+// The outcome for one bug. The reviewer may criticize the same place without
+// the bug too, and not always with the same severity; then only a finding that
+// is two levels more severe shows that it saw the bug.
+export function judge({ clean, findings, bug, source, planted }) {
+  const rank = ({ severity }) => SEVERITIES.indexOf(severity);
+  const mostSevere = (entries, text) =>
+    entries
+      .filter((entry) => pointsAt(entry, bug, text))
+      .sort((one, other) => rank(one) - rank(other))[0];
+  const finding = mostSevere(findings, planted);
+  if (!finding || finding.severity === 'LOW') return { review: 'missed' };
+  const before = mostSevere(clean, source);
+  const seen = !before || rank(before) - rank(finding) >= 2;
+  return { review: seen ? 'found' : 'unclear', finding };
 }
 
 // The model calls for a number of bugs: { calls, most }. most counts the
@@ -117,7 +153,7 @@ export async function reviewBugs({ git, copy, profile, task, sources, survivors,
   const outcomes = new Map();
   const summary = () => {
     const count = (value) => [...outcomes.values()].filter(({ review }) => review === value).length;
-    return { found: count('found'), missed: count('missed'), ...usage };
+    return { found: count('found'), missed: count('missed'), unclear: count('unclear'), ...usage };
   };
   const bugs = selectMutations(survivors, max);
   if (bugs.length === 0) return { outcomes, summary: summary() };
@@ -203,15 +239,13 @@ export async function reviewBugs({ git, copy, profile, task, sources, survivors,
   for (const [index, bug] of bugs.entries()) {
     const { content, source } = sources.get(bug.path);
     const file = join(copy, bug.path);
-    await writeFile(file, applyMutation(source, bug));
+    const planted = applyMutation(source, bug);
+    await writeFile(file, planted);
     const findings = await review(`of bug ${index + 1}`);
     await writeFile(file, content);
-    // What the reviewer says about this place without the bug proves nothing.
-    const finding = clean.some((entry) => pointsAt(entry, bug, source))
-      ? undefined
-      : findings.find((entry) => pointsAt(entry, bug, source));
-    outcomes.set(bug, { review: finding ? 'found' : 'missed', ...(finding ? { finding } : {}) });
-    note(`review ${index + 1}/${bugs.length} ${finding ? 'found' : 'missed'}`);
+    const outcome = judge({ clean, findings, bug, source, planted });
+    outcomes.set(bug, outcome);
+    note(`review ${index + 1}/${bugs.length} ${outcome.review}`);
   }
   return { outcomes, summary: summary() };
 }

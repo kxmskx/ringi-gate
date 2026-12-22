@@ -602,20 +602,25 @@ function formatReport({ status, mutations, summary, review }) {
       ...places,
     ].join('\n');
   const survived = mutations.filter(({ result }) => result === 'survived');
-  const formatReview = ({ found, missed, ...usage }) => {
-    if (found + missed === 0) return ['Review: no bug survived, so the reviewer was not called.'];
+  const formatReview = ({ found, missed, unclear, ...usage }) => {
+    if (found + missed + unclear === 0) return ['Review: no bug survived, so the reviewer was not called.'];
     const overlooked = mutations.filter((entry) => entry.review === 'missed');
-    return [
-      `Review: the reviewer got ${found + missed} of the ${survived.length} that survived, one at a time`,
-      '',
-      `  ${found} found`,
-      ...mutations
-        .filter((entry) => entry.review === 'found')
+    const noted = (outcome) =>
+      mutations
+        .filter((entry) => entry.review === outcome)
         .map(
           ({ file, line, kind, finding }) =>
             `    ${file}:${line}  ${kind}, ${finding.severity}: ${shortened(finding.impact)}`,
-        ),
+        );
+    return [
+      `Review: the reviewer got ${found + missed + unclear} of the ${survived.length} that survived, one at a time`,
+      '',
+      `  ${found} found`,
+      ...noted('found'),
       `  ${missed} missed`,
+      ...(unclear > 0
+        ? [`  ${unclear} unclear: the reviewer criticized this place without the bug too`, ...noted('unclear')]
+        : []),
       '',
       ...(overlooked.length > 0 ? ['Missed by the reviewer:', ...list(overlooked), ''] : []),
       'An estimate from a few planted bugs, not a rate: another review can answer differently.',

@@ -160,19 +160,22 @@ same preflight, gates, prompt, read-only snapshot, isolation, lanes,
 bug was planted, and the report of a review is removed before the next one
 starts. When no bug survived, no model is called.
 
-A bug is `found` when a finding of its review points at its place and no
-finding of the review without a bug does. Otherwise it is `missed`. A finding
-points at the place when all of this holds:
+A bug is `found` when a finding of its review with the severity `BLOCKER`,
+`HIGH` or `MEDIUM` points at its place, and `missed` when none does. When the
+review without a bug already criticized the same place, with any severity, only
+a finding at least two levels more severe counts as `found` (for example `HIGH`
+after `LOW`); otherwise the bug is `unclear`, because a reviewer does not always
+give the same severity. A finding points at the place when all of this holds:
 
-- its severity is `BLOCKER`, `HIGH` or `MEDIUM`;
 - its file is the file of the bug;
 - its `location` names a line, or a range of at most 20 lines, that is at most
-  3 lines away from the bug. When the location names no line, its `anchor`
-  must contain the name of the function, method or class around the bug.
+  3 lines away from the bug. When it names no line but quotes code, the quoted
+  code must be the line of the bug. When it does neither, its `anchor` must
+  contain the name of the function, method or class around the bug.
 
 A reviewer that does not start, fails, runs out of time or gives an invalid
 answer, and a gate that is red in one of the reviews, stop the measurement
-with exit code `1`. They never count as `found` or `missed`.
+with exit code `1`. They never count as an outcome.
 
 **Cost.** Before the copy is made, standard error shows the largest possible
 number of model calls, with `--dry-run` too; before the first review it shows
@@ -193,8 +196,7 @@ rate:
   reason. The output shows the impact of the finding: read it.
 - `missed` can be a bug that makes no difference to the program, so that there
   was nothing to report, or one that the reviewer described at another place,
-  for example at its caller. It is also a place that the review without a bug
-  already criticized.
+  for example at its caller.
 - A gate that only routing adds runs in the reviews but not before them. When
   it catches a bug that survived the others, the measurement stops
   (`CHECK_FAILED`).
@@ -241,9 +243,9 @@ partial result. `2`: invalid arguments or outside a Git repository.
 `result`, and for a caught bug `gate` and `reason`: `failed` or `timeout`)
 and `summary` (`places`, `files`, `unreadable`, `planted`, `caught`,
 `survived`, `gates[]`). With `--review`, each bug that went to the reviewer
-also has `review` (`found` or `missed`) and, when it was found, `finding`
-(`severity`, `location`, `anchor`, `impact`), and the object has `review`
-(`found`, `missed`, `calls`, `callsWithCost`, `costUsd`, `inputTokens`,
+also has `review` (`found`, `missed` or `unclear`) and, unless it was missed,
+`finding` (`severity`, `location`, `anchor`, `impact`), and the object has `review`
+(`found`, `missed`, `unclear`, `calls`, `callsWithCost`, `costUsd`, `inputTokens`,
 `outputTokens`; the last three are `null` when no call reported them). A
 stopped measurement has `code`, `stage`, `error` and `resume` instead of
 `baseline`, `mutations`, `summary` and `review`. This shape is

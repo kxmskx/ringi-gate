@@ -364,7 +364,9 @@ CLI's admin-managed settings.
   pnpmfile, whose `updateConfig` hook can change every setting, stay with the
   project: `pnpm-workspace.yaml` and `.pnpmfile.cjs` are dependency inputs, so a
   change during a run stops it, but what they say before the run is trusted like
-  the scripts of `package.json`.
+  the scripts of `package.json`. A pnpmfile of another name (`pnpmfile` in
+  `pnpm-workspace.yaml`), `package.yaml` and `package.json5` are not dependency
+  inputs: a change of them during a run is only part of the diff that is reviewed.
 - In an npm project, npm comes from `PATH` and is trusted like Node.js and
   Git: Ringi compares only its version, not its files. Ringi overrides the npm
   settings that can make a gate exit with 0 without running its script

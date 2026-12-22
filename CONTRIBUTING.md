@@ -60,7 +60,7 @@ See [docs/testing.md](docs/testing.md#golden-snapshots).
 | `scripts/agent-review-dashboard.mjs` | Argument parser and terminal presentation. |
 | `scripts/agent-review-profile.mjs` | The default project profile (the binding point the CLI imports). |
 | `bin/ringi.mjs`, `scripts/ringi-*.mjs` | The `ringi` command (`init`, `doctor`, `run`); see [docs/cli.md](docs/cli.md). |
-| `scripts/agent-review-loop.test.mjs` | The core test suite (`npm test`); it also imports `scripts/ringi-cli.test.mjs`, the tests of the `ringi` command, and `scripts/ringi-package.test.mjs`, the tests of the npm package and the workflows. |
+| `scripts/agent-review-loop.test.mjs` | The core test suite (`npm test`); it also imports `scripts/ringi-cli.test.mjs`, the tests of the `ringi` command, `scripts/ringi-npm.test.mjs`, the tests of npm projects, and `scripts/ringi-package.test.mjs`, the tests of the npm package and the workflows. |
 | `examples/` | A synthetic profile and task, and the test that checks them against the core. |
 | `docs/` | Architecture, profile reference, testing. `docs/development/` holds the task quality policy document that the default profile's task classes point to. |
 | `assets/` | The mark and the terminal demo image. |

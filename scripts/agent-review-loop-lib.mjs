@@ -39,6 +39,7 @@ import {
 } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
+import { isDeepStrictEqual } from 'node:util';
 import { inflateSync } from 'node:zlib';
 import {
   basename,
@@ -253,9 +254,12 @@ export function createCodexActivityParser(onActivity = () => {}) {
         if (!status) return;
         if (item.type === 'command_execution') {
           // Exact allowlist only; never parse or display arbitrary shell text.
-          const isTest = ['pnpm test', 'pnpm test:integration'].includes(
-            item.command,
-          );
+          const isTest = [
+            'pnpm test',
+            'pnpm test:integration',
+            'npm test',
+            'npm run test',
+          ].includes(item.command);
           if (
             status === 'PASS' &&
             (!Number.isSafeInteger(item.exit_code) ||
@@ -415,6 +419,8 @@ const REQUIRED_DEPENDENCY_METADATA_PATHS = [
 const OPTIONAL_DEPENDENCY_METADATA_PATHS = [
   'node_modules/.pnpm-workspace-state-v1.json',
 ];
+// npm projects: the state npm records of what it installed.
+const NPM_INSTALLED_LOCK_PATH = 'node_modules/.package-lock.json';
 const BLOCKED_PACKAGE_MANAGERS = [
   'npm',
   'npx',
@@ -423,6 +429,63 @@ const BLOCKED_PACKAGE_MANAGERS = [
   'bun',
   'bunx',
 ];
+// In an npm project the guard answers only the version of these.
+const NPM_BLOCKED_PACKAGE_MANAGERS = [
+  'corepack',
+  'pnpm',
+  'pnpx',
+  ...BLOCKED_PACKAGE_MANAGERS.filter((name) => name !== 'npm'),
+];
+// Lockfiles of other package managers: with one of them and no packageManager
+// field, package-lock.json alone does not make a project an npm project.
+const OTHER_LOCKFILES = ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+// npm settings Ringi sets for every npm it starts. The environment wins over
+// the .npmrc of the project, where each of these can make npm exit 0 without
+// running the script or run another one: if-present (missing script), usage
+// (prints the help), ignore-scripts (no pre and post scripts), workspaces and
+// global. 'null' is npm's own default of workspaces; 'false' would refuse
+// --workspace. Lower case, as npm passes its settings to nested calls, so
+// that there is only one spelling. The setting workspace cannot be set back
+// to its default here; assertNpmSettings refuses it.
+const NPM_ENVIRONMENT = Object.freeze({
+  npm_config_if_present: 'false',
+  npm_config_ignore_scripts: 'false',
+  npm_config_usage: 'false',
+  npm_config_workspaces: 'null',
+  npm_config_global: 'false',
+  npm_config_location: 'user',
+  npm_config_update_notifier: 'false',
+});
+const NPM_LS_ARGS = Object.freeze([
+  'ls',
+  '--all',
+  '--offline',
+  '--depth=Infinity',
+  '--include=dev',
+  '--include=optional',
+  '--include=peer',
+  '--link=false',
+  '--package-lock-only=false',
+  '--install-strategy=hoisted',
+  '--long=false',
+]);
+const NPM_CI_ARGS = Object.freeze([
+  'ci',
+  '--dry-run',
+  '--offline',
+  '--ignore-scripts',
+]);
+// The dependency fields of a manifest that package-lock.json repeats for the
+// root and for every workspace.
+const NPM_DEPENDENCY_FIELDS = [
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+  'peerDependenciesMeta',
+];
+const PNPM_INSTALL_COMMAND = 'pnpm install --frozen-lockfile';
+const NPM_INSTALL_COMMAND = 'npm ci';
 const DEPENDENCY_INPUT_NAMES = new Set([
   'package.json',
   'pnpm-lock.yaml',
@@ -581,10 +644,10 @@ const READ_ONLY_GIT_SUBCOMMANDS = new Set([
   'status',
 ]);
 
-// The gate registry (checks, default sets, nested pnpm invocations, path rules)
+// The gate registry (checks, default sets, nested invocations, path rules)
 // comes from the runner profile. The core accepts only programs it can guard.
-const CHECK_PROGRAMS = new Set(['pnpm', 'git']);
-// The only non-script pnpm argv the guard passes through unchanged.
+const CHECK_PROGRAMS = new Set(['pnpm', 'npm', 'git']);
+// The only non-script pnpm or npm argv the guard passes through unchanged.
 const PNPM_VERSION_ARGV = new Set(['--version', '-v']);
 // pnpm argv in checks and nestedInvocations has one of the shapes [script],
 // ['run', script], ['--filter', package, script] or
@@ -598,6 +661,10 @@ const PNPM_VERSION_ARGV = new Set(['--version', '-v']);
 // built-in command (or alias, or a command pnpm forwards to npm); the list
 // depends on the pnpm version, so the run form above is what is relied on.
 // 'test' stays allowed: pnpm runs it as the package script.
+// npm argv has one of the shapes ['test'], ['run', script] or
+// ['run', script, '--workspace', package], with the same names, and always
+// runs in the 'run' form (npmRunArgv). The built-in names matter here too:
+// npm run env, start and restart do something without such a script.
 const PNPM_SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9:._-]*$/;
 // npm package name, optionally scoped, lowercase. No '/' outside the scope
 // and no '..', so paths and pnpm selectors (globs, '...', '^', '{dir}',
@@ -3727,10 +3794,22 @@ function validReviewerCredentials(value) {
   return Object.freeze(Object.fromEntries(entries));
 }
 
+// The variables of the project's package manager in both environments.
+function packageManagerEnvironment({ corepackHome, npm }) {
+  return npm
+    ? { COREPACK_ENABLE_NETWORK: '0', ...NPM_ENVIRONMENT }
+    : {
+        COREPACK_HOME: corepackHome,
+        COREPACK_ENABLE_NETWORK: '0',
+        PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false',
+      };
+}
+
 async function createIsolatedCodexEnvironment({
   tempRoot,
   source = process.env,
   corepackHome,
+  npm = false,
 }) {
   const root = join(tempRoot, 'codex-environment');
   await mkdir(root, { recursive: true, mode: 0o700 });
@@ -3750,9 +3829,7 @@ async function createIsolatedCodexEnvironment({
     ...env,
     ZDOTDIR: zdotdir,
     NPM_CONFIG_USERCONFIG: npmConfig,
-    COREPACK_HOME: corepackHome,
-    COREPACK_ENABLE_NETWORK: '0',
-    PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false',
+    ...packageManagerEnvironment({ corepackHome, npm }),
     DO_NOT_TRACK: '1',
     NEXT_TELEMETRY_DISABLED: '1',
     TURBO_TELEMETRY_DISABLED: '1',
@@ -3825,6 +3902,7 @@ async function createIsolatedCheckEnvironment({
   tempRoot,
   source = process.env,
   corepackHome,
+  npm = false,
 }) {
   const root = join(tempRoot, 'check-environment');
   const home = join(root, 'home');
@@ -3857,9 +3935,7 @@ async function createIsolatedCheckEnvironment({
     DO_NOT_TRACK: '1',
     NEXT_TELEMETRY_DISABLED: '1',
     TURBO_TELEMETRY_DISABLED: '1',
-    COREPACK_HOME: corepackHome,
-    COREPACK_ENABLE_NETWORK: '0',
-    PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false',
+    ...packageManagerEnvironment({ corepackHome, npm }),
   };
   for (const key of ['LANG', 'LC_ALL', 'TERM']) {
     if (source[key]) env[key] = source[key];
@@ -3873,6 +3949,7 @@ async function readDependencyMetadataEntry({
   required,
   stage,
   missingCode,
+  install = PNPM_INSTALL_COMMAND,
 }) {
   const parts = path.split('/');
   let current = repositoryRoot;
@@ -3885,7 +3962,7 @@ async function readDependencyMetadataEntry({
       if (error?.code === 'ENOENT') {
         if (!required) return { path, exists: false };
         throw new AgentWorkflowError(
-          msg('deps.metadataMissing'),
+          msg('deps.metadataMissing', { install }),
           { code: missingCode, stage },
         );
       }
@@ -3954,9 +4031,22 @@ async function createDependencyMetadataFingerprint({
   repositoryRoot,
   stage = 'preflight',
   missingCode = 'DEPENDENCIES_NOT_INSTALLED',
+  npm = false,
 }) {
   const entries = [];
-  for (const path of REQUIRED_DEPENDENCY_METADATA_PATHS) {
+  if (npm) {
+    entries.push(
+      await readDependencyMetadataEntry({
+        repositoryRoot,
+        path: NPM_INSTALLED_LOCK_PATH,
+        required: !(await npmLockIsEmpty(repositoryRoot)),
+        stage,
+        missingCode,
+        install: NPM_INSTALL_COMMAND,
+      }),
+    );
+  }
+  for (const path of npm ? [] : REQUIRED_DEPENDENCY_METADATA_PATHS) {
     entries.push(
       await readDependencyMetadataEntry({
         repositoryRoot,
@@ -3967,7 +4057,7 @@ async function createDependencyMetadataFingerprint({
       }),
     );
   }
-  for (const path of OPTIONAL_DEPENDENCY_METADATA_PATHS) {
+  for (const path of npm ? [] : OPTIONAL_DEPENDENCY_METADATA_PATHS) {
     entries.push(
       await readDependencyMetadataEntry({
         repositoryRoot,
@@ -3994,7 +4084,32 @@ async function createDependencyMetadataFingerprint({
     hash: createHash('sha256').update(JSON.stringify(entries)).digest('hex'),
     entries,
     totalBytes,
+    ...(npm ? { npm: true } : {}),
   };
+}
+
+// npm writes no state of what it installed for a project without any
+// dependency. True only when package-lock.json has nothing but the entry of
+// the root.
+async function npmLockIsEmpty(repositoryRoot) {
+  const path = join(repositoryRoot, 'package-lock.json');
+  const metadata = await lstat(path).catch(() => undefined);
+  if (!metadata?.isFile()) return false;
+  const lock = parseJsonObject(await readFile(path));
+  return (
+    isPlainObject(lock?.packages) &&
+    Object.keys(lock.packages).every((key) => key === '')
+  );
+}
+
+// The object in a JSON file, or undefined for anything else.
+function parseJsonObject(content) {
+  try {
+    const value = JSON.parse(content.toString('utf8'));
+    return isPlainObject(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function assertDependencyMetadataUnchanged({
@@ -4006,6 +4121,7 @@ async function assertDependencyMetadataUnchanged({
     repositoryRoot,
     stage,
     missingCode: 'DEPENDENCY_METADATA_CHANGED',
+    npm: baseline.npm,
   });
   if (current.hash !== baseline.hash) {
     throw new AgentWorkflowError(
@@ -4024,10 +4140,19 @@ async function createDependencyInputFingerprint({
   runner,
   repositoryRoot,
   stage = 'preflight',
+  npm = false,
 }) {
-  const paths = (await listRepositoryPaths(runner, repositoryRoot, stage))
+  let paths = (await listRepositoryPaths(runner, repositoryRoot, stage))
     .filter(isDependencyInputPath)
     .sort();
+  // npm reads the .npmrc of the root also when Git ignores it, and one with
+  // script-shell decides what a gate runs.
+  if (
+    npm &&
+    !paths.includes('.npmrc') &&
+    (await lstat(join(repositoryRoot, '.npmrc')).catch(() => undefined))
+  )
+    paths = [...paths, '.npmrc'].sort();
   const entries = [];
   let totalBytes = 0;
   for (const path of paths) {
@@ -4053,6 +4178,7 @@ async function createDependencyInputFingerprint({
     entries,
     totalBytes,
     hash: manifestHash(entries),
+    ...(npm ? { npm: true } : {}),
   };
 }
 
@@ -4066,35 +4192,38 @@ async function assertDependencyInputsUnchanged({
     runner,
     repositoryRoot,
     stage,
+    npm: baseline.npm,
   });
   if (current.hash !== baseline.hash) {
     throw new AgentWorkflowError(
-      msg('deps.inputsChanged'),
+      msg('deps.inputsChanged', {
+        install: baseline.npm ? NPM_INSTALL_COMMAND : PNPM_INSTALL_COMMAND,
+      }),
       { code: 'DEPENDENCY_INPUT_CHANGED', stage },
     );
   }
 }
 
-function dependencyStateRepairMessage(reason) {
-  return msg('deps.repair', { reason });
+function dependencyStateRepairMessage(reason, install = PNPM_INSTALL_COMMAND) {
+  return msg('deps.repair', { reason, install });
 }
 
-async function copyPnpmValidationInputs({ dependencyInputs, targetRoot }) {
+const isPnpmValidationInput = (path) =>
+  basename(path) === 'package.json' ||
+  [
+    'pnpm-lock.yaml',
+    'pnpm-workspace.yaml',
+    '.npmrc',
+    '.pnpmfile.cjs',
+    '.pnpmfile.mjs',
+  ].includes(basename(path)) ||
+  path.endsWith('.patch');
+const isNpmValidationInput = (path) =>
+  ['package.json', 'package-lock.json', '.npmrc'].includes(basename(path));
+
+async function copyValidationInputs({ dependencyInputs, targetRoot, isInput }) {
   for (const entry of dependencyInputs.entries) {
-    if (
-      entry.type !== 'file' ||
-      !(
-        basename(entry.path) === 'package.json' ||
-        [
-          'pnpm-lock.yaml',
-          'pnpm-workspace.yaml',
-          '.npmrc',
-          '.pnpmfile.cjs',
-          '.pnpmfile.mjs',
-        ].includes(basename(entry.path)) ||
-        entry.path.endsWith('.patch')
-      )
-    ) {
+    if (entry.type !== 'file' || !isInput(entry.path)) {
       continue;
     }
     const target = resolve(targetRoot, entry.path);
@@ -4109,13 +4238,167 @@ async function copyPnpmValidationInputs({ dependencyInputs, targetRoot }) {
   }
 }
 
-async function verifyInstalledDependencyState({
+// The dependency fields of a manifest as npm repeats them in the lockfile: an
+// empty object is left out, and a name that is also in optionalDependencies
+// is not in dependencies.
+function npmDependencyFields(manifest) {
+  const fields = Object.fromEntries(
+    NPM_DEPENDENCY_FIELDS.map((field) => [
+      field,
+      isPlainObject(manifest?.[field]) ? { ...manifest[field] } : {},
+    ]),
+  );
+  for (const name of Object.keys(fields.optionalDependencies))
+    delete fields.dependencies[name];
+  return fields;
+}
+
+// The installed state and the manifests of an npm project against its
+// package-lock.json. npm ls does not see a missing optional package or a
+// version changed within its range, and npm ci --dry-run does not see a
+// removed dependency; the comparisons here do.
+async function verifyInstalledNpmState({
   runner,
+  repositoryRoot,
   dependencyMetadata,
   dependencyInputs,
   environment,
   tempRoot,
 }) {
+  const stop = (code, reason) =>
+    new AgentWorkflowError(
+      dependencyStateRepairMessage(reason, NPM_INSTALL_COMMAND),
+      { code, stage: 'preflight' },
+    );
+  const inputs = new Map(
+    dependencyInputs.entries.map((entry) => [entry.path, entry]),
+  );
+  const lockEntry = inputs.get('package-lock.json');
+  if (lockEntry?.type !== 'file')
+    throw stop('DEPENDENCY_STATE_STALE', msg('deps.npmLockMissing'));
+  const lock = parseJsonObject(lockEntry.content);
+  if (![2, 3].includes(lock?.lockfileVersion) || !isPlainObject(lock.packages))
+    throw new AgentWorkflowError(msg('deps.npmLockInvalid'), {
+      code: 'DEPENDENCY_INPUT_INVALID',
+      stage: 'preflight',
+    });
+
+  const [recorded] = dependencyMetadata.entries;
+  let installed = {};
+  if (recorded.exists) {
+    const content = await readFile(join(repositoryRoot, recorded.path));
+    installed = parseJsonObject(content)?.packages;
+    if (
+      createHash('sha256').update(content).digest('hex') !== recorded.sha256 ||
+      !isPlainObject(installed)
+    )
+      throw stop(
+        'DEPENDENCY_STATE_STALE',
+        msg('deps.npmLockMismatch', { path: JSON.stringify(recorded.path) }),
+      );
+  }
+  // Only packages that nothing but optional dependencies need may be missing.
+  // devOptional and peer packages are installed.
+  const different =
+    Object.keys(installed).find(
+      (path) =>
+        !Object.hasOwn(lock.packages, path) ||
+        !isDeepStrictEqual(installed[path], lock.packages[path]),
+    ) ??
+    Object.keys(lock.packages).find(
+      (path) =>
+        path !== '' &&
+        !Object.hasOwn(installed, path) &&
+        lock.packages[path]?.optional !== true,
+    );
+  if (different !== undefined)
+    throw stop(
+      'DEPENDENCY_STATE_STALE',
+      msg('deps.npmLockMismatch', { path: JSON.stringify(different) }),
+    );
+
+  const runNpm = (args, cwd, label) =>
+    safeRun(
+      runner,
+      'npm',
+      [...args],
+      { cwd, env: environment, stage: 'preflight', timeoutMs: 2 * 60_000 },
+      label,
+    );
+  // The root ('') and the workspaces and linked directories of the project.
+  // A directory outside the repository has no manifest here.
+  for (const path of new Set(['', ...Object.keys(lock.packages)])) {
+    const segments = path.split('/');
+    if (segments.includes('node_modules') || segments[0] === '..') continue;
+    const manifestPath = path === '' ? 'package.json' : `${path}/package.json`;
+    const entry = inputs.get(manifestPath);
+    const manifest =
+      entry?.type === 'file' ? parseJsonObject(entry.content) : undefined;
+    if (
+      !manifest ||
+      !isDeepStrictEqual(
+        npmDependencyFields(manifest),
+        npmDependencyFields(lock.packages[path]),
+      )
+    )
+      throw stop(
+        'DEPENDENCY_MANIFEST_MISMATCH',
+        msg('deps.npmManifestMismatch', { path: JSON.stringify(manifestPath) }),
+      );
+  }
+  const listed = await runNpm(
+    NPM_LS_ARGS,
+    repositoryRoot,
+    msg('deps.npmTreeUnverifiable'),
+  );
+  if (listed.code !== 0)
+    throw stop(
+      'DEPENDENCY_STATE_STALE',
+      msg('deps.npmTreeInvalid', { detail: conciseProcessFailure(listed) }),
+    );
+  const validationRoot = join(tempRoot, 'dependency-validation');
+  await mkdir(validationRoot, { recursive: true, mode: 0o700 });
+  try {
+    await copyValidationInputs({
+      dependencyInputs,
+      targetRoot: validationRoot,
+      isInput: isNpmValidationInput,
+    });
+    const validation = await runNpm(
+      NPM_CI_ARGS,
+      validationRoot,
+      msg('deps.manifestsUnverifiable', { lockfile: 'package-lock.json' }),
+    );
+    if (validation.code !== 0)
+      throw stop(
+        'DEPENDENCY_MANIFEST_MISMATCH',
+        msg('deps.manifestsMismatch', {
+          lockfile: 'package-lock.json',
+          detail: conciseProcessFailure(validation),
+        }),
+      );
+  } finally {
+    await rm(validationRoot, { recursive: true, force: true });
+  }
+}
+
+async function verifyInstalledDependencyState({
+  runner,
+  repositoryRoot,
+  dependencyMetadata,
+  dependencyInputs,
+  environment,
+  tempRoot,
+}) {
+  if (dependencyMetadata.npm)
+    return verifyInstalledNpmState({
+      runner,
+      repositoryRoot,
+      dependencyMetadata,
+      dependencyInputs,
+      environment,
+      tempRoot,
+    });
   const repositoryLock = dependencyInputs.entries.find(
     (entry) => entry.path === 'pnpm-lock.yaml',
   );
@@ -4142,9 +4425,10 @@ async function verifyInstalledDependencyState({
   const virtualStoreDirectory = join(validationRoot, '.virtual-store');
   await mkdir(validationRoot, { recursive: true, mode: 0o700 });
   try {
-    await copyPnpmValidationInputs({
+    await copyValidationInputs({
       dependencyInputs,
       targetRoot: validationRoot,
+      isInput: isPnpmValidationInput,
     });
     const validation = await safeRun(
       runner,
@@ -4171,12 +4455,13 @@ async function verifyInstalledDependencyState({
         stage: 'preflight',
         timeoutMs: 2 * 60_000,
       },
-      msg('deps.manifestsUnverifiable'),
+      msg('deps.manifestsUnverifiable', { lockfile: 'pnpm-lock.yaml' }),
     );
     if (validation.code !== 0) {
       throw new AgentWorkflowError(
         dependencyStateRepairMessage(
           msg('deps.manifestsMismatch', {
+            lockfile: 'pnpm-lock.yaml',
             detail: conciseProcessFailure(validation),
           }),
         ),
@@ -4185,6 +4470,194 @@ async function verifyInstalledDependencyState({
     }
   } finally {
     await rm(validationRoot, { recursive: true, force: true });
+  }
+}
+
+// The npm version a project asks for ({ specification, version }, both null
+// without a packageManager field), or undefined for a project that is not an
+// npm project: that one takes the pnpm path with its own checks.
+async function readNpmProject(repositoryRoot) {
+  const stop = (message) =>
+    new AgentWorkflowError(message, {
+      code: 'INVALID_PACKAGE_MANAGER',
+      stage: 'preflight',
+    });
+  const present = (name) =>
+    lstat(join(repositoryRoot, name)).then(
+      () => true,
+      () => false,
+    );
+  const packagePath = join(repositoryRoot, 'package.json');
+  const metadata = await lstat(packagePath).catch(() => undefined);
+  if (!metadata?.isFile()) return undefined;
+  const packageJson = parseJsonObject(await readFile(packagePath));
+  if (!packageJson) return undefined;
+  const { packageManager: specification = null } = packageJson;
+  let version = null;
+  if (!Object.hasOwn(packageJson, 'packageManager')) {
+    if (!(await present('package-lock.json'))) return undefined;
+    for (const name of OTHER_LOCKFILES)
+      if (await present(name)) throw stop(msg('npm.lockfiles', { name }));
+  } else {
+    if (typeof specification !== 'string' || !specification.startsWith('npm@'))
+      return undefined;
+    version = specification.slice('npm@'.length);
+    if (EXACT_SEMVER_PATTERN.test(version.split('+')[0]) && version.includes('+'))
+      throw stop(msg('npm.hashSuffix'));
+    if (!EXACT_SEMVER_PATTERN.test(version)) throw stop(msg('npm.pinExact'));
+  }
+  if (await present('npm-shrinkwrap.json')) throw stop(msg('npm.shrinkwrap'));
+  return { specification, version };
+}
+
+// The package manager of a project: { manager: 'npm' | 'pnpm', ... } with the
+// fields of readNpmProject or readPinnedPnpmVersion.
+async function readPackageManager(repositoryRoot) {
+  const npm = await readNpmProject(repositoryRoot);
+  return npm
+    ? { manager: 'npm', ...npm }
+    : { manager: 'pnpm', ...(await readPinnedPnpmVersion(repositoryRoot)) };
+}
+
+// Runs npm --version and returns the version; expected: the version it must
+// be, or null for any exact one.
+async function verifyNpmVersion({
+  runner,
+  repositoryRoot,
+  environment,
+  expected,
+  stage = 'preflight',
+}) {
+  const result = await requiredRun(
+    runner,
+    'npm',
+    ['--version'],
+    {
+      cwd: repositoryRoot,
+      env: environment,
+      stage,
+      timeoutMs: 30_000,
+      exactStdoutLimitBytes: MAX_GIT_SCALAR_BYTES,
+    },
+    msg('npm.versionUnreadable'),
+  );
+  const version = result.stdout.trim();
+  if (
+    !EXACT_SEMVER_PATTERN.test(version) ||
+    (expected !== null && version !== expected)
+  )
+    throw new AgentWorkflowError(
+      msg('npm.versionMismatch', {
+        actual: JSON.stringify(version),
+        expected: JSON.stringify(expected),
+      }),
+      { code: 'NPM_VERSION_MISMATCH', stage },
+    );
+  return version;
+}
+
+// npm refuses this command when workspace is set (.npmrc) and when the
+// repository is itself a workspace of a project above it. In both cases
+// npm run would run the script of another package.
+async function assertNpmSettings({ runner, repositoryRoot, environment }) {
+  const result = await safeRun(
+    runner,
+    'npm',
+    ['config', 'get', 'workspace'],
+    { cwd: repositoryRoot, env: environment, stage: 'preflight', timeoutMs: 30_000 },
+    msg('npm.settingsUnreadable'),
+  );
+  if (result.code !== 0)
+    throw new AgentWorkflowError(
+      msg('npm.workspaceSetting', { detail: conciseProcessFailure(result) }),
+      { code: 'INVALID_CONFIGURATION', stage: 'preflight' },
+    );
+}
+
+// The program of every gate is Git or the package manager of the project.
+function assertCheckPrograms(profile, manager) {
+  for (const [check, { program }] of Object.entries(
+    resolveRunnerProfile(profile).checks,
+  ))
+    if (program !== 'git' && program !== manager)
+      throw new AgentWorkflowError(
+        msg('profile.checkProgram', { check, manager }),
+        { code: 'INVALID_CONFIGURATION', stage: 'preflight' },
+      );
+}
+
+// npm run exits 0 for a script that is an empty text, so a gate with one
+// would be green without a check. A missing script stays with npm: exit 1.
+async function assertNpmScripts({ runner, repositoryRoot, environment, profile }) {
+  const manifests = new Map();
+  const readScripts = async (check, workspace) => {
+    if (workspace === undefined) {
+      const manifest = parseJsonObject(
+        await readFile(join(repositoryRoot, 'package.json')),
+      );
+      return [manifest?.scripts];
+    }
+    const result = await safeRun(
+      runner,
+      'npm',
+      ['pkg', 'get', 'scripts', '--workspace', workspace],
+      { cwd: repositoryRoot, env: environment, stage: 'preflight', timeoutMs: 30_000 },
+      msg('npm.settingsUnreadable'),
+    );
+    const scripts =
+      result.code === 0
+        ? parseJsonObject(Buffer.from(result.stdout))
+        : undefined;
+    if (!scripts)
+      throw new AgentWorkflowError(
+        msg('npm.workspaceUnreadable', {
+          check,
+          detail: conciseProcessFailure(result),
+        }),
+        { code: 'INVALID_CONFIGURATION', stage: 'preflight' },
+      );
+    return Object.values(scripts);
+  };
+  for (const [check, { program, args }] of Object.entries(
+    resolveRunnerProfile(profile).checks,
+  )) {
+    if (program !== 'npm') continue;
+    const { script, workspace } = parseNpmScriptArgv(args);
+    if (!manifests.has(workspace))
+      manifests.set(workspace, await readScripts(check, workspace));
+    if (
+      manifests
+        .get(workspace)
+        .some(
+          (scripts) =>
+            isPlainObject(scripts) &&
+            typeof scripts[script] === 'string' &&
+            scripts[script].trim() === '',
+        )
+    )
+      throw new AgentWorkflowError(msg('npm.emptyScript', { check }), {
+        code: 'INVALID_CONFIGURATION',
+        stage: 'preflight',
+      });
+  }
+}
+
+// The preflight of an npm project outside a run (doctor): the npm of PATH,
+// the settings and, with a profile, its gates, in a temporary environment
+// that is removed. npm would write its logs to the home directory otherwise.
+async function checkNpmProject({ runner, repositoryRoot, source, profile }) {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'ringi-npm-'));
+  try {
+    const { npm } = await createCheckEnvironment({
+      runner,
+      repositoryRoot,
+      tempRoot,
+      source,
+      profile,
+    });
+    return npm;
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
   }
 }
 
@@ -4590,16 +5063,82 @@ async function verifyPinnedPnpm({
   }
 }
 
+// The npm of the project comes from PATH and is trusted like Node.js and Git:
+// no Corepack and no copy, only its version is checked.
+async function createNpmCheckEnvironment({
+  runner,
+  repositoryRoot,
+  tempRoot,
+  source,
+  profile,
+  dockerHost,
+  pinned,
+}) {
+  await findExecutable('npm', source);
+  const [environment, codexEnvironment] = await Promise.all([
+    createIsolatedCheckEnvironment({ tempRoot, source, npm: true }),
+    createIsolatedCodexEnvironment({ tempRoot, source, npm: true }),
+  ]);
+  const version = await verifyNpmVersion({
+    runner,
+    repositoryRoot,
+    environment,
+    expected: pinned.version,
+  });
+  await assertNpmSettings({ runner, repositoryRoot, environment });
+  if (profile !== undefined)
+    await assertNpmScripts({ runner, repositoryRoot, environment, profile });
+  return {
+    environment,
+    codexEnvironment,
+    dockerHost,
+    npm: { required: pinned.specification, version },
+  };
+}
+
+// What the gates run with must be what the preflight checked: the version of
+// npm, or the isolated Corepack cache.
+async function assertPackageManagerUnchanged({
+  runner,
+  repositoryRoot,
+  prepared,
+  stage,
+}) {
+  if (prepared.npm)
+    await verifyNpmVersion({
+      runner,
+      repositoryRoot,
+      environment: prepared.environment,
+      expected: prepared.npm.version,
+      stage,
+    });
+  else
+    await assertPreparedCorepackCacheUnchanged({ cache: prepared.cache, stage });
+}
+
+// profile: with it, every gate must fit the package manager of the project.
 async function createCheckEnvironment({
   runner,
   repositoryRoot,
   tempRoot,
   source = process.env,
+  profile,
   maxEntries,
   maxBytes,
 }) {
   const dockerHost = readOptionalLocalDockerHost(source);
-  const pinned = await readPinnedPnpmVersion(repositoryRoot);
+  const { manager, ...pinned } = await readPackageManager(repositoryRoot);
+  if (profile !== undefined) assertCheckPrograms(profile, manager);
+  if (manager === 'npm')
+    return createNpmCheckEnvironment({
+      runner,
+      repositoryRoot,
+      tempRoot,
+      source,
+      profile,
+      dockerHost,
+      pinned,
+    });
   const sourceHome = resolveCorepackHome(source);
   const codexCorepackHome = join(tempRoot, 'codex-environment', 'corepack');
   const checkCorepackHome = join(tempRoot, 'check-environment', 'corepack');
@@ -5538,6 +6077,7 @@ function codexPrompt({
   // The implementer's project guidance (isPromptGuidance), implementation
   // mode only; without it the prompt is exactly the fixed one.
   guidance,
+  npm = false,
 }) {
   // Order of validation as before the move: model first, then task mode.
   const selectedCodexModel = resolveCodexModel(codexModel);
@@ -5546,6 +6086,7 @@ function codexPrompt({
   return buildCodexPrompt({
     locale: currentLocale(),
     ...promptGuidanceOption(guidance, selectedTaskMode, 'implementer'),
+    ...(npm ? { npm: true } : {}),
     task,
     round,
     findings,
@@ -5717,6 +6258,41 @@ function pnpmRunArgv(args) {
   const { filter, script } = parsePnpmScriptArgv(args);
   return [...(filter ? ['--filter', filter] : []), 'run', script];
 }
+
+// The same for npm: undefined for any argv but the allowed shapes, so also
+// for every alias, abbreviation and option of npm.
+function parseNpmScriptArgv(args) {
+  if (args.length === 1)
+    return args[0] === 'test' ? { script: 'test' } : undefined;
+  const [run, script, option, workspace] = args;
+  if (
+    run !== 'run' ||
+    !PNPM_SCRIPT_NAME.test(script) ||
+    PNPM_BUILTIN_COMMANDS.has(script)
+  )
+    return undefined;
+  if (args.length === 2) return { script };
+  if (
+    args.length !== 4 ||
+    option !== '--workspace' ||
+    !PNPM_PACKAGE_NAME.test(workspace) ||
+    workspace.includes('..')
+  )
+    return undefined;
+  return { script, workspace };
+}
+
+function npmRunArgv(args) {
+  const { script, workspace } = parseNpmScriptArgv(args);
+  return ['run', script, ...(workspace ? ['--workspace', workspace] : [])];
+}
+
+// Per program that runs package scripts: the parser of its allowed argv and
+// the argv that is executed.
+const SCRIPT_PROGRAMS = Object.freeze({
+  pnpm: Object.freeze({ parse: parsePnpmScriptArgv, runArgv: pnpmRunArgv }),
+  npm: Object.freeze({ parse: parseNpmScriptArgv, runArgv: npmRunArgv }),
+});
 
 function isAllowedGitCheckArgv(args) {
   const [subcommand, ...options] = args;
@@ -5905,7 +6481,7 @@ function resolveRunnerProfileFields(profile = DEFAULT_RUNNER_PROFILE) {
     if (
       fields.program === 'git'
         ? !isAllowedGitCheckArgv(args)
-        : !parsePnpmScriptArgv(args)
+        : !SCRIPT_PROGRAMS[fields.program].parse(args)
     )
       invalid();
     if (
@@ -5925,11 +6501,11 @@ function resolveRunnerProfileFields(profile = DEFAULT_RUNNER_PROFILE) {
       definition[flag] = fields[flag];
     }
     if (Object.hasOwn(fields, 'nestedInvocations')) {
-      if (fields.program !== 'pnpm') invalid();
+      if (!Object.hasOwn(SCRIPT_PROGRAMS, fields.program)) invalid();
       definition.nestedInvocations = Object.freeze(
         list(fields.nestedInvocations).map((value) => {
           const args = argv(value);
-          if (!parsePnpmScriptArgv(args)) invalid();
+          if (!SCRIPT_PROGRAMS[fields.program].parse(args)) invalid();
           return args;
         }),
       );
@@ -6510,21 +7086,22 @@ function checkDefinition(profile, name) {
   return Object.hasOwn(profile.checks, name) ? profile.checks[name] : undefined;
 }
 
-function allowedPnpmInvocations(checks, profile) {
+function allowedPnpmInvocations(checks, profile, program = 'pnpm') {
   const selectedProfile = resolveRunnerProfile(profile);
+  const { runArgv } = SCRIPT_PROGRAMS[program];
   const invocations = new Map();
   const add = (args) => invocations.set(JSON.stringify(args), [...args]);
   for (const option of PNPM_VERSION_ARGV) add([option]);
   for (const name of checks) {
     const definition = checkDefinition(selectedProfile, name);
-    if (definition?.program !== 'pnpm') continue;
+    if (definition?.program !== program) continue;
     // The check argv and its explicit 'run' form (never 'run run …').
     add(definition.args);
-    add(pnpmRunArgv(definition.args));
+    add(runArgv(definition.args));
   }
   // Nested invocations are exact argv lists, added in registry order.
   for (const [name, definition] of Object.entries(selectedProfile.checks)) {
-    if (!checks.includes(name)) continue;
+    if (!checks.includes(name) || definition.program !== program) continue;
     for (const args of definition.nestedInvocations ?? []) add(args);
   }
   return [...invocations.values()];
@@ -6534,6 +7111,8 @@ async function createPackageManagerGuards({
   directory,
   pnpmPath,
   corepackPath,
+  // Set for an npm project, instead of pnpmPath and corepackPath.
+  npmPath,
   checks,
   profile,
   otherPackageManagerPaths = {},
@@ -6542,10 +7121,32 @@ async function createPackageManagerGuards({
   await mkdir(binDirectory, { recursive: true, mode: 0o700 });
   // Each allowed argv maps to the argv actually executed: the version queries
   // as they are, script invocations in their explicit 'run' form.
-  const allowed = allowedPnpmInvocations(checks, profile).map((args) => [
-    JSON.stringify(args),
-    PNPM_VERSION_ARGV.has(args.join(' ')) ? args : pnpmRunArgv(args),
-  ]);
+  const program = npmPath === undefined ? 'pnpm' : 'npm';
+  const { runArgv } = SCRIPT_PROGRAMS[program];
+  const allowed = allowedPnpmInvocations(checks, profile, program).map(
+    (args) => [
+      JSON.stringify(args),
+      PNPM_VERSION_ARGV.has(args.join(' ')) ? args : runArgv(args),
+    ],
+  );
+  // npm runs with Ringi's settings (NPM_ENVIRONMENT), whatever the shell of
+  // the writer or the calling script has set, in any spelling.
+  const npmSource = `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process');
+const allowed = new Map(${JSON.stringify(allowed)});
+const args = allowed.get(JSON.stringify(process.argv.slice(2)));
+if (!args) {
+  process.stderr.write(${JSON.stringify(`${msg('guard.npmBlocked')}\n`)});
+  process.exit(126);
+}
+const settings = ${JSON.stringify(NPM_ENVIRONMENT)};
+const env = {};
+for (const [name, value] of Object.entries(process.env))
+  if (!Object.hasOwn(settings, name.toLowerCase().replaceAll('-', '_'))) env[name] = value;
+Object.assign(env, settings);
+const result = spawnSync(${JSON.stringify(npmPath)}, args, { stdio: 'inherit', shell: false, env });
+process.exit(result.status ?? 1);
+`;
   const pnpmSource = `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
 const allowed = new Map(${JSON.stringify(allowed)});
@@ -6567,7 +7168,9 @@ if (args.length !== 1 || args[0] !== '--version') {
 const result = spawnSync(${JSON.stringify(corepackPath)}, args, { stdio: 'inherit', shell: false });
 process.exit(result.status ?? 1);
 `;
-  const blockedManagerSources = BLOCKED_PACKAGE_MANAGERS.map((name) => {
+  const blockedManagerSources = (
+    npmPath === undefined ? BLOCKED_PACKAGE_MANAGERS : NPM_BLOCKED_PACKAGE_MANAGERS
+  ).map((name) => {
     const executable = otherPackageManagerPaths[name] ?? null;
     return [
       name,
@@ -6589,8 +7192,12 @@ process.exit(result.status ?? 1);
     ];
   });
   await Promise.all([
-    writeFile(join(binDirectory, 'pnpm'), pnpmSource, { mode: 0o500 }),
-    writeFile(join(binDirectory, 'corepack'), corepackSource, { mode: 0o500 }),
+    ...(npmPath === undefined
+      ? [
+          writeFile(join(binDirectory, 'pnpm'), pnpmSource, { mode: 0o500 }),
+          writeFile(join(binDirectory, 'corepack'), corepackSource, { mode: 0o500 }),
+        ]
+      : [writeFile(join(binDirectory, 'npm'), npmSource, { mode: 0o500 })]),
     ...blockedManagerSources.map(([name, source]) =>
       writeFile(join(binDirectory, name), source, { mode: 0o500 }),
     ),
@@ -6604,13 +7211,17 @@ async function createAgentCommandGuards({
   gitPath,
   pnpmPath,
   corepackPath,
+  npmPath,
   checks,
   profile,
   otherPackageManagerPaths,
 }) {
   const binDirectory = join(directory, 'guard-bin');
+  const blocked =
+    npmPath === undefined ? BLOCKED_PACKAGE_MANAGERS : NPM_BLOCKED_PACKAGE_MANAGERS;
+  const guarded = npmPath === undefined ? ['pnpm', 'corepack'] : ['npm'];
   const existing = await Promise.all(
-    ['git', 'pnpm', 'corepack', ...BLOCKED_PACKAGE_MANAGERS].map((name) =>
+    ['git', ...guarded, ...blocked].map((name) =>
       lstat(join(binDirectory, name)).catch(() => undefined),
     ),
   );
@@ -6622,7 +7233,7 @@ async function createAgentCommandGuards({
     otherPackageManagerPaths ??
     Object.fromEntries(
       await Promise.all(
-        BLOCKED_PACKAGE_MANAGERS.map(async (name) => [
+        blocked.map(async (name) => [
           name,
           await findOptionalExecutable(name),
         ]),
@@ -6632,6 +7243,7 @@ async function createAgentCommandGuards({
     directory,
     pnpmPath,
     corepackPath,
+    npmPath,
     checks,
     profile,
     otherPackageManagerPaths: resolvedOtherPackageManagerPaths,
@@ -8317,7 +8929,7 @@ const ANALYSIS_PRE_REVIEW_CHECKS = Object.freeze([
   'NO_NEW_SECRETS',
   'DEPENDENCY_INPUTS_UNCHANGED',
   'DEPENDENCY_METADATA_UNCHANGED',
-  'COREPACK_CACHE_UNCHANGED',
+  'COREPACK_CACHE_UNCHANGED', // npm: NPM_VERSION_UNCHANGED (analysisCheckName)
   'ANALYSIS_ARTIFACT_COMPLETE',
   'ANALYSIS_ARTIFACT_INTEGRITY',
 ]);
@@ -8328,7 +8940,14 @@ const ANALYSIS_POST_REVIEW_CHECKS = Object.freeze([
   'REVIEW_CONFIRMATION_VERIFIED',
 ]);
 
-function createAnalysisIntegrityReport({ postReview = false } = {}) {
+// What the check of the package manager compares in an npm project.
+function analysisCheckName(name, npm) {
+  return npm && name === 'COREPACK_CACHE_UNCHANGED'
+    ? 'NPM_VERSION_UNCHANGED'
+    : name;
+}
+
+function createAnalysisIntegrityReport({ postReview = false, npm = false } = {}) {
   return {
     schemaVersion: 1,
     source: 'agent-review-loop-runner',
@@ -8336,7 +8955,7 @@ function createAnalysisIntegrityReport({ postReview = false } = {}) {
     checks: (postReview
       ? ANALYSIS_POST_REVIEW_CHECKS
       : ANALYSIS_PRE_REVIEW_CHECKS
-    ).map((name) => ({ name, status: 'PASS' })),
+    ).map((name) => ({ name: analysisCheckName(name, npm), status: 'PASS' })),
   };
 }
 
@@ -8356,7 +8975,8 @@ function validateAnalysisIntegrityReport(report, { postReview = false } = {}) {
       (check, index) =>
         !isPlainObject(check) ||
         Object.keys(check).length !== 2 ||
-        check.name !== expected[index] ||
+        (check.name !== expected[index] &&
+          check.name !== analysisCheckName(expected[index], true)) ||
         check.status !== 'PASS',
     )
   ) {
@@ -8406,11 +9026,14 @@ async function runChecks({
         checkEnvironment.DOCKER_HOST = dockerHost;
       }
       // The check name keeps the profile argv; pnpm always runs it as
-      // [--filter package] run script.
+      // [--filter package] run script, npm as run script [--workspace package]
+      // and with the settings that its result depends on.
       const args =
-        definition.program === 'pnpm'
-          ? pnpmRunArgv(definition.args)
-          : definition.args;
+        definition.program === 'git'
+          ? definition.args
+          : SCRIPT_PROGRAMS[definition.program].runArgv(definition.args);
+      if (definition.program === 'npm')
+        Object.assign(checkEnvironment, NPM_ENVIRONMENT);
       result = await runner.run(definition.program, args, {
         cwd: repositoryRoot,
         stage: 'checks',
@@ -8496,7 +9119,7 @@ async function assertQaStateUnchanged({
   dependencyMetadata,
   dependencyInputs,
   repositoryManifest,
-  cache,
+  prepared,
   stage = 'checks',
 }) {
   const failures = [];
@@ -8522,7 +9145,9 @@ async function assertQaStateUnchanged({
       stage,
     }),
   );
-  await capture(() => assertPreparedCorepackCacheUnchanged({ cache, stage }));
+  await capture(() =>
+    assertPackageManagerUnchanged({ runner, repositoryRoot, prepared, stage }),
+  );
   await capture(() =>
     assertGitIdentityStable({
       runner,
@@ -8928,6 +9553,8 @@ async function runCodexRound({
   gitPath,
   pnpmPath,
   corepackPath,
+  // Set for an npm project, which needs no pnpm and no Corepack.
+  npmPath,
   task,
   checks,
   profile,
@@ -8976,15 +9603,32 @@ async function runCodexRound({
   const guardBin = await createAgentCommandGuards({
     directory: tempRoot,
     gitPath,
-    pnpmPath: pnpmPath ?? (await findExecutable('pnpm')),
-    corepackPath: corepackPath ?? (await findExecutable('corepack')),
+    ...(npmPath === undefined
+      ? {
+          pnpmPath: pnpmPath ?? (await findExecutable('pnpm')),
+          corepackPath: corepackPath ?? (await findExecutable('corepack')),
+        }
+      : { npmPath }),
     checks: checks ?? task.checks ?? checkSets.base,
     profile,
   });
   if (
-    !environment?.COREPACK_HOME ||
-    environment.COREPACK_ENABLE_NETWORK !== '0' ||
-    !environment.NPM_CONFIG_USERCONFIG
+    npmPath !== undefined &&
+    (!environment?.NPM_CONFIG_USERCONFIG ||
+      Object.entries(NPM_ENVIRONMENT).some(
+        ([name, value]) => environment[name] !== value,
+      ))
+  ) {
+    throw new AgentWorkflowError(msg('writer.npmConfig'), {
+      code: 'INVALID_IMPLEMENTER_ENVIRONMENT',
+      stage: 'preflight',
+    });
+  }
+  if (
+    npmPath === undefined &&
+    (!environment?.COREPACK_HOME ||
+      environment.COREPACK_ENABLE_NETWORK !== '0' ||
+      !environment.NPM_CONFIG_USERCONFIG)
   ) {
     throw new AgentWorkflowError(
       msg('writer.offlineConfig'),
@@ -9060,6 +9704,7 @@ async function runCodexRound({
           taskMode: selectedTaskMode,
           codexModel: selectedCodexModel,
           guidance,
+          npm: npmPath !== undefined,
         }),
         timeoutMs,
         stage: 'implementer',
@@ -10987,6 +11632,11 @@ async function runWorkflow(options) {
   // primary stop code, before a change of the profile.
   let runnerReport;
   const runnerFields = () => (runnerReport ? { runner: runnerReport } : {});
+  // An npm project (readNpmProject), and the npm its run uses (report field
+  // npm: { required, version }); undefined in a pnpm project.
+  let npmProject;
+  let npmReport;
+  const npmFields = () => (npmReport ? { npm: { ...npmReport } } : {});
   const runnerViolationFirst = (error, stage) => {
     if (!runnerReport || error?.code === 'RUNNER_MODIFIED') return error;
     try {
@@ -11466,12 +12116,15 @@ async function runWorkflow(options) {
       ? await readRepositoryManifest({ runner, cwd, stage: 'preflight' })
       : undefined;
     const secretBaseline = await establishSecretBaseline({ runner, cwd });
+    npmProject = await readNpmProject(cwd);
     const dependencyMetadata = await createDependencyMetadataFingerprint({
       repositoryRoot: cwd,
+      npm: Boolean(npmProject),
     });
     const dependencyInputs = await createDependencyInputFingerprint({
       runner,
       repositoryRoot: cwd,
+      npm: Boolean(npmProject),
     });
     const environment = await environmentReport({
       runner,
@@ -11505,9 +12158,12 @@ async function runWorkflow(options) {
       repositoryRoot: cwd,
       tempRoot,
       source: sourceEnvironment,
+      profile: selectedProfile,
     });
+    npmReport = checkPreparation.npm;
     await verifyInstalledDependencyState({
       runner,
+      repositoryRoot: cwd,
       dependencyMetadata,
       dependencyInputs,
       environment: checkPreparation.environment,
@@ -11733,7 +12389,9 @@ async function runWorkflow(options) {
         checks: task.checks,
         ...(selectedTaskMode === 'analysis'
           ? {
-              integrityChecks: [...ANALYSIS_POST_REVIEW_CHECKS],
+              integrityChecks: ANALYSIS_POST_REVIEW_CHECKS.map((name) =>
+                analysisCheckName(name, Boolean(npmProject)),
+              ),
               analysisArtifact: {
                 required: true,
                 maxBytes: MAX_ANALYSIS_ARTIFACT_BYTES,
@@ -11742,16 +12400,20 @@ async function runWorkflow(options) {
             }
           : {}),
         agents: environment,
-        packageManager: {
-          required: checkPreparation.packageManager,
-          verifiedPnpm: checkPreparation.pnpmVersion,
-          corepackNetwork: 'disabled',
-          isolatedCaches: {
-            codex: true,
-            checks: true,
-            distinct: true,
-          },
-        },
+        ...(npmReport
+          ? {}
+          : {
+              packageManager: {
+                required: checkPreparation.packageManager,
+                verifiedPnpm: checkPreparation.pnpmVersion,
+                corepackNetwork: 'disabled',
+                isolatedCaches: {
+                  codex: true,
+                  checks: true,
+                  distinct: true,
+                },
+              },
+            }),
         dependencyMetadata: {
           verified: true,
           fingerprint: dependencyMetadata.hash,
@@ -11799,6 +12461,7 @@ async function runWorkflow(options) {
         ...promptGuidanceFields(),
         ...projectProfileFields(),
         ...runnerFields(),
+        ...npmFields(),
       };
       output.write(`${JSON.stringify(report, null, 2)}\n`);
       return report;
@@ -11859,11 +12522,14 @@ async function runWorkflow(options) {
     // round: null for the preflight's routing, the round of an escalation.
     if (routing)
       await record('routing', { round: null, ...routingReport() }, 'preflight');
-    const [gitPath, pnpmPath, corepackPath] = await Promise.all([
-      findExecutable('git'),
-      findExecutable('pnpm'),
-      findExecutable('corepack'),
-    ]);
+    const [gitPath, ...managerPaths] = await Promise.all(
+      ['git', ...(npmProject ? ['npm'] : ['pnpm', 'corepack'])].map((name) =>
+        findExecutable(name),
+      ),
+    );
+    const packageManagerPaths = npmProject
+      ? { npmPath: managerPaths[0] }
+      : { pnpmPath: managerPaths[0], corepackPath: managerPaths[1] };
     // Keep the validated input, independently of task objects passed to agents.
     // The real-run preflight also requires executable discovery to succeed.
     verifiedInputMetadata = copyInputMetadata();
@@ -12414,8 +13080,7 @@ async function runWorkflow(options) {
             runDirectory,
             tempRoot,
             gitPath,
-            pnpmPath,
-            corepackPath,
+            ...packageManagerPaths,
             task,
             checks: task.checks,
             profile: selectedProfile,
@@ -12593,7 +13258,7 @@ async function runWorkflow(options) {
               dependencyMetadata,
               dependencyInputs,
               repositoryManifest: analysisRoundBaseline,
-              cache: checkPreparation.cache,
+              prepared: checkPreparation,
               stage: 'analysis',
             });
             await assertAnalysisArtifactIntegrity(analysisArtifact, 'analysis');
@@ -12656,7 +13321,7 @@ async function runWorkflow(options) {
               dependencyMetadata,
               dependencyInputs,
               repositoryManifest: initialManifest,
-              cache: checkPreparation.cache,
+              prepared: checkPreparation,
             }),
           );
         const beforeChecks = reviewOnly
@@ -12666,8 +13331,10 @@ async function runWorkflow(options) {
               cwd,
               stage: 'checks',
             });
-        await assertPreparedCorepackCacheUnchanged({
-          cache: checkPreparation.cache,
+        await assertPackageManagerUnchanged({
+          runner,
+          repositoryRoot: cwd,
+          prepared: checkPreparation,
           stage: 'checks',
         });
         let checks;
@@ -12719,7 +13386,7 @@ async function runWorkflow(options) {
                 dependencyMetadata,
                 dependencyInputs,
                 repositoryManifest: beforeChecks,
-                cache: checkPreparation.cache,
+                prepared: checkPreparation,
               }),
           });
         } catch (error) {
@@ -12733,7 +13400,7 @@ async function runWorkflow(options) {
               dependencyMetadata,
               dependencyInputs,
               repositoryManifest: beforeChecks,
-              cache: checkPreparation.cache,
+              prepared: checkPreparation,
             });
           } catch (integrityError) {
             failure = appendIntegrityViolation(error, integrityError);
@@ -12750,7 +13417,7 @@ async function runWorkflow(options) {
             dependencyMetadata,
             dependencyInputs,
             repositoryManifest: beforeChecks,
-            cache: checkPreparation.cache,
+            prepared: checkPreparation,
           }),
         );
         await assertGitIdentityStable({
@@ -12821,7 +13488,9 @@ async function runWorkflow(options) {
           badge: 'INTEGRITY',
           label: msg('stage.analysisChecks'),
         });
-        integrityReport = createAnalysisIntegrityReport();
+        integrityReport = createAnalysisIntegrityReport({
+          npm: Boolean(npmProject),
+        });
         validateAnalysisIntegrityReport(integrityReport);
         await record(
           'integrity',
@@ -12915,6 +13584,7 @@ async function runWorkflow(options) {
           ...promptGuidanceFields(),
           ...projectProfileFields(),
           ...runnerFields(),
+          ...npmFields(),
           ...checkpointFields(),
           ...ledgerFields(),
         };
@@ -13102,7 +13772,10 @@ async function runWorkflow(options) {
         });
       }
       if (selectedTaskMode === 'analysis') {
-        integrityReport = createAnalysisIntegrityReport({ postReview: true });
+        integrityReport = createAnalysisIntegrityReport({
+          postReview: true,
+          npm: Boolean(npmProject),
+        });
         validateAnalysisIntegrityReport(integrityReport, { postReview: true });
         await record(
           'integrity',
@@ -13314,6 +13987,7 @@ async function runWorkflow(options) {
           ...promptGuidanceFields(),
           ...projectProfileFields(),
           ...runnerFields(),
+          ...npmFields(),
           ...checkpointFields(),
           ...ledgerFields(),
         };
@@ -13408,6 +14082,7 @@ async function runWorkflow(options) {
       ...promptGuidanceFields(),
       ...projectProfileFields(),
       ...runnerFields(),
+      ...npmFields(),
     };
     // The stop is recorded in the signed checkpoint; after a stop that is
     // not resumable every run of the lineage is revoked in the state
@@ -13612,6 +14287,7 @@ async function runWorkflow(options) {
             ...promptGuidanceFields(),
             ...projectProfileFields(),
             ...runnerFields(),
+            ...npmFields(),
             ...ledgerFields(),
           };
           workflowError = new AgentWorkflowError(warning, {
@@ -13726,12 +14402,16 @@ export const internal = {
   listRepositoryPaths,
   manifestHash,
   allowedPnpmInvocations,
+  assertCheckPrograms,
+  checkNpmProject,
   parsePinnedPnpmSpecification,
   readRepositoryManifest,
   copyManifestToSnapshot,
   createReviewContextDirectory,
   writeReviewContextFile,
   readAnalysisMutationFingerprint,
+  readNpmProject,
+  readPackageManager,
   readPinnedPnpmVersion,
   readOptionalLocalDockerHost,
   resolveReviewProfile,

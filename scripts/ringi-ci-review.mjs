@@ -38,11 +38,11 @@ const MAX_LISTED_PATHS = 20;
 export const REVIEW_TASK_PATH = '.agent-review-loop/ci-review/task.md';
 // Paths of the pull request that the review never takes as data, at any
 // depth and in any ASCII letter case: the instructions and settings of agent
-// CLIs, the dependency inputs the core's preflight reads with pnpm
+// CLIs, the dependency inputs the core's preflight reads with pnpm or npm
 // (internal.DEPENDENCY_INPUT_NAMES, package.json among them) and patches of
 // dependencies, installed dependencies and the run state. A pull request
-// that changes one is stopped before the review, so pnpm only ever reads
-// the base's version of them.
+// that changes one is stopped before the review, so the package manager only
+// ever reads the base's version of them.
 const TRUSTED_FILE_NAMES = new Set(
   [
     'AGENTS.md',

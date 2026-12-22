@@ -19,7 +19,8 @@
     "quality-gates",
     "codex",
     "claude-code",
-    "pnpm"
+    "pnpm",
+    "npm"
   ],
   "type": "module",
   "bin": {

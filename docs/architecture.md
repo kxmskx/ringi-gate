@@ -446,7 +446,9 @@ flowchart TD
    `codex --version` (and `claude --version` when review is required), reads
    `AGENTS.md` and `CLAUDE.md` from the repository root, and prepares isolated
    Corepack caches with network disabled for the pinned pnpm version
-   (`packageManager` in `package.json` must be `pnpm@<exact version>`).
+   (`packageManager` in `package.json` must be `pnpm@<exact version>`). In an
+   [npm project](profile.md#npm-projects) it checks the version and the
+   settings of the npm on `PATH` instead, without Corepack.
 2. **Writer round.** The writer receives the task (round 1) or the open
    findings (later rounds) and must return a structured JSON report, which is
    validated against a schema.
@@ -456,8 +458,8 @@ flowchart TD
 4. **Gates.** The runner executes every effective check of the task, one by
    one. Each gate must exit with code 0 within its timeout, and the
    repository manifest (see [Fingerprints and hashes](#fingerprints-and-hashes)),
-   Git state, dependency state and Corepack cache must be identical before
-   and after.
+   Git state, dependency state and Corepack cache (in an npm project the npm
+   version) must be identical before and after.
 5. **Snapshot.** The files of the repository manifest are copied into
    a temporary directory, together with the full diff against HEAD, the
    trusted gate report and the repository instructions. The copy is made
@@ -805,6 +807,12 @@ During the writer round, `PATH` starts with a directory of guard scripts:
 - `corepack`: only `--version`.
 - `npm`, `npx`, `yarn`, `yarnpkg`, `bun`, `bunx`: only `--version`/`-v`.
 
+In an npm project `npm` takes the place of `pnpm`: only `--version`/`-v` and
+the exact argv of the task's npm checks (plus their `nestedInvocations`) pass,
+always executed as `npm run <script> [--workspace <package>]` with Ringi's npm
+settings. Any option, alias or abbreviation makes another argv and is refused.
+`pnpm`, `pnpx` and `corepack` then allow only the version, like the others.
+
 ## Fingerprints and hashes
 
 - Task: SHA-256 of the task file, recorded in the report.
@@ -818,7 +826,8 @@ During the writer round, `PATH` starts with a directory of guard scripts:
 - Snapshot: content hash of the read-only copy, plus a hash of the diff.
 - Dependencies: fingerprints of dependency input files (`package.json`,
   lockfiles, workspace and package manager configuration) and of installed
-  pnpm metadata in `node_modules`.
+  pnpm metadata in `node_modules` (in an npm project
+  `node_modules/.package-lock.json`).
 - Secrets: findings are identified by a hash of label and match. In
   preflight, secret-like content in uncommitted files that is not already in
   HEAD stops the run; later checks stop only on findings that are new
@@ -864,7 +873,7 @@ is in [contract.md](contract.md#stop-codes)):
 | Options and profile | `INVALID_CONFIGURATION`, `INVALID_TASK_MODE`, `INVALID_REVIEW_PROFILE`, `INVALID_IMPLEMENTER_MODEL`, `INVALID_IMPLEMENTER_EFFORT`, `PROVIDER_ROLE_NOT_ALLOWED`, `RUNNER_MODIFIED` (a module of the runner's import graph changed during the run or cannot be read; the primary code; see [cli.md](cli.md)), `PROFILE_MODIFIED` (`ringi.config.mjs` or a module it imports changed during the run; see [profile.md](profile.md#protection-of-ringiconfigmjs)), `PROFILE_UNCOMMITTED` (`ringi run`, `ringi doctor`, `ringi ci classify`, `ringi ci review`: `ringi.config.mjs` or a module it imports is not committed or differs from `HEAD`; with `ringi run` a stop before the run) |
 | Repository | `WRONG_REPOSITORY`, `PROTECTED_BRANCH`, `DETACHED_HEAD`, `STAGED_CHANGES`, `UNEXPECTED_GIT_MUTATION` |
 | Task | `INVALID_TASK`, `INVALID_TASK_CLASS`, `INVALID_TASK_PATH`, `TASK_PATH_ESCAPE`, `UNSUPPORTED_CHECK`, `INVALID_ANALYSIS_REVIEW_FILES` |
-| Environment | `MISSING_EXECUTABLE`, `INVALID_PACKAGE_MANAGER`, `PNPM_CACHE_MISSING`, `PNPM_VERSION_MISMATCH`, `DEPENDENCY_STATE_STALE`, `DEPENDENCY_MANIFEST_MISMATCH`, `IMPLEMENTER_PREFLIGHT_FAILED`, `REVIEWER_PREFLIGHT_FAILED` |
+| Environment | `MISSING_EXECUTABLE`, `INVALID_PACKAGE_MANAGER`, `PNPM_CACHE_MISSING`, `PNPM_VERSION_MISMATCH`, `NPM_VERSION_MISMATCH`, `DEPENDENCY_STATE_STALE`, `DEPENDENCY_MANIFEST_MISMATCH`, `IMPLEMENTER_PREFLIGHT_FAILED`, `REVIEWER_PREFLIGHT_FAILED` |
 | Integrity | `SECRET_DETECTED`, `DEPENDENCY_INPUT_CHANGED`, `DEPENDENCY_METADATA_CHANGED`, `COREPACK_CACHE_CHANGED`, `WORKING_TREE_CHANGED`, `SNAPSHOT_CHANGED`, `PATH_ESCAPE`, `SYMLINK_ESCAPE`, `SNAPSHOT_TOO_LARGE`, `DOCS_CANDIDATE_REJECTED`, `ANALYSIS_WORKING_TREE_WRITE`, `IMPLEMENTER_SCRATCH_NOT_EMPTY`, `IMPLEMENTER_PROCESS_SURVIVED` |
 | Gates | `CHECK_FAILED`, `TIMEOUT`, `INTERRUPTED` |
 | Agents | `PROCESS_FAILED`, `INVALID_AGENT_OUTPUT`, `OUTPUT_LIMIT_EXCEEDED`, `REVIEWER_PROCESS_FAILED`, `REVIEWER_FALLBACK_FAILED`, `PROVIDER_CONTRACT_VIOLATION` |

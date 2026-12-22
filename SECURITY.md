@@ -40,8 +40,9 @@ on.
   never executed as a shell command, and processes are started without a
   shell.
 - During the implementer round, the `git` guard passes only an allowlist of
-  read-only subcommand names (options are not filtered), `pnpm` only the
-  task's declared checks, and other package managers only `--version`/`-v`.
+  read-only subcommand names (options are not filtered), `pnpm` (in an npm
+  project `npm`) only the task's declared checks, and other package managers
+  only `--version`/`-v`.
 - After the implementer round and after the gates, the runner checks branch, HEAD,
   staged changes, dependency inputs, installed dependency metadata and
   secret-like content in tracked and untracked, non-ignored files. After
@@ -238,7 +239,7 @@ secret, the reviewer CLI's credential. Its threat model is in
   Corepack's `.corepack.env`, a dependency input (`package.json`, lockfiles, `.npmrc`, `.pnpmfile.cjs`
   and the core's other dependency input names, at any depth), a `.patch`
   file or `node_modules`, or that adds a symbolic link, is refused before
-  any model (`HUMAN_DECISION_REQUIRED`). The core's preflight runs pnpm,
+  any model (`HUMAN_DECISION_REQUIRED`). The core's preflight runs pnpm or npm,
   which reads the dependency inputs, but only in the base's version, since
   a pull request that changes them never gets that far. The gates of the
   review are only `git` checks, and the merge commit must have the base
@@ -353,6 +354,14 @@ CLI's admin-managed settings.
   permissions and network access;
   only their environment variables are isolated (separate home, configuration
   and cache directories, Corepack network disabled).
+- In an npm project, npm comes from `PATH` and is trusted like Node.js and
+  Git: Ringi compares only its version, not its files. Ringi overrides the npm
+  settings that can make a gate exit with 0 without running its script
+  (`if-present`, `ignore-scripts`, `usage`, `workspaces`, `global`,
+  `location`) and refuses `workspace`. Settings that choose how a script runs,
+  such as `script-shell` and `node-options`, stay with the project: `.npmrc`
+  is a dependency input, so a change during a run stops it, but what it says
+  before the run is trusted like the scripts of `package.json`.
 - Changes to files ignored by Git, and to paths inside the excluded build and
   cache directories listed above (tracked or not), are not detected by the
   working tree checks. Ignored files are not scanned for secrets.

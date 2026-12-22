@@ -278,6 +278,46 @@ provider. One exception: truncation and omission markers in
 agent output (such as `[summary truncated]` and `log omitted`) are
 recognized in both languages, whatever the locale.
 
+### npm projects
+
+`packageManager` in `package.json` decides which package manager a project
+uses: `pnpm@<exact version>` or `npm@<exact version>`. A hash after the npm
+version is refused, because Ringi would not check it. Without the field, a
+project is an npm project when it has `package-lock.json` and no
+`pnpm-lock.yaml`, `yarn.lock` or `bun.lock`; more than one lockfile stops with
+`INVALID_PACKAGE_MANAGER`. `npm-shrinkwrap.json` is not supported.
+
+```js
+checks: {
+  'npm test': { program: 'npm', args: ['test'], timeoutMs: 20 * 60_000 },
+  'npm run lint --workspace @example/api': {
+    program: 'npm',
+    args: ['run', 'lint', '--workspace', '@example/api'],
+    timeoutMs: 10 * 60_000,
+  },
+},
+```
+
+- pnpm and Corepack are not needed. npm comes from `PATH`; another version than
+  the one in `packageManager` stops with `NPM_VERSION_MISMATCH`.
+- Every gate runs with the package manager of the project or with `git`; a
+  `pnpm` check in an npm project, or the other way round, stops the run before
+  any model (`INVALID_CONFIGURATION`).
+- Ringi sets `if-present`, `ignore-scripts`, `usage`, `workspaces`, `global`
+  and `location` for every npm it starts, so that `.npmrc` cannot make a gate
+  pass without running its script. `workspace` in `.npmrc`, and a gate whose
+  script is empty, stop with `INVALID_CONFIGURATION`. `script-shell` and
+  `node-options` stay as the project sets them.
+- Dependencies must be installed with `npm ci`. Before the first round Ringi
+  compares `node_modules/.package-lock.json` with `package-lock.json` (only an
+  optional package may be missing), the dependencies in every `package.json`
+  with the lockfile, and runs `npm ls` and `npm ci --dry-run`, both offline.
+  The lockfile must have version 2 or 3 and must not be ignored by Git.
+- Known limits: a file changed by hand inside an installed package is not
+  detected. A project that needs `legacy-peer-deps` can fail the check of
+  `npm ls`, which then stops the run. `install-strategy=linked` is not
+  supported.
+
 ### `checks`
 
 A record of 1–64 checks. The key is the check name and must equal the program
@@ -286,10 +326,10 @@ and run another.
 
 | Field | Type | Rules |
 | --- | --- | --- |
-| `program` | string | `pnpm` or `git` only. |
+| `program` | string | `pnpm`, `npm` or `git` only. A run accepts only `git` and the package manager of the project. |
 | `args` | string[] | 1–64 items; each non-empty, at most 200 characters, without whitespace, backticks or control characters; shape rules below. |
 | `timeoutMs` | integer | 1 000 to 14 400 000 (4 hours). |
-| `nestedInvocations` | string[][] | Optional, `pnpm` checks only. Exact pnpm argv lists that the writer's `pnpm` guard also allows while this check is part of the task. Each must follow the pnpm shape. |
+| `nestedInvocations` | string[][] | Optional, `pnpm` and `npm` checks only. Exact argv lists that the writer's guard of that program also allows while this check is part of the task. Each must follow the shape of the program. |
 | `passDockerHost` | boolean | Optional. The check receives the validated `DOCKER_HOST`; otherwise it is removed from the check environment. |
 | `unsetCiOnDarwin` | boolean | Optional. On macOS the check runs without the `CI` variable. |
 
@@ -310,6 +350,17 @@ selectors. Whatever shape the profile uses, the runner and the writer's guard
 always execute `pnpm [--filter <package>] run <script>`, so pnpm never falls
 back to a built-in command or a binary of the same name. The check name keeps
 the argv from the profile.
+
+**npm argv shape.** `args` must be one of:
+
+- `['test']`
+- `['run', script]`
+- `['run', script, '--workspace', package]`
+
+`script` and `package` follow the same rules as for pnpm. No other option,
+alias or abbreviation is accepted, and nothing after `--`. The runner and the
+writer's guard always execute `npm run <script> [--workspace <package>]`. See
+[npm projects](#npm-projects).
 
 **git argv shape.** `args` must start with `diff` and contain `--check`;
 the only other options allowed, in any order and without repetition, are

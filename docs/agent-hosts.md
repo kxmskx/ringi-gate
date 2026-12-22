@@ -174,7 +174,8 @@ documentation of Claude Code (read on 2026-12-22) names two ways to get them:
   [worktrees page](https://code.claude.com/docs/en/worktrees#set-up-the-worktree-environment)
   says to ask Claude to install them, or to run the setup of the project there
   yourself. For a subagent, put it in its brief or in the text of the custom
-  agent: "First run `pnpm install --frozen-lockfile`."
+  agent: "First run `pnpm install --frozen-lockfile`" (`npm ci` in an npm
+  project).
 - **A [`WorktreeCreate` hook](https://code.claude.com/docs/en/hooks#worktreecreate)**
   of your project. It also runs for a subagent with `isolation: worktree`. It
   *replaces* the way Claude Code makes a worktree, so your script does all of
@@ -444,7 +445,7 @@ other; among them (the full list is in
 [Running the runner on a project](../README.md#running-the-runner-on-a-project)):
 a working branch other than `main` or `master`, the committed profile in
 its `HEAD`, `AGENTS.md` and `CLAUDE.md`, the reviewer's CLI on `PATH`, and
-dependencies installed with pnpm. A new linked worktree has no installed
+dependencies installed with pnpm or npm. A new linked worktree has no installed
 dependencies, so install them there before the run. The implementer's CLI
 is not needed for `--review-only`.
 
@@ -527,7 +528,8 @@ both ways are guidance, not a control. The closest thing to enforcement is `ring
   `*.patch` files and the other names the runner tracks) and install them
   itself. The preflight only checks that `node_modules/.pnpm/lock.yaml` is
   byte-identical to `pnpm-lock.yaml` and that the `package.json` manifests
-  match the lockfile; the gates run with whatever is installed at the start
+  match the lockfile (an npm project has [its own
+  checks](profile.md#npm-projects)); the gates run with whatever is installed at the start
   of the run (as in [cli.md](cli.md#review-only)), and ignored files such
   as `node_modules` are not in the diff the reviewer sees. Review such a
   change yourself.

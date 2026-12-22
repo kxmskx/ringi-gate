@@ -87,7 +87,7 @@ Options:
   doctor: `Usage: ringi doctor [--json]
 
 Checks Node.js, Git, the branch, staged changes, package.json and the pnpm
-Corepack cache, AGENTS.md and CLAUDE.md, ringi.config.mjs and its providers,
+Corepack cache or npm, AGENTS.md and CLAUDE.md, ringi.config.mjs and its providers,
 and the agent CLIs (their --version only), with the runner's own preflight
 functions. Read-only; no model calls, no network.
 

@@ -232,6 +232,8 @@ fields:
 - `promptGuidance`: with `prompts` in the profile.
 - `checkpoint`, `resumedFrom`: with `--checkpoint` or `--resume`.
 - `ledger`: every run with a run directory.
+- `npm`: only in an npm project, once npm was checked: `required` (the
+  `packageManager` text or `null`) and `version` (of the npm the run uses).
 - `runner`, `projectProfile`: fingerprints; `projectProfile` only with
   `ringi` (absent with `scripts/agent-review-loop.mjs`).
 - `diagnostics`, `diagnosticLog`: the redacted diagnostic logs (their
@@ -372,7 +374,7 @@ major change. Messages (`error`) are outside the contract.
 | `INVALID_IMPLEMENTER_EFFORT` | no | The implementer effort is not allowed. |
 | `INVALID_IMPLEMENTER_ENVIRONMENT` | no | The implementer's isolated environment cannot be prepared. |
 | `INVALID_IMPLEMENTER_MODEL` | no | The implementer model is not valid. |
-| `INVALID_PACKAGE_MANAGER` | no | `packageManager` is not an exact pnpm version. |
+| `INVALID_PACKAGE_MANAGER` | no | `packageManager` is not an exact pnpm or npm version, or without the field it is unclear which package manager the project uses. |
 | `INVALID_PROCESS_ARGS` | no | A process would get arguments that are not plain strings. |
 | `INVALID_REVIEW_PROFILE` | no | The review profile is not one of the profile's. |
 | `INVALID_TASK` | no | The task file is not valid. |
@@ -382,6 +384,7 @@ major change. Messages (`error`) are outside the contract.
 | `MAX_ROUNDS` | no | The round limit was reached with open findings. |
 | `MISSING_EXECUTABLE` | no | A required program is not on `PATH`. |
 | `NEW_PERMISSION_REQUIRED` | no | The writer asked for a permission it does not have. |
+| `NPM_VERSION_MISMATCH` | no | npm on `PATH` is not the version `packageManager` names, or it changed during the run. |
 | `OUTPUT_LIMIT_EXCEEDED` | yes | A process wrote more than its output limit. |
 | `PATH_ESCAPE` | no | A path leaves the repository or uses a reserved name. |
 | `PNPM_CACHE_MISSING` | no | The pinned pnpm is not in the local Corepack cache. |

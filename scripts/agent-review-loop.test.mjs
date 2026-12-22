@@ -90,6 +90,7 @@ import './ringi-cli.test.mjs';
 import './ringi-ci.test.mjs';
 import './ringi-ci-review.test.mjs';
 import './ringi-hook.test.mjs';
+import './ringi-npm.test.mjs';
 import './ringi-package.test.mjs';
 import './ringi-sabotage.test.mjs';
 import {
@@ -1092,6 +1093,7 @@ test('runner surface contract: internal keys', () => {
       // lanes and the name checks of the docs candidate rule.
       'asciiLowerCase',
       'assertAnalysisArtifactIntegrity',
+      'assertCheckPrograms',
       'assertDependencyInputsUnchanged',
       'assertDependencyMetadataUnchanged',
       'assertDocsCandidate',
@@ -1107,6 +1109,7 @@ test('runner surface contract: internal keys', () => {
       'buildFindingReport',
       'buildFindingState',
       'buildReviewAudit',
+      'checkNpmProject',
       'classifyClaudeFallbackReason',
       // Prompt wrappers (mode/model validation and analysis constants)
       // exposed in internal for the prompt identity check.
@@ -1148,7 +1151,9 @@ test('runner surface contract: internal keys', () => {
       'profileLocale',
       'readAnalysisMutationFingerprint',
       'readBranch',
+      'readNpmProject',
       'readOptionalLocalDockerHost',
+      'readPackageManager',
       'readPinnedPnpmVersion',
       'readRepositoryManifest',
       'readRunnerFingerprint',
@@ -1562,6 +1567,7 @@ test('runner surface contract: error and stop codes', async () => {
       'MAX_ROUNDS',
       'MISSING_EXECUTABLE',
       'NEW_PERMISSION_REQUIRED',
+      'NPM_VERSION_MISMATCH',
       'OUTPUT_LIMIT_EXCEEDED',
       'PATH_ESCAPE',
       'PNPM_CACHE_MISSING',
@@ -1814,6 +1820,7 @@ const CONTRACT_REPORT_FIELDS = [
   'lane',
   'ledger',
   'nextStep',
+  'npm',
   'projectProfile',
   'promptGuidance',
   'publicationApproved',
@@ -1842,6 +1849,7 @@ const CONTRACT_REPORT_FIELDS_NOT_EXERCISED = [
   'analysisArtifacts',
   'integrityViolations',
   'lane',
+  'npm',
   'projectProfile',
   'promptGuidance',
   'resumedFrom',
@@ -15772,7 +15780,8 @@ test('gates profile: registry validation is fail-closed before the run starts', 
       'getter w rejestrze',
       (p) => (p.checks['pnpm test'] = getter(p.checks['pnpm test'])),
     ],
-    ['program npm', check('npm test', definition('npm', ['test']))],
+    ['program yarn', check('yarn test', definition('yarn', ['test']))],
+    ['npm install', check('npm install', definition('npm', ['install']))],
     ['program sh', check('sh -c', definition('sh', ['-c']))],
     [
       'program jako ścieżka',
@@ -24603,8 +24612,9 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // log.reviewerLaneRound, reviewer.laneFailed, stage.reviewLaneAttempt;
   // context packages: reviewer.laneCoverage, dashboard.laneContext; the
   // reserved review context: repo.reviewContextReserved; linked parent
-  // directories: repo.linkParent.
-  assert.equal(keys.length, 393);
+  // directories: repo.linkParent; npm projects: profile.checkProgram,
+  // writer.npmConfig, guard.npmBlocked, 6 deps.npm* and 10 npm.* keys.
+  assert.equal(keys.length, 412);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
     assert.doesNotMatch(enMessages[key], POLISH_WORDS, key);

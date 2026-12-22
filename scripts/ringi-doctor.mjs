@@ -2,7 +2,8 @@
 // the runner's own preflight functions (agent-review-loop-lib.mjs); no logic
 // of the runner is copied here. It starts no agent round, calls no model,
 // uses no network and changes nothing: the only processes are read-only Git
-// commands and the agent CLIs' version commands, as in the run's preflight.
+// commands, the agent CLIs' version commands and, in an npm project, npm's
+// own version and settings, as in the run's preflight.
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import {
@@ -232,11 +233,33 @@ export async function runDoctor({
 
   const pinned = await attempt(
     'package-manager',
-    () => internal.readPinnedPnpmVersion(root),
-    (value) => `packageManager ${value.specification}`,
-    'Pin pnpm in package.json: "packageManager": "pnpm@<exact version>".',
+    async () => {
+      const value = await internal.readPackageManager(root);
+      if (value.manager !== 'npm') return value;
+      const { version } = await internal.checkNpmProject({
+        runner,
+        repositoryRoot: root,
+        source: environment,
+      });
+      return { ...value, found: version };
+    },
+    (value) =>
+      value.manager === 'npm'
+        ? `${value.specification ? `packageManager ${value.specification}` : 'npm (package-lock.json, no packageManager)'}; npm ${value.found} on PATH`
+        : `packageManager ${value.specification}`,
+    (details) =>
+      details.code === 'NPM_VERSION_MISMATCH'
+        ? 'Install the npm version that packageManager names, or change packageManager.'
+        : details.code === 'INVALID_CONFIGURATION'
+          ? 'Change the npm settings of the project (.npmrc).'
+          : details.code === 'MISSING_EXECUTABLE'
+            ? 'Install npm (it comes with Node.js) and check PATH.'
+            : 'Pin the package manager in package.json: "packageManager": "pnpm@<exact version>" or "npm@<exact version>".',
   );
-  if (pinned) {
+  // An npm project needs no Corepack, so it has no such entry.
+  if (pinned?.value.manager === 'npm')
+    repositoryChecks.splice(repositoryChecks.indexOf('corepack-cache'), 1);
+  else if (pinned) {
     await attempt(
       'corepack-cache',
       async () => {
@@ -315,6 +338,17 @@ export async function runDoctor({
         root,
         projectProfile: value.projectProfile,
       });
+      // As in a run: every gate runs with the project's package manager.
+      if (pinned) {
+        internal.assertCheckPrograms(value.profile, pinned.value.manager);
+        if (pinned.value.manager === 'npm')
+          await internal.checkNpmProject({
+            runner,
+            repositoryRoot: root,
+            source: environment,
+            profile: value.profile,
+          });
+      }
       return value;
     },
     ({ projectProfile }) =>

@@ -764,11 +764,13 @@ async function review(context, { root, tree, start, task }) {
       findings: `A gate failed. Its output:\n${marked(report.error, 1_200)}${report.diagnosticLog ? `\nLog: ${line(report.diagnosticLog, 300)}` : ''}`,
       resumed,
     };
-  if (code === 'DEPENDENCIES_NOT_INSTALLED')
+  if (code === 'DEPENDENCIES_NOT_INSTALLED') {
+    const npm = await internal.readNpmProject(root).catch(() => undefined);
     return none(
       code,
-      `node_modules is missing or incomplete in ${line(root, 400)}, so no gate ran and nothing was reviewed. A new worktree has no installed dependencies. Install them there (pnpm install --frozen-lockfile), then check this change by hand with ringi run <task> --review-only. To have them in every new worktree, see "Dependencies in a new worktree" in docs/agent-hosts.md of Ringi.`,
+      `node_modules is missing or incomplete in ${line(root, 400)}, so no gate ran and nothing was reviewed. A new worktree has no installed dependencies. Install them there (${npm ? 'npm ci' : 'pnpm install --frozen-lockfile'}), then check this change by hand with ringi run <task> --review-only. To have them in every new worktree, see "Dependencies in a new worktree" in docs/agent-hosts.md of Ringi.`,
     );
+  }
   return none(code, report?.error ?? messageOf(failure));
 }
 

@@ -13,8 +13,9 @@ export const EXAMPLE_TASK_PATH = 'tasks/example-task.md';
 const GATE_SCRIPTS = ['check', 'lint', 'test'];
 const SCRIPT_TIMEOUT = '20 * 60_000';
 
-// The gate names inferred from a parsed package.json (or undefined).
-export function inferGates(packageJson) {
+// The gate names inferred from a parsed package.json (or undefined). npm
+// passes an empty script without running anything, so it is no gate there.
+export function inferGates(packageJson, manager = 'pnpm') {
   const scripts =
     packageJson && typeof packageJson === 'object' ? packageJson.scripts : {};
   const names = GATE_SCRIPTS.filter(
@@ -22,12 +23,13 @@ export function inferGates(packageJson) {
       scripts &&
       typeof scripts === 'object' &&
       Object.hasOwn(scripts, name) &&
-      typeof scripts[name] === 'string',
-  ).map((name) => `pnpm run ${name}`);
+      typeof scripts[name] === 'string' &&
+      (manager !== 'npm' || scripts[name].trim() !== ''),
+  ).map((name) => `${manager} run ${name}`);
   return [...names, 'git diff --check'];
 }
 
-export function profileSource(gates) {
+export function profileSource(gates, manager = 'pnpm') {
   const check = (name) => {
     if (name === 'git diff --check') {
       return [
@@ -38,10 +40,10 @@ export function profileSource(gates) {
         `    },`,
       ];
     }
-    const script = name.slice('pnpm run '.length);
+    const script = name.slice(`${manager} run `.length);
     return [
       `    '${name}': {`,
-      `      program: 'pnpm',`,
+      `      program: '${manager}',`,
       `      args: ['run', '${script}'],`,
       `      timeoutMs: ${SCRIPT_TIMEOUT},`,
       `    },`,
@@ -61,9 +63,12 @@ export function profileSource(gates) {
     '// (ringi-gate). Fields left out (taskSchema, taskClasses,',
     '// docsCandidatePolicy, implementer, reviewer) take the core defaults.',
     '//',
-    '// checks: the only commands the runner may run as gates. A pnpm check',
+    '// checks: the only commands the runner may run as gates. ' +
+      (manager === 'npm' ? 'An npm check' : 'A pnpm check'),
     '// names a script of package.json and always runs as',
-    '// `pnpm [--filter <package>] run <script>`; a git check is limited to',
+    manager === 'npm'
+      ? '// `npm run <script> [--workspace <package>]`; a git check is limited to'
+      : '// `pnpm [--filter <package>] run <script>`; a git check is limited to',
     '// `git diff --check`. The check name must equal the program and its',
     '// arguments joined with spaces.',
     'export const PROFILE = {',
@@ -79,7 +84,7 @@ export function profileSource(gates) {
     "    docs: ['git diff --check'],",
     '  },',
     '  // Paths that require a check named in the task, for example',
-    "  // { check: 'pnpm run test', prefixes: ['src/db/'], paths: [],",
+    `  // { check: '${manager} run test', prefixes: ['src/db/'], paths: [],`,
     "  //   code: 'DATABASE_GATE' }.",
     '  requiredGateRules: [],',
     "  // Language of the runner's messages, of the agent prompts and of the",
@@ -145,11 +150,13 @@ async function readPackageJson(root) {
 export async function runInit({ root, dryRun }) {
   const lines = [];
   const { packageJson, note } = await readPackageJson(root);
-  const gates = inferGates(packageJson);
+  // Which package manager is not guessed: an unclear one is an error here.
+  const manager = (await internal.readNpmProject(root)) ? 'npm' : 'pnpm';
+  const gates = inferGates(packageJson, manager);
   const files = [
     {
       path: internal.PROJECT_PROFILE_FILE,
-      content: profileSource(gates),
+      content: profileSource(gates, manager),
       detail: `gates: ${gates.join(', ')}`,
     },
     { path: EXAMPLE_TASK_PATH, content: EXAMPLE_TASK },

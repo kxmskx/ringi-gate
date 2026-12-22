@@ -5,6 +5,18 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## Unreleased
+
+- npm projects: `ringi init`, `doctor`, `run`, `sabotage`, the hooks and
+  `ringi ci` work in a project with `packageManager: npm@<exact version>`, or
+  without that field when `package-lock.json` is the only lockfile. Gates are
+  `npm test` and `npm run <script> [--workspace <package>]`; pnpm and Corepack
+  are not needed. Ringi sets the npm settings that could make a gate pass
+  without running it, whatever `.npmrc` says. New stop code
+  `NPM_VERSION_MISMATCH`, new report field `npm` (only in npm projects).
+  Nothing changes for pnpm projects. See
+  [docs/profile.md](docs/profile.md#npm-projects).
+
 ## 2.1.0 — 2026-12-22
 
 - `ringi sabotage <task.md>`: plants small bugs in the changed lines of the

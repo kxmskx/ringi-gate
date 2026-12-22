@@ -236,7 +236,7 @@ fields:
 - `routing`: with `routing` in the profile.
 - `promptGuidance`: with `prompts` in the profile.
 - `regressionProof`: with `regressionProof` in the profile, once a correction
-  needed a proof.
+  needed a proof and the proof had a result.
 - `checkpoint`, `resumedFrom`: with `--checkpoint` or `--resume`.
 - `ledger`: every run with a run directory.
 - `npm`: only in an npm project, once npm was checked: `required` (the

@@ -168,10 +168,15 @@ after `LOW`); otherwise the bug is `unclear`, because a reviewer does not always
 give the same severity. A finding points at the place when all of this holds:
 
 - its file is the file of the bug;
-- its `location` names a line, or a range of at most 20 lines, that is at most
-  3 lines away from the bug. When it names no line but quotes code, the quoted
-  code must be the line of the bug. When it does neither, its `anchor` must
-  contain the name of the function, method or class around the bug.
+- it quotes the line of the bug in its `location` or `anchor`, or its
+  `location` names a line, or a range of at most 20 lines, that is at most
+  3 lines away from the bug. When it names no line and quotes no other line,
+  its `anchor` must contain the name of the function, method or class around
+  the bug, or it must quote that declaration. Code that is in the file more
+  than once names no line.
+
+A finding that is in the review without a bug too, with the same `anchor` and
+`location`, counts as criticism of the same place.
 
 A reviewer that does not start, fails, runs out of time or gives an invalid
 answer, and a gate that is red in one of the reviews, stop the measurement

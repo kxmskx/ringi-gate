@@ -25,6 +25,8 @@ is published by hand, without provenance; later versions are published by
 - Fixed: a reviewer that asked for changes (`REQUEST_CHANGES`) without a single
   finding ended the run with `APPROVE`. Such an answer is now invalid, as in an
   analysis task: the run stops with `INVALID_AGENT_OUTPUT`.
+- A setting that pnpm cannot read is reported with its code and first line,
+  without the excerpt of the file that pnpm prints.
 - Projects that copy the runner's `scripts/` by a list of files need three
   more: `ringi-copy.mjs`, `ringi-proof.mjs` and `ringi-sabotage-mutations.mjs`.
 

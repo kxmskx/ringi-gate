@@ -1374,7 +1374,11 @@ What a proof does not say:
   fails in 1 of 10 in fewer than 1 of 100.
 - Files that Git ignores and files in directories that the review leaves out
   (`dist`, `coverage`, `tmp` and others) stay as the gates leave them, also a
-  file that only a changed `.gitignore` hides or shows. A database or a
+  file that only a changed `.gitignore` hides or shows. When the writer itself
+  changed such a file and no gate builds it, for example a generated client,
+  both versions of the code run with the new file: the old code can be red
+  because of it and not because of a test. Let a gate build such files. A
+  database or a
   container is the same one that the gates of the run use.
 
 What stops a run although the correction may be good:
@@ -1384,8 +1388,11 @@ What stops a run although the correction may be good:
 - a test that needs a helper or a configuration outside the test files that the
   same correction changed, because that file goes back too;
 - a gate that does not pass in a copy of the repository at another path;
-- a correction that changes a file and `.gitignore` so that Git ignored the
-  file before: its earlier content is not known.
+- tests that read files that Git ignores and that only the writer built: the
+  reviewed code then runs with the corrected build and is green;
+- a correction that writes a file and changes `.gitignore` so that Git no
+  longer ignores the file, also a new one: its earlier content is not known.
+  This stop names the file and adds no entry to `regressionProof`.
 
 A task that has only `git` gates stops in the preflight with
 `INVALID_CONFIGURATION`. The cost is one copy of the repository and at most

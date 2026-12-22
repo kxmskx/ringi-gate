@@ -446,7 +446,9 @@ export default Object.freeze({
   'proof.timeout':
     'a gate timed out with the code before the correction, which is no proof',
   'proof.unstable':
-    'the gate that failed with the code before the correction also failed with the corrected code in the copy',
+    'the result was not stable: the gates must pass in the copy with the corrected code, and the same one must fail each time with the code before the correction',
+  'proof.ignored':
+    'Git ignores {path} in one of the two versions, so the code before the correction cannot be restored for certain. Change .gitignore in a separate run.',
   'proof.resume':
     'Add a test that fails with the code before the correction and that the gates run, then start a new run.',
   'proof.failed': 'The regression proof has no result: {detail}',

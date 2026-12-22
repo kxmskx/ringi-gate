@@ -373,10 +373,14 @@ of the repository manifest and of the diff against `HEAD`, the dependency
 fingerprints, the Corepack cache (not in an npm project, where a resumed run
 compares the npm version only with a pinned one), the round, the findings with their
 `findingId` and the writer's validated report. With
-[`regressionProof`](profile.md#regressionproof) it also holds the files that a
-correction changed, as they were reviewed; without them such a run is not
-resumed (`INTEGRITY_CHECK_FAILED`). It holds no gate results.
-Its strings are redacted like the reports. After a stop the checkpoint also
+[`regressionProof`](profile.md#regressionproof) it also holds the source of the
+files that a correction changed, as they were reviewed; without it such a run
+is not resumed (`INTEGRITY_CHECK_FAILED`). It holds no gate results.
+Its strings are redacted like the reports, except this source: it is stored
+whole, in hexadecimal, so a secret in one of these files is in the checkpoint
+too. The checkpoint has mode `0600`. The source is removed from it after the
+review of the round and after a stop that cannot be resumed; the checkpoint of
+an earlier run that was resumed keeps it. After a stop the checkpoint also
 records the stop code and whether it is resumable.
 
 `--resume <runId>` continues that run after its last completed phase. The

@@ -453,7 +453,9 @@ export default Object.freeze({
   'proof.timeout':
     'kontrola przekroczyła limit czasu z kodem sprzed poprawki, a to nie jest dowód',
   'proof.unstable':
-    'kontrola czerwona z kodem sprzed poprawki była w kopii czerwona także z kodem poprawionym',
+    'wynik nie był stabilny: w kopii kontrole muszą przejść z kodem poprawionym, a z kodem sprzed poprawki za każdym razem nie może przejść ta sama',
+  'proof.ignored':
+    'Git ignoruje {path} w jednej z dwóch wersji, więc kodu sprzed poprawki nie da się na pewno odtworzyć. Zmień .gitignore w osobnym przebiegu.',
   'proof.resume':
     'Dodaj test, który nie przechodzi z kodem sprzed poprawki i który uruchamiają kontrole, a potem zacznij nowy przebieg.',
   'proof.failed': 'Dowód regresji nie ma wyniku: {detail}',

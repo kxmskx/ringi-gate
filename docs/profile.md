@@ -1337,12 +1337,13 @@ After a correction round with such a finding and green gates, Ringi makes a
 temporary copy of the repository (as [`ringi sabotage`](sabotage.md) does),
 puts the changed files back to the version that was reviewed, keeps the
 corrected tests and runs the gates of the task there, except the `git` ones,
-until one fails. The gate that failed then runs once more in the copy with
-the corrected code and must pass. Only this pair is a proof. The run then goes
-on to the review. Otherwise it stops with `REGRESSION_NOT_PROVEN`, which cannot
-be resumed: no test was added or changed, every gate also passed with the old
-code, a gate ran out of time, or the gate failed in the copy with the corrected
-code too. A gate that did not start, was killed or was interrupted stops the
+in their order until one fails. Then the same gates, from the first up to the
+one that failed, run with the corrected code, and all must pass. Then they run
+with the reviewed code again, and the same one must fail again. Only this
+sequence is a proof. The run then goes on to the review. Otherwise it stops
+with `REGRESSION_NOT_PROVEN`, which cannot be resumed: no test was added or
+changed, every gate also passed with the old code, the first gate that did not
+pass ran out of time, or the second or third step had another result. A gate that did not start, was killed or was interrupted stops the
 run with its own code and is never a proof. The repository itself is only read.
 
 A test is a file named `*.test.*` or `*.spec.*`, or any file in a directory
@@ -1368,22 +1369,33 @@ What a proof does not say:
   move of a file with a changed import in an existing test is already a proof.
   A type check or a lint gate that goes red counts too. `detail` in the report
   shows the output of the gate, and the reviewer still judges the round.
-- Files in directories that the review leaves out (`dist`, `coverage`, `tmp`
-  and others) keep the corrected version, and a database or a container is the
-  same one that the gates of the run use.
+- A gate that fails now and then can still fail, pass and fail in just this
+  order. One that fails half of the time does so in 1 of 8 runs, one that
+  fails in 1 of 10 in fewer than 1 of 100.
+- Files that Git ignores and files in directories that the review leaves out
+  (`dist`, `coverage`, `tmp` and others) stay as the gates leave them, also a
+  file that only a changed `.gitignore` hides or shows. A database or a
+  container is the same one that the gates of the run use.
 
 What stops a run although the correction may be good:
 
 - tests with other names, such as `foo_test.go` or `e2e/login.ts`;
 - code in a directory named `test`, which counts as a test;
 - a test that needs a helper or a configuration outside the test files that the
-  same correction changed, because that file goes back too.
+  same correction changed, because that file goes back too;
+- a gate that does not pass in a copy of the repository at another path;
+- a correction that changes a file and `.gitignore` so that Git ignored the
+  file before: its earlier content is not known.
 
 A task that has only `git` gates stops in the preflight with
-`INVALID_CONFIGURATION`. The cost is one copy of the repository, each gate at
-most once and one more run of the gate that failed. With `--checkpoint` the
-changed files as they were reviewed are stored in the checkpoint; more than
-8 MB of them stop the run with `SNAPSHOT_TOO_LARGE`.
+`INVALID_CONFIGURATION`. The cost is one copy of the repository and at most
+three runs of each gate up to the one that fails (one run of every gate when
+none fails). An interrupt (Ctrl+C, also a second one, `Ctrl+\`, `SIGTERM` or a
+closed terminal) during the proof ends its gate, removes the copy and stops the
+run. With `--checkpoint` the changed files as they were reviewed are stored in
+the checkpoint, not redacted (see
+[cli.md](cli.md#checkpoints-and-resume)); more than 8 MB of them stop the run
+with `SNAPSHOT_TOO_LARGE`.
 
 Any other key of `regressionProof` is `INVALID_CONFIGURATION`, reserved for
 later options.

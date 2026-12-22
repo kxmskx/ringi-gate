@@ -15,7 +15,6 @@
 //   failed while the machine or this process was paused is run again, and the
 //   gates must pass on the clean copy before the first bug and after the last.
 //   What a gate leaves running in its process group is killed when it exits.
-import { rmSync } from 'node:fs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -30,16 +29,15 @@ import {
 } from './agent-review-loop-lib.mjs';
 import { withLocale } from './messages/index.mjs';
 import {
-  SIGNALS,
   copyPath,
   copyRepository,
   createCopyRunner,
   createGate,
   fileState,
   gitOutput,
+  guardCopy,
   interrupted,
   isInside,
-  killGroup,
   nullSeparated,
   readState,
   repositoryDirectories,
@@ -303,8 +301,7 @@ async function planBugs({ git, root, profile, profileFiles, options, known }) {
 }
 
 // Runs work(tempRoot) with a private temporary directory that is removed
-// whatever happens. The first signal cancels the running process and the
-// work; further ones change nothing, because the removal is already due.
+// whatever happens, also after a signal (guardCopy).
 async function withTemporaryDirectory({ runner, last, profile, directories }, work) {
   const parent = await realpath(tmpdir());
   if (directories.some((directory) => isInside(directory, parent)))
@@ -316,26 +313,14 @@ async function withTemporaryDirectory({ runner, last, profile, directories }, wo
     );
   const runId = internal.createRunId();
   let tempRoot;
-  const onSignal = () => {
-    if (runner.isCancelled()) return;
-    note('interrupted; stopping the gate and removing the temporary copy');
-    runner.cancel();
-    // The runner kills the process group within 3 seconds. A process that
-    // left the group could still hold the pipes open and block the end.
-    setTimeout(() => {
-      for (const stream of last.child?.stdio ?? []) stream?.destroy();
-    }, 4_000).unref();
-  };
-  // The last resort: an error nothing caught ends the process.
-  const onExit = () => {
-    killGroup(last.child);
-    if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
-  };
-  const ignore = () => {};
-  for (const signal of SIGNALS) process.on(signal, onSignal);
-  process.on('exit', onExit);
-  // A closed terminal or pipe must not end the process before the removal.
-  for (const stream of [process.stdout, process.stderr]) stream.on('error', ignore);
+  const guard = guardCopy({
+    runner,
+    last,
+    directory: () => tempRoot,
+    onInterrupt: () => note('interrupted; stopping the gate and removing the temporary copy'),
+  });
+  // Also for the report after the removal.
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
   try {
     let result;
     let failure;
@@ -359,8 +344,7 @@ async function withTemporaryDirectory({ runner, last, profile, directories }, wo
     if (failure) throw failure;
     return result;
   } finally {
-    for (const signal of SIGNALS) process.off(signal, onSignal);
-    process.off('exit', onExit);
+    guard.release();
   }
 }
 

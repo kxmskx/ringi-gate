@@ -177,6 +177,12 @@ on.
   passing fresh gates and, for a task class with review, a fresh review with
   no unresolved findings.
   Without these options a run writes nothing in the state directory.
+  With `regressionProof` in the profile, the checkpoint of a correction round
+  also holds the source of the changed files as they were reviewed. This is
+  the one part of a checkpoint that is **not redacted**: a secret in such a
+  file is in `.agent-review-loop/runs/<runId>/checkpoint.json` (mode `0600`)
+  until the review of the round or a stop that cannot be resumed, and stays
+  there after a stop that can be.
 - `ringi hook` keeps its own state there, in `hosts/` (directories `0700`,
   files `0600`): fingerprints, the paths and content hashes of uncommitted
   files, findings and verdicts, no key, no brief and no file content. For

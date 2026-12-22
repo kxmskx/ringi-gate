@@ -1141,7 +1141,8 @@ test('runner surface contract: internal keys', () => {
       'findingIdFor',
       'fullDiff',
       'hasAsciiFoldingCharacter',
-      'isDependencyInputPath',
+      'inspectRepositoryPath',
+    'isDependencyInputPath',
       'isReviewLaneFocus',
       'listRepositoryPaths',
       'manifestHash',
@@ -24720,8 +24721,8 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // directories: repo.linkParent; npm projects: profile.checkProgram,
   // writer.npmConfig, guard.npmBlocked, 7 deps.npm* and 13 npm.* keys; the
   // pnpm gates: 5 pnpm.* keys; the regression proof: stage.regressionProof
-  // and 11 proof.* keys.
-  assert.equal(keys.length, 433);
+  // and 12 proof.* keys.
+  assert.equal(keys.length, 434);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
     assert.doesNotMatch(enMessages[key], POLISH_WORDS, key);

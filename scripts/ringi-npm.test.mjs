@@ -257,14 +257,17 @@ test('npm: ringi run passes a good change and stops on a red gate and on another
   assert.equal(other.code, 'NPM_VERSION_MISMATCH', other.error);
 });
 
-test('regressionProof: a correction passes only with a test that is red on the reviewed code; the report names it', async (t) => {
-  const run = async (correction, extra = { regressionProof: { severities: ['BLOCKER', 'HIGH'] } }) => {
+test('regressionProof: a correction passes only with a test that is red on the reviewed code, also behind a build gate, and not with a flaky gate; the report names it', async (t) => {
+  const key = { regressionProof: { severities: ['BLOCKER', 'HIGH'] } };
+  const run = async (correction, { extra = key, checks, files = {} } = {}) => {
     const project = await createProject(
       t,
       (parts) => {
-        parts.manifest.scripts.unit = 'node test/value.cjs';
+        Object.assign(parts.manifest.scripts, { unit: 'node test/value.cjs', build: 'node build.cjs' });
         parts.files['test/value.cjs'] = '';
-        parts.files['ringi.config.mjs'] = profileFile(profileOf(undefined, extra));
+        parts.files['.gitignore'] += 'dist/\n.state\n';
+        parts.files['ringi.config.mjs'] = profileFile(profileOf(checks, extra));
+        Object.assign(parts.files, files);
       },
       { correction: { 'value.txt': 'three\n', ...correction } },
     );
@@ -272,19 +275,34 @@ test('regressionProof: a correction passes only with a test that is red on the r
   };
   const reads = (condition) =>
     `const value = require('fs').readFileSync('value.txt', 'utf8');\nif (!(${condition})) throw new Error('wrong value ' + value);\n`;
-  const [proven, missing, weak, without] = await Promise.all([
+  const [proven, missing, weak, without, built, flaky] = await Promise.all([
     run({ 'test/value.cjs': reads("value === 'three\\n'") }),
     run({}),
     run({ 'test/value.cjs': reads('value.length > 0') }),
-    run({}, {}),
+    run({}, { extra: {} }),
+    // The test reads what the gate before it built from the changed file.
+    run(
+      { 'test/value.cjs': "if (require('fs').readFileSync('dist/value.txt', 'utf8') !== 'three\\n') throw new Error('old build');\n" },
+      {
+        checks: { 'npm run build': check('run', 'build'), 'npm test': { ...check('test'), nestedInvocations: [['run', 'unit']] } },
+        files: { 'build.cjs': "require('fs').mkdirSync('dist', { recursive: true });\nrequire('fs').copyFileSync('value.txt', 'dist/value.txt');\n" },
+      },
+    ),
+    // Red only in its first run in another directory, whatever the code.
+    run(
+      { 'test/note.test.cjs': '// covered\n' },
+      { files: { 'test/value.cjs': "const fs = require('fs');\nconst before = fs.existsSync('.state') ? fs.readFileSync('.state', 'utf8') : process.cwd();\nfs.writeFileSync('.state', process.cwd());\nif (before !== process.cwd()) throw new Error('stale');\n" } },
+    ),
   ]);
+  assert.equal(built.report.status, 'APPROVE', built.report.error);
+  assert.deepEqual([built.report.regressionProof[0].result, built.report.regressionProof[0].gate], ['proven', 'npm test']);
   assert.equal(proven.report.status, 'APPROVE', proven.report.error);
   const [{ detail, findings, ...proof }] = proven.report.regressionProof;
   assert.deepEqual(proof, { round: 2, tests: ['test/value.cjs'], result: 'proven', gate: 'npm test' });
   assert.match(detail, /wrong value two/);
   assert.match(findings.join(), /^finding-[0-9a-f]{24}$/);
   assert.ok(proven.prompt.includes(`REGRESSION PROOF: for the findings ${findings[0]},`));
-  for (const [{ report }, reason] of [[missing, 'no-test-change'], [weak, 'green']]) {
+  for (const [{ report }, reason] of [[missing, 'no-test-change'], [weak, 'green'], [flaky, 'unstable']]) {
     assert.equal(report.code, 'REGRESSION_NOT_PROVEN', report.error);
     assert.equal(report.regressionProof[0].reason, reason);
     assert.ok(report.error.includes(report.regressionProof[0].findings[0]));

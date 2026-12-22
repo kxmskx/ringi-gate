@@ -1,12 +1,13 @@
 // The temporary copy of a repository and the gate runs in it. Used by
-// ringi sabotage (scripts/ringi-sabotage.mjs), whose two rules apply here too:
-// the repository is only read, and nothing but a verdict of a gate counts.
+// ringi sabotage (scripts/ringi-sabotage.mjs) and the regression proof
+// (scripts/ringi-proof.mjs). Two rules of the first apply here too: the
+// repository is only read, and nothing but a verdict of a gate counts.
 //
 // The core imports this file and this file imports the core. That works only
 // as long as nothing here uses an import of the core at the top level.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants as fsConstants } from 'node:fs';
+import { constants as fsConstants, rmSync } from 'node:fs';
 import {
   chmod,
   copyFile,
@@ -100,6 +101,47 @@ export function killGroup(child) {
     // EPERM: what is left has ended but was not reaped yet.
     return error?.code !== 'ESRCH';
   }
+}
+
+// Until the returned function is called, a signal ends the work in the copy
+// but not this process: the first one calls onInterrupt and cancels the
+// running process, further ones change nothing, because the removal of the
+// copy is already due. directory(): what to remove when the process ends all
+// the same. stop: the same as a signal, for an interrupt from elsewhere.
+export function guardCopy({ runner, last, directory, onInterrupt }) {
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    onInterrupt();
+    runner.cancel();
+    // The runner kills the process group within 3 seconds. A process that
+    // left the group could still hold the pipes open and block the end.
+    setTimeout(() => {
+      for (const stream of last.child?.stdio ?? []) stream?.destroy();
+    }, 4_000).unref();
+  };
+  // The last resort: an error nothing caught ends the process.
+  const onExit = () => {
+    killGroup(last.child);
+    const path = directory();
+    if (path) rmSync(path, { recursive: true, force: true });
+  };
+  const ignore = () => {};
+  const outputs = [process.stdout, process.stderr];
+  for (const signal of SIGNALS) process.on(signal, stop);
+  process.on('exit', onExit);
+  // A closed terminal or pipe must not end the process before the removal.
+  for (const stream of outputs) stream.on('error', ignore);
+  return {
+    stop,
+    release() {
+      for (const signal of SIGNALS) process.off(signal, stop);
+      process.off('exit', onExit);
+      // After an interrupt the output may be closed for good.
+      if (!stopping) for (const stream of outputs) stream.off('error', ignore);
+    },
+  };
 }
 
 // Watches for a pause of this process (Ctrl+Z) or of the machine (sleep):
@@ -326,7 +368,7 @@ export async function copyRepository({
       `The repository cannot be copied: no permission for ${JSON.stringify(error.path ?? root)}.`,
       'INVALID_CONFIGURATION',
       'snapshot',
-      'Every file of the repository must be readable, also the ignored ones. Change the permissions or move the file out of the repository, then run ringi sabotage again.',
+      'Every file of the repository must be readable, also the ignored ones. Change the permissions or move the file out of the repository, then start again.',
     );
   });
   await run(copy, 'reset', '--quiet');
@@ -353,7 +395,7 @@ async function detachCopy({ runner, root, copy, directories, outside, directory 
           `The symbolic link ${JSON.stringify(relative(copy, path))} leads to the original repository, so a gate in the copy could change it.`,
           'SYMLINK_ESCAPE',
           'snapshot',
-          'Replace the link by a relative link inside the repository, then run ringi sabotage again.',
+          'Replace the link by a relative link inside the repository, then start again.',
         );
       if (end !== undefined && !isInside(copy, end)) outside.add(end);
     } else if (entry.isDirectory()) {
@@ -411,7 +453,7 @@ async function assertOutsideDetached({ runner, directories, outside, note }) {
             `${JSON.stringify(path)} leads to the original repository, and a package that the repository links to can import it, so a gate would test the original and not the copy.`,
             'SYMLINK_ESCAPE',
             'snapshot',
-            'Remove one of the two links, then run ringi sabotage again.',
+            'Remove one of the two links, then start again.',
           );
         outside.add(target);
       }
@@ -424,7 +466,7 @@ export const interrupted = (stage = 'checks') =>
     'Interrupted. There is no result.',
     'INTERRUPTED',
     stage,
-    'Run ringi sabotage again.',
+    'Start again.',
   );
 
 function assertRunning(runner) {
@@ -483,7 +525,7 @@ export function createGate({
     while (killGroup(child)) {
       if (performance.now() > until)
         throw stopped(
-          `Processes of ${program} ${args.join(' ')} could not be stopped, so the next bug would not be measured alone.`,
+          `Processes of ${program} ${args.join(' ')} could not be stopped, so they could falsify the next run of a gate.`,
           'PROCESS_FAILED',
           'checks',
         );
@@ -523,7 +565,7 @@ export function createGate({
           const difference = await compare(expected);
           if (difference !== undefined)
             throw stopped(
-              `Gate ${name} changed tracked or not ignored files (${difference}), so the next bug would not be measured alone.`,
+              `Gate ${name} changed tracked or not ignored files (${difference}), so the next run of a gate would not test the same files.`,
               'WORKING_TREE_CHANGED',
               'checks',
               'Use gates that only check, or add what they write to .gitignore.',

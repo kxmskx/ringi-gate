@@ -13390,6 +13390,7 @@ async function runWorkflow(options) {
             )
           : [];
       // The reviewed version, read before the writer starts.
+      const reviewedAt = Date.now();
       const reviewedManifest =
         proofFindings.length > 0
           ? await readRepositoryManifest({ runner, cwd, stage: 'implementer' })
@@ -13641,10 +13642,13 @@ async function runWorkflow(options) {
         if (corrected.length > 0)
           correction = {
             findings: corrected,
-            ...correctionDelta(
-              reviewedManifest,
-              await readRepositoryManifest({ runner, cwd, stage: 'post-implementer' }),
-            ),
+            ...(await correctionDelta({
+              runner,
+              cwd,
+              before: reviewedManifest,
+              after: await readRepositoryManifest({ runner, cwd, stage: 'post-implementer' }),
+              startedAt: reviewedAt,
+            })),
           };
         await record(
           'writer-round',
@@ -13947,7 +13951,7 @@ async function runWorkflow(options) {
           });
         } catch (error) {
           endProofStage('FAIL');
-          // Not the error itself: its texts are those of ringi sabotage.
+          // With the name of the stage: the texts are those of any copy.
           throw await withImplementerStateViolation(
             new AgentWorkflowError(
               msg('proof.failed', {
@@ -14562,6 +14566,8 @@ async function runWorkflow(options) {
           key: checkpointContext.key,
           payload: {
             ...checkpointContext.last,
+            // Source text that no later run will need.
+            ...(!resumable && checkpointContext.last.correction ? { correction: null } : {}),
             stop: {
               code: normalized.code,
               stage: normalized.stage ?? null,
@@ -14871,6 +14877,7 @@ export const internal = {
   checkNpmProject,
   parsePinnedPnpmSpecification,
   readRepositoryManifest,
+  inspectRepositoryPath,
   copyManifestToSnapshot,
   createReviewContextDirectory,
   writeReviewContextFile,

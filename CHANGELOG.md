@@ -11,8 +11,10 @@ is published by hand, without provenance; later versions are published by
   `{ severities: ['BLOCKER', 'HIGH'] }`: when the writer corrects such a
   finding, the correction must bring a test that fails on the reviewed code and
   passes on the corrected one. Ringi checks this with the gates in a temporary
-  copy and otherwise stops with the new code `REGRESSION_NOT_PROVEN`. New
-  report field `regressionProof`. Nothing changes without the key. The hooks
+  copy (reviewed, corrected and reviewed code again) and otherwise stops with
+  the new code `REGRESSION_NOT_PROVEN`. New report field `regressionProof`.
+  With `--checkpoint` the checkpoint then holds the reviewed source of the
+  changed files, not redacted. Nothing changes without the key. The hooks
   ignore it. See [docs/profile.md](docs/profile.md#regressionproof).
 - `ringi sabotage --review [<n>]`: at most `n` of the planted bugs that
   survived the gates (default 3) go to the reviewer of the profile, one at a

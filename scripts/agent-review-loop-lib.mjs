@@ -457,6 +457,24 @@ const NPM_ENVIRONMENT = Object.freeze({
   npm_config_location: 'user',
   npm_config_update_notifier: 'false',
 });
+// The same for pnpm, where the environment wins over pnpm-workspace.yaml:
+// verifyDepsBeforeRun (would install), filter (narrows a nested pnpm -r run),
+// filterProd and workspaceRoot (add packages to --filter, so that a gate
+// passes with the script of another one). Not here: enablePrePostScripts, so
+// that Ringi runs no script that the project turned off, and failIfNoMatch,
+// which would also stop a nested --filter that rightly matches nothing
+// (assertPnpmGates looks for the package instead).
+const PNPM_ENVIRONMENT = Object.freeze({
+  PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false',
+  PNPM_CONFIG_FILTER: '[]',
+  PNPM_CONFIG_FILTER_PROD: '[]',
+  PNPM_CONFIG_WORKSPACE_ROOT: 'false',
+});
+// Settings of pnpm-workspace.yaml that pnpm reads from no environment variable
+// (dir: only as one path for every nested call too). ifPresent passes without
+// the script, dir runs the one of another package, resumeFrom leaves out
+// packages, recursive can run nothing for a gate without --filter.
+const PNPM_REFUSED_SETTINGS = ['ifPresent', 'dir', 'resumeFrom', 'recursive'];
 const NPM_LS_ARGS = Object.freeze([
   'ls',
   '--all',
@@ -3811,7 +3829,7 @@ async function packageManagerEnvironment({ root, corepackHome, npm }) {
     : {
         COREPACK_HOME: corepackHome,
         COREPACK_ENABLE_NETWORK: '0',
-        PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false',
+        ...PNPM_ENVIRONMENT,
       };
 }
 
@@ -4768,6 +4786,89 @@ async function assertNpmScripts({
   }
 }
 
+// pnpm run exits 0 without running anything when a setting that Ringi cannot
+// override says so, when --filter matches no package, when the filtered package
+// has no script test, and for a script of blanks only. Any other missing
+// script stays with pnpm: exit 1. package.json and pnpm-workspace.yaml are
+// dependency inputs, so what holds here holds for the gates.
+async function assertPnpmGates({ runner, repositoryRoot, environment, profile }) {
+  const gates = Object.entries(resolveRunnerProfile(profile).checks)
+    .filter(([, { program }]) => program === 'pnpm')
+    .map(([check, { args }]) => ({ check, ...parsePnpmScriptArgv(args) }));
+  if (gates.length === 0) return;
+  const refuse = (key, values) => {
+    throw new AgentWorkflowError(msg(key, values), {
+      code: 'INVALID_CONFIGURATION',
+      stage: 'preflight',
+    });
+  };
+  const readJson = async (args) => {
+    const result = await safeRun(
+      runner,
+      'pnpm',
+      [...args, '--json'],
+      {
+        cwd: repositoryRoot,
+        env: environment,
+        stage: 'preflight',
+        timeoutMs: 30_000,
+        exactStdoutLimitBytes: MAX_FILE_BYTES,
+      },
+      msg('pnpm.settingsUnreadable'),
+    );
+    try {
+      if (result.code === 0) return JSON.parse(result.stdout);
+    } catch {
+      // Refused below.
+    }
+    return refuse('pnpm.settingsInvalid', {
+      detail: conciseProcessFailure(result),
+    });
+  };
+  const settings = await readJson(['config', 'list']);
+  const refused = PNPM_REFUSED_SETTINGS.find(
+    (name) =>
+      settings[name] &&
+      (name !== 'recursive' || gates.some(({ filter }) => filter === undefined)),
+  );
+  if (refused) refuse('pnpm.refusedSetting', { setting: refused });
+  // The scripts of every package that --filter selects. pnpm also takes a
+  // package.yaml or package.json5, which only pnpm can read.
+  const readScripts = async (filter) => {
+    const select = filter === undefined ? [] : ['--filter', filter];
+    const packages =
+      filter === undefined
+        ? [{ path: repositoryRoot }]
+        : await readJson([...select, 'list', '--depth', '-1']);
+    const manifests = await Promise.all(
+      packages.map(({ path }) =>
+        readFile(join(path, 'package.json')).then(parseJsonObject, () => null),
+      ),
+    );
+    return (
+      manifests.includes(null)
+        ? Object.values(await readJson([...select, 'pkg', 'get', 'scripts']))
+        : manifests
+    ).map((manifest) => manifest?.scripts);
+  };
+  const scripts = new Map();
+  for (const { check, filter, script } of gates) {
+    if (!scripts.has(filter)) scripts.set(filter, await readScripts(filter));
+    if (scripts.get(filter).length === 0)
+      refuse('pnpm.noPackage', { check, filter });
+    const texts = scripts
+      .get(filter)
+      .map((entries) => entries?.[script])
+      .filter((text) => typeof text === 'string')
+      .map((text) => text.trim());
+    if (
+      texts.includes('') ||
+      (filter !== undefined && script === 'test' && texts.length === 0)
+    )
+      refuse('pnpm.emptyScript', { check });
+  }
+}
+
 // The preflight of an npm project outside a run (doctor): the npm of PATH,
 // the settings and, with a profile, its gates, in a temporary environment
 // that is removed. npm would write its logs to the home directory otherwise.
@@ -5340,6 +5441,8 @@ async function createCheckEnvironment({
     version: pinned.version,
     label: msg('corepack.labelChecks'),
   });
+  if (profile !== undefined)
+    await assertPnpmGates({ runner, repositoryRoot, environment, profile });
   return {
     environment,
     codexEnvironment,
@@ -6423,11 +6526,19 @@ function npmRunArgv(args) {
   return ['run', script, ...(workspace ? ['--workspace', workspace] : [])];
 }
 
-// Per program that runs package scripts: the parser of its allowed argv and
-// the argv that is executed.
+// Per program that runs package scripts: the parser of its allowed argv,
+// the argv that is executed, and the settings it runs with.
 const SCRIPT_PROGRAMS = Object.freeze({
-  pnpm: Object.freeze({ parse: parsePnpmScriptArgv, runArgv: pnpmRunArgv }),
-  npm: Object.freeze({ parse: parseNpmScriptArgv, runArgv: npmRunArgv }),
+  pnpm: Object.freeze({
+    parse: parsePnpmScriptArgv,
+    runArgv: pnpmRunArgv,
+    settings: PNPM_ENVIRONMENT,
+  }),
+  npm: Object.freeze({
+    parse: parseNpmScriptArgv,
+    runArgv: npmRunArgv,
+    settings: NPM_ENVIRONMENT,
+  }),
 });
 
 function isAllowedGitCheckArgv(args) {
@@ -7258,41 +7369,31 @@ async function createPackageManagerGuards({
   // Each allowed argv maps to the argv actually executed: the version queries
   // as they are, script invocations in their explicit 'run' form.
   const program = npmPath === undefined ? 'pnpm' : 'npm';
-  const { runArgv } = SCRIPT_PROGRAMS[program];
+  const { runArgv, settings } = SCRIPT_PROGRAMS[program];
   const allowed = allowedPnpmInvocations(checks, profile, program).map(
     (args) => [
       JSON.stringify(args),
       PNPM_VERSION_ARGV.has(args.join(' ')) ? args : runArgv(args),
     ],
   );
-  // npm runs with Ringi's settings (NPM_ENVIRONMENT), whatever the shell of
-  // the writer or the calling script has set, in any spelling. Other settings
-  // pass, so ignore-scripts of the project also holds in nested calls.
-  const npmSource = `#!/usr/bin/env node
+  // It runs with Ringi's settings, whatever the shell of the writer or the
+  // calling script has set, in any spelling. Other settings pass, so
+  // ignore-scripts of the project also holds in nested calls.
+  const managerSource = `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
 const allowed = new Map(${JSON.stringify(allowed)});
 const args = allowed.get(JSON.stringify(process.argv.slice(2)));
 if (!args) {
-  process.stderr.write(${JSON.stringify(`${msg('guard.npmBlocked')}\n`)});
+  process.stderr.write(${JSON.stringify(`${msg(npmPath === undefined ? 'guard.pnpmBlocked' : 'guard.npmBlocked')}\n`)});
   process.exit(126);
 }
-const settings = ${JSON.stringify(NPM_ENVIRONMENT)};
+const settings = ${JSON.stringify(settings)};
+const names = new Set(Object.keys(settings).map((name) => name.toLowerCase()));
 const env = {};
 for (const [name, value] of Object.entries(process.env))
-  if (!Object.hasOwn(settings, name.toLowerCase().replaceAll('-', '_'))) env[name] = value;
+  if (!names.has(name.toLowerCase().replaceAll('-', '_'))) env[name] = value;
 Object.assign(env, settings);
-const result = spawnSync(${JSON.stringify(npmPath)}, args, { stdio: 'inherit', shell: false, env });
-process.exit(result.status ?? 1);
-`;
-  const pnpmSource = `#!/usr/bin/env node
-const { spawnSync } = require('node:child_process');
-const allowed = new Map(${JSON.stringify(allowed)});
-const args = allowed.get(JSON.stringify(process.argv.slice(2)));
-if (!args) {
-  process.stderr.write(${JSON.stringify(`${msg('guard.pnpmBlocked')}\n`)});
-  process.exit(126);
-}
-const result = spawnSync(${JSON.stringify(pnpmPath)}, args, { stdio: 'inherit', shell: false });
+const result = spawnSync(${JSON.stringify(npmPath ?? pnpmPath)}, args, { stdio: 'inherit', shell: false, env });
 process.exit(result.status ?? 1);
 `;
   const corepackSource = `#!/usr/bin/env node
@@ -7329,12 +7430,10 @@ process.exit(result.status ?? 1);
     ];
   });
   await Promise.all([
+    writeFile(join(binDirectory, program), managerSource, { mode: 0o500 }),
     ...(npmPath === undefined
-      ? [
-          writeFile(join(binDirectory, 'pnpm'), pnpmSource, { mode: 0o500 }),
-          writeFile(join(binDirectory, 'corepack'), corepackSource, { mode: 0o500 }),
-        ]
-      : [writeFile(join(binDirectory, 'npm'), npmSource, { mode: 0o500 })]),
+      ? [writeFile(join(binDirectory, 'corepack'), corepackSource, { mode: 0o500 })]
+      : []),
     ...blockedManagerSources.map(([name, source]) =>
       writeFile(join(binDirectory, name), source, { mode: 0o500 }),
     ),
@@ -9163,14 +9262,13 @@ async function runChecks({
         checkEnvironment.DOCKER_HOST = dockerHost;
       }
       // The check name keeps the profile argv; pnpm always runs it as
-      // [--filter package] run script, npm as run script [--workspace package]
-      // and with the settings that its result depends on.
-      const args =
-        definition.program === 'git'
-          ? definition.args
-          : SCRIPT_PROGRAMS[definition.program].runArgv(definition.args);
-      if (definition.program === 'npm')
-        Object.assign(checkEnvironment, NPM_ENVIRONMENT);
+      // [--filter package] run script, npm as run script [--workspace package],
+      // both with the settings that the result depends on.
+      const manager = SCRIPT_PROGRAMS[definition.program];
+      const args = manager
+        ? manager.runArgv(definition.args)
+        : definition.args;
+      Object.assign(checkEnvironment, manager?.settings);
       result = await runner.run(definition.program, args, {
         cwd: repositoryRoot,
         stage: 'checks',
@@ -9766,7 +9864,10 @@ async function runCodexRound({
     npmPath === undefined &&
     (!environment?.COREPACK_HOME ||
       environment.COREPACK_ENABLE_NETWORK !== '0' ||
-      !environment.NPM_CONFIG_USERCONFIG)
+      !environment.NPM_CONFIG_USERCONFIG ||
+      Object.entries(PNPM_ENVIRONMENT).some(
+        ([name, value]) => environment[name] !== value,
+      ))
   ) {
     throw new AgentWorkflowError(
       msg('writer.offlineConfig'),

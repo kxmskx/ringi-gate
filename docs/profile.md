@@ -278,6 +278,30 @@ provider. One exception: truncation and omission markers in
 agent output (such as `[summary truncated]` and `log omitted`) are
 recognized in both languages, whatever the locale.
 
+### pnpm settings
+
+In a pnpm project some settings and gates make `pnpm run` exit with 0 although
+the script of the gate did not run. Measured with pnpm 11.20.0, which reads
+settings from `pnpm-workspace.yaml`, but not from the `.npmrc` of the project
+or the `pnpm` field of `package.json`:
+
+- Ringi sets `filter` and `filterProd` to empty, and `workspaceRoot` and `verifyDepsBeforeRun` to `false` for every pnpm
+  it starts, also for one that a gate itself starts. A `--filter` on the command
+  line still works there.
+- `ifPresent`, `dir`, `resumeFrom` and `recursive` cannot be overridden from
+  outside. When `pnpm-workspace.yaml` sets one of them (not to `false`) and the
+  profile has a pnpm check, the run stops with `INVALID_CONFIGURATION`;
+  `recursive` only matters for a check without `--filter`.
+- The same code stops a run when a check of the profile has a `--filter` that
+  matches no package, a `--filter` package without the script `test` (pnpm
+  accepts only that missing script), or an empty script.
+- `scriptShell`, `shellEmulator` and `nodeOptions` stay as the project sets
+  them, like the scripts themselves. So does what the `updateConfig` hook of a
+  pnpmfile changes: Ringi does not check it. With `enablePrePostScripts: false`
+  the `pre` and `post` scripts of a gate do not run, as the project asks.
+- `pnpm -r` and `pnpm --filter` inside a script follow the rules of pnpm: a
+  filter that matches nothing, or a missing `test`, is no error there.
+
 ### npm projects
 
 `packageManager` in `package.json` decides which package manager a project

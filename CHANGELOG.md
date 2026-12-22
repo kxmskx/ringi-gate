@@ -5,6 +5,18 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## 2.2.1 — 2026-12-23
+
+- pnpm projects: a gate that ran nothing is no longer green (all versions up
+  to 2.2.0). Ringi overrides `filter`, `filterProd` and `workspaceRoot` of
+  `pnpm-workspace.yaml` for every pnpm it starts. A run now stops in the
+  preflight with `INVALID_CONFIGURATION` when `pnpm-workspace.yaml` sets
+  `ifPresent`, `dir`, `resumeFrom` or (with a gate without `--filter`)
+  `recursive`, when `--filter` of a gate matches no package, when the filtered package has no
+  `test` script (pnpm exits with 0 there), and when the script of a gate is
+  empty. A project without these behaves as before. See
+  [docs/profile.md](docs/profile.md#pnpm-settings).
+
 ## 2.2.0 — 2026-12-22
 
 - npm projects: `ringi init`, `doctor`, `run`, `sabotage`, the hooks and

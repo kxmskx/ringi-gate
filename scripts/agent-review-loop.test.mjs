@@ -9706,6 +9706,99 @@ test('verifyDepsBeforeRun=false from env alone blocks auto-install in practice',
   }
 });
 
+test('pnpm: no setting, filter or empty script makes a gate green that checked nothing; good gates pass', async (t) => {
+  const base = realpathSync(await mkdtemp(join(tmpdir(), 'ringi-pnpm-gates-')));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const pass = 'node -e ""';
+  const fail = 'node -e "process.exit(1)"';
+  const root = ['run', 'unit'];
+  const filtered = ['--filter', 'a', 'run', 'unit'];
+  const ifPresent = 'ifPresent: true\n';
+  // [name, expected, gate, scripts of the root, a and b, pnpm-workspace.yaml]
+  const rows = [
+    ['good gate', 'PASS', root, { root: { preunit: pass, unit: pass } }],
+    ['good filtered gate', 'PASS', filtered, { a: { unit: pass } }],
+    ['nested filter without a match', 'PASS', root, { root: { unit: 'pnpm --filter none run unit' } }],
+    ['failing gate', 'CHECK_FAILED', root, { root: { unit: fail } }],
+    ['missing script', 'CHECK_FAILED', root, {}],
+    ['missing script, ifPresent', 'INVALID_CONFIGURATION', root, {}, ifPresent, /ifPresent/],
+    ['missing filtered script, ifPresent', 'INVALID_CONFIGURATION', filtered, {}, ifPresent, /ifPresent/],
+    ['dir', 'INVALID_CONFIGURATION', root, { root: { unit: fail }, b: { unit: pass } }, 'dir: packages/b\n', /ustawia dir/],
+    ['resumeFrom', 'INVALID_CONFIGURATION', root, { root: { unit: 'pnpm -r run lint' }, a: { lint: fail }, b: { lint: pass } }, 'resumeFrom: b\n', /resumeFrom/],
+    ['recursive', 'INVALID_CONFIGURATION', ['test'], { root: { test: fail } }, 'recursive: true\nselectedProjectsGraph: {}\n', /recursive/],
+    ['filterProd', 'CHECK_FAILED', filtered, { b: { unit: pass } }, 'filterProd: [b]\n'],
+    ['workspaceRoot', 'CHECK_FAILED', filtered, { root: { unit: pass } }, 'workspaceRoot: true\n'],
+    ['filter of a nested call', 'CHECK_FAILED', root, { root: { unit: 'pnpm -r run lint' }, a: { lint: fail } }, 'filter: [none]\n'],
+    ['recursive, only filtered gates', 'PASS', filtered, { a: { unit: pass } }, 'recursive: true\n'],
+    ['pre script that the project turned off', 'PASS', root, { root: { preunit: fail, unit: pass } }, 'enablePrePostScripts: false\n'],
+    ['filter without a match', 'INVALID_CONFIGURATION', ['--filter', 'none', 'run', 'unit'], {}, '', /--filter none/],
+    ['missing filtered test', 'INVALID_CONFIGURATION', ['--filter', 'a', 'run', 'test'], { b: { test: pass } }, '', /pusty/],
+    ['empty script', 'INVALID_CONFIGURATION', root, { root: { unit: ' ' } }, '', /pusty/],
+    ['empty filtered script', 'INVALID_CONFIGURATION', filtered, { a: { unit: ' ' } }, '', /pusty/],
+  ];
+  const prepare = async (name, args, scripts, yaml = '') => {
+    const repositoryRoot = join(base, name, 'project');
+    const tempRoot = join(base, name, 'temp');
+    await mkdir(tempRoot, { recursive: true });
+    for (const [id, path, extra] of [
+      ['root', '.', { packageManager: PACKAGE_MANAGER }],
+      ['a', 'packages/a'],
+      ['b', 'packages/b', { dependencies: { a: 'workspace:*' } }],
+    ]) {
+      await mkdir(join(repositoryRoot, path), { recursive: true });
+      await writeFile(
+        join(repositoryRoot, path, 'package.json'),
+        JSON.stringify({ name: id, version: '1.0.0', ...extra, scripts: scripts[id] }),
+      );
+    }
+    await writeFile(
+      join(repositoryRoot, 'pnpm-workspace.yaml'),
+      `packages: ['packages/*']\n${yaml}`,
+    );
+    const check = `pnpm ${args.join(' ')}`;
+    const profile = {
+      ...TEST_PROFILE,
+      checks: { [check]: { program: 'pnpm', args, timeoutMs: 60_000 } },
+      checkSets: { base: [check], docs: [check] },
+      requiredGateRules: [],
+    };
+    const runner = createProcessRunner({ output: { write() {} } });
+    const { environment } = await internal.createCheckEnvironment({
+      runner,
+      repositoryRoot,
+      tempRoot,
+      source: process.env,
+      profile,
+    });
+    return { runner, repositoryRoot, tempRoot, checks: [check], profile, environment };
+  };
+  const run = async ([name, expected, args, scripts, yaml, message]) => {
+    const { code, message: text } = await prepare(name, args, scripts, yaml)
+      .then(internal.runChecks)
+      .then(() => ({ code: 'PASS' }), (error) => error);
+    assert.equal(code, expected, `${name}: ${text}`);
+    if (message) assert.match(text, message, name);
+  };
+  while (rows.length > 0) await Promise.all(rows.splice(0, 6).map(run));
+  // The guard of the writer keeps the settings, whatever its shell sets.
+  const { repositoryRoot, tempRoot, environment, ...gate } = await prepare('guard', root, {
+    root: { unit: 'pnpm -r run lint' },
+    a: { lint: fail },
+  });
+  const guard = await internal.createPackageManagerGuards({
+    ...gate,
+    directory: tempRoot,
+    pnpmPath: command(base, 'which', ['pnpm']).trim(),
+    corepackPath: command(base, 'which', ['corepack']).trim(),
+  });
+  const guarded = spawnSync(join(guard, 'pnpm'), root, {
+    cwd: repositoryRoot,
+    env: { ...environment, pnpm_config_filter: '["none"]' },
+  });
+  await chmod(guard, 0o700);
+  assert.equal(guarded.status, 1);
+});
+
 function assertCompletionAuthorization(content) {
   assert.match(
     content,
@@ -24613,8 +24706,9 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // context packages: reviewer.laneCoverage, dashboard.laneContext; the
   // reserved review context: repo.reviewContextReserved; linked parent
   // directories: repo.linkParent; npm projects: profile.checkProgram,
-  // writer.npmConfig, guard.npmBlocked, 7 deps.npm* and 13 npm.* keys.
-  assert.equal(keys.length, 416);
+  // writer.npmConfig, guard.npmBlocked, 7 deps.npm* and 13 npm.* keys; the
+  // pnpm gates: 5 pnpm.* keys.
+  assert.equal(keys.length, 421);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
     assert.doesNotMatch(enMessages[key], POLISH_WORDS, key);

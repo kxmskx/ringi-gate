@@ -258,6 +258,16 @@ export default Object.freeze({
     'The packageManager integrity suffix must have a form Corepack supports: sha<algorithm>.<full-hex-hash>.',
   'pnpm.packageJsonRegular': 'package.json must be a regular file with a pinned pnpm version.',
   'pnpm.packageJsonInvalid': 'package.json is not valid JSON.',
+  'pnpm.settingsUnreadable':
+    'Cannot read the pnpm settings of the project',
+  'pnpm.settingsInvalid':
+    'pnpm cannot read the settings or the packages of the project ({detail}).',
+  'pnpm.refusedSetting':
+    'pnpm-workspace.yaml sets {setting}. With it pnpm can leave out the script of a check or run the one of another package, and still pass. Remove that setting.',
+  'pnpm.noPackage':
+    'No package matches --filter {filter} of the check {check}, so it would pass without checking anything.',
+  'pnpm.emptyScript':
+    'The script of the check {check} is empty or missing, so it would pass without checking anything.',
 
   'corepack.homeAbsolute': 'The local Corepack cache path must be absolute.',
   'corepack.versionMissing':

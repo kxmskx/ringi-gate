@@ -1582,6 +1582,8 @@ test('runner surface contract: error and stop codes', async () => {
       // declaration does not allow the role (role rules).
       'PROVIDER_CONTRACT_VIOLATION',
       'PROVIDER_ROLE_NOT_ALLOWED',
+      // No test proves a correction (profile key regressionProof).
+      'REGRESSION_NOT_PROVEN',
       'REVIEWER_FALLBACK_FAILED',
       // Reviewer adapter preflight (CLI version, platform).
       'REVIEWER_PREFLIGHT_FAILED',
@@ -1777,6 +1779,7 @@ test('contract: top-level profile keys', async () => {
     'locale',
     'prompts',
     'providerModules',
+    'regressionProof',
     'requiredGateRules',
     'reviewLanes',
     'reviewer',
@@ -1825,6 +1828,7 @@ const CONTRACT_REPORT_FIELDS = [
   'promptGuidance',
   'publicationApproved',
   'quality',
+  'regressionProof',
   'reportPath',
   'resume',
   'resumedFrom',
@@ -1852,6 +1856,7 @@ const CONTRACT_REPORT_FIELDS_NOT_EXERCISED = [
   'npm',
   'projectProfile',
   'promptGuidance',
+  'regressionProof',
   'resumedFrom',
   'routing',
   'warnings',
@@ -2187,6 +2192,10 @@ async function createCliPreflightRepository({
       'agent-review-providers.mjs',
       // Evidence ledger module imported by lib.
       'agent-review-ledger.mjs',
+      // Regression proof, imported by lib, and what it imports.
+      'ringi-copy.mjs',
+      'ringi-proof.mjs',
+      'ringi-sabotage-mutations.mjs',
       // Contract and built-in provider modules.
       'providers/contract.mjs',
       'providers/codex.mjs',
@@ -24684,6 +24693,7 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
     'agent-review-loop.mjs',
     'ringi-cli.mjs',
     'ringi-presentation.mjs',
+    'ringi-proof.mjs',
   ]) {
     const source = await readFile(join(agentReviewScriptDirectory, name), 'utf8');
     for (const [, key] of source.matchAll(/'([a-zA-Z]+\.[a-zA-Z]+)'/g)) {
@@ -24707,8 +24717,9 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // reserved review context: repo.reviewContextReserved; linked parent
   // directories: repo.linkParent; npm projects: profile.checkProgram,
   // writer.npmConfig, guard.npmBlocked, 7 deps.npm* and 13 npm.* keys; the
-  // pnpm gates: 5 pnpm.* keys.
-  assert.equal(keys.length, 421);
+  // pnpm gates: 5 pnpm.* keys; the regression proof: stage.regressionProof
+  // and 11 proof.* keys.
+  assert.equal(keys.length, 433);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
     assert.doesNotMatch(enMessages[key], POLISH_WORDS, key);

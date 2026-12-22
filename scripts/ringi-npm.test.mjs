@@ -89,8 +89,10 @@ function projectFiles() {
 
 // change({ manifest, lock, installed, files }) edits the project before it is
 // written and committed on a working branch. otherNpm: the writer replaces npm
-// on PATH by one with another version.
-async function createProject(t, change = () => {}, { writes = 'two', attempts = [], otherNpm = false } = {}) {
+// on PATH by one with another version. correction: the reviewer reports one
+// HIGH finding on value.txt in the first round, and the writer then confirms
+// it and writes these files.
+async function createProject(t, change = () => {}, { writes = 'two', attempts = [], otherNpm = false, correction } = {}) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'ringi-npm-test-')));
   t.after(() => rm(base, { recursive: true, force: true }));
   const project = join(base, 'project');
@@ -125,6 +127,7 @@ const { spawnSync } = require('node:child_process');
 const { readFileSync, unlinkSync, writeFileSync } = require('node:fs');
 if (process.argv[2] === '--version') { console.log('2.1.348 (Claude Code)'); process.exit(0); }
 const prompt = readFileSync(0, 'utf8');
+const correction = ${JSON.stringify(correction ?? null)};
 let output = { verdict: 'APPROVE', findings: [], checks: ['read the diff'], confirmedNoChanges: true };
 if (process.argv.includes('Read,Glob,Grep,Edit,Write,Bash')) {
   writeFileSync('value.txt', ${JSON.stringify(`${writes}\n`)});
@@ -138,6 +141,14 @@ if (process.argv.includes('Read,Glob,Grep,Edit,Write,Bash')) {
     writeFileSync(${JSON.stringify(join(bin, 'npm'))}, '#!/bin/sh\\necho 1.2.3\\n', { mode: 0o755 });
   }
   output = { status: 'COMPLETED', changes: ['value.txt'], checks: [], deferred: [], summary: 'Changed the value.', findingResponses: [] };
+  const [findingId] = /finding-[0-9a-f]{24}/.exec(prompt) ?? [];
+  if (findingId) {
+    for (const [path, content] of Object.entries(correction)) writeFileSync(path, content);
+    output.findingResponses = [{ findingId, status: 'CONFIRMED', analysis: 'Wrong value.', evidence: 'Read the file.', fix: 'Changed it.', regressionTest: 'See the test.', checks: ['read the file'], question: '' }];
+  }
+} else if (correction && !prompt.includes('follow-up review')) {
+  output.verdict = 'REQUEST_CHANGES';
+  output.findings = [{ severity: 'HIGH', file: 'value.txt', anchor: 'value', category: 'correctness', location: 'line 1', impact: 'The value is wrong.', recommendation: 'Write three.' }];
 }
 console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', session_id: '1e99e819-3806-43e7-9309-14f57d3e0d05', structured_output: output }));
 `,
@@ -244,6 +255,43 @@ test('npm: ringi run passes a good change and stops on a red gate and on another
   assert.equal(red.code, 'CHECK_FAILED', red.error);
   assert.deepEqual((await bad.writerLog()).codes, [['npm test', 1]]);
   assert.equal(other.code, 'NPM_VERSION_MISMATCH', other.error);
+});
+
+test('regressionProof: a correction passes only with a test that is red on the reviewed code; the report names it', async (t) => {
+  const run = async (correction, extra = { regressionProof: { severities: ['BLOCKER', 'HIGH'] } }) => {
+    const project = await createProject(
+      t,
+      (parts) => {
+        parts.manifest.scripts.unit = 'node test/value.cjs';
+        parts.files['test/value.cjs'] = '';
+        parts.files['ringi.config.mjs'] = profileFile(profileOf(undefined, extra));
+      },
+      { correction: { 'value.txt': 'three\n', ...correction } },
+    );
+    return { report: await project.report(), prompt: (await project.writerLog()).prompt };
+  };
+  const reads = (condition) =>
+    `const value = require('fs').readFileSync('value.txt', 'utf8');\nif (!(${condition})) throw new Error('wrong value ' + value);\n`;
+  const [proven, missing, weak, without] = await Promise.all([
+    run({ 'test/value.cjs': reads("value === 'three\\n'") }),
+    run({}),
+    run({ 'test/value.cjs': reads('value.length > 0') }),
+    run({}, {}),
+  ]);
+  assert.equal(proven.report.status, 'APPROVE', proven.report.error);
+  const [{ detail, findings, ...proof }] = proven.report.regressionProof;
+  assert.deepEqual(proof, { round: 2, tests: ['test/value.cjs'], result: 'proven', gate: 'npm test' });
+  assert.match(detail, /wrong value two/);
+  assert.match(findings.join(), /^finding-[0-9a-f]{24}$/);
+  assert.ok(proven.prompt.includes(`REGRESSION PROOF: for the findings ${findings[0]},`));
+  for (const [{ report }, reason] of [[missing, 'no-test-change'], [weak, 'green']]) {
+    assert.equal(report.code, 'REGRESSION_NOT_PROVEN', report.error);
+    assert.equal(report.regressionProof[0].reason, reason);
+    assert.ok(report.error.includes(report.regressionProof[0].findings[0]));
+  }
+  assert.equal(without.report.status, 'APPROVE', without.report.error);
+  assert.equal(Object.hasOwn(without.report, 'regressionProof'), false);
+  assert.doesNotMatch(without.prompt, /REGRESSION PROOF/);
 });
 
 test('npm: settings in .npmrc and empty scripts never make a gate green that checked nothing', async (t) => {

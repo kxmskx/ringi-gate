@@ -445,6 +445,25 @@ export default Object.freeze({
     'Kontrola zmieniła working tree. Następna kontrola nie zostanie uruchomiona.',
   'check.treeChangedStop': 'Kontrole zmieniły working tree. Workflow zatrzymany.',
 
+  'proof.noGate':
+    'Klucz profilu regressionProof wymaga kontroli, która uruchamia skrypt; zadanie ma tylko kontrole git.',
+  'proof.missing': 'Żaden test nie dowodzi poprawki {findings}: {reason}.',
+  'proof.noTestChange': 'nie dodano ani nie zmieniono żadnego pliku testu',
+  'proof.green': 'każda kontrola przechodzi także z kodem sprzed poprawki',
+  'proof.timeout':
+    'kontrola przekroczyła limit czasu z kodem sprzed poprawki, a to nie jest dowód',
+  'proof.unstable':
+    'kontrola czerwona z kodem sprzed poprawki była w kopii czerwona także z kodem poprawionym',
+  'proof.resume':
+    'Dodaj test, który nie przechodzi z kodem sprzed poprawki i który uruchamiają kontrole, a potem zacznij nowy przebieg.',
+  'proof.failed': 'Dowód regresji nie ma wyniku: {detail}',
+  'proof.copyDiffers':
+    'tymczasowa kopia różni się od repozytorium, które mogło się w tym czasie zmienić',
+  'proof.temporaryDirectory':
+    'systemowy katalog tymczasowy leży w repozytorium; ustaw TMPDIR na katalog poza nim',
+  'proof.tooLarge':
+    'Pliki sprzed poprawki przekraczają 8 MB, za dużo na checkpoint. Zmniejsz zmianę albo uruchom bez --checkpoint.',
+
   'preflight.versionUnreadable': 'Nie można uruchomić {command}',
   'preflight.unsupportedVersion':
     'Wersja {program} ({version}) nie jest obsługiwana dla roli implementer.',
@@ -465,6 +484,7 @@ export default Object.freeze({
   'stage.findingsCorrection': 'Korekta findings',
   'stage.analysisChecks': 'Kontrole analizy read-only',
   'stage.analysisPackage': 'Minimalny pakiet analizy read-only',
+  'stage.regressionProof': 'Dowód regresji',
   'stage.isolatedCopy': 'Izolowana kopia read-only',
   'stage.reviewAttempt': 'Review {profile} · {model} · effort {effort} · próba {attempt}',
   'stage.reviewLaneAttempt':

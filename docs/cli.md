@@ -372,7 +372,10 @@ fingerprints of the profile and the runner, the branch, `HEAD`, the hashes
 of the repository manifest and of the diff against `HEAD`, the dependency
 fingerprints, the Corepack cache (not in an npm project, where a resumed run
 compares the npm version only with a pinned one), the round, the findings with their
-`findingId` and the writer's validated report. It holds no gate results.
+`findingId` and the writer's validated report. With
+[`regressionProof`](profile.md#regressionproof) it also holds the files that a
+correction changed, as they were reviewed; without them such a run is not
+resumed (`INTEGRITY_CHECK_FAILED`). It holds no gate results.
 Its strings are redacted like the reports. After a stop the checkpoint also
 records the stop code and whether it is resumable.
 

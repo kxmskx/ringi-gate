@@ -154,6 +154,9 @@ the messages that are ready and keeps the others for the next one.
   same name, but not whether the hooks run for one named `web-fetch`. When
   they run, it is checked like any other. When they do not, its changes are
   not checked and Ringi says nothing, so give your own agents another name.
+- **`regressionProof` in the profile has no effect here.** A hook keeps no copy
+  of the files it reviewed, so it cannot check that the test of a correction
+  fails on the old code.
 - **A subagent can refuse a correction** that conflicts with its task. Then
   the answer is `NEEDS YOU`, without a second review.
 - The hook commits, reverts and publishes nothing. `APPROVE` is not an
@@ -336,6 +339,8 @@ ends only after the answer.
 - **Two chats in one working tree, or edits by hand, are checked together with
   the turn.** The correction round tells the main chat to leave changes that it
   did not make, and to tell you about them.
+- **`regressionProof` in the profile has no effect here**, as
+  [above](#what-to-know-before-you-use-it).
 - **When a finding is intended, say so in your own words** in the next message.
   The reviewer does not see the list of an earlier review.
 - **A turn can end with a question instead of finished work.** The findings tell

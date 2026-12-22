@@ -326,6 +326,11 @@ starting the writer, for a change written by hand or a second opinion; any
 finding stops the run for a human decision (see
 [docs/cli.md](docs/cli.md#review-only)).
 
+With `regressionProof` in the profile, a correction of a serious finding must
+bring a test that fails on the code before it and passes after it. The runner
+checks this in a temporary copy (see
+[docs/profile.md](docs/profile.md#regressionproof)).
+
 Under Claude Code, hooks can run the same check by themselves when a subagent
 ends with a changed working tree: `ringi init --host claude` writes the hook
 settings, and `ringi hook claude` gives the main chat `APPROVE`, `NEEDS YOU`

@@ -438,6 +438,25 @@ export default Object.freeze({
   'check.treeChanged': 'A check changed the working tree. The next check will not run.',
   'check.treeChangedStop': 'The checks changed the working tree. Workflow stopped.',
 
+  'proof.noGate':
+    'The profile key regressionProof needs a gate that runs a script; the task has only git gates.',
+  'proof.missing': 'No test proves the correction of {findings}: {reason}.',
+  'proof.noTestChange': 'no test file was added or changed',
+  'proof.green': 'every gate also passes with the code before the correction',
+  'proof.timeout':
+    'a gate timed out with the code before the correction, which is no proof',
+  'proof.unstable':
+    'the gate that failed with the code before the correction also failed with the corrected code in the copy',
+  'proof.resume':
+    'Add a test that fails with the code before the correction and that the gates run, then start a new run.',
+  'proof.failed': 'The regression proof has no result: {detail}',
+  'proof.copyDiffers':
+    'the temporary copy is not the same as the repository, which may have changed meanwhile',
+  'proof.temporaryDirectory':
+    'the system temporary directory is inside the repository; set TMPDIR to a directory outside it',
+  'proof.tooLarge':
+    'The files before the correction are larger than 8 MB, too large for a checkpoint. Make the change smaller or run without --checkpoint.',
+
   'preflight.versionUnreadable': 'Cannot run {command}',
   'preflight.unsupportedVersion':
     '{program} {version} is not supported in the writer (implementer) role.',
@@ -459,6 +478,7 @@ export default Object.freeze({
   'stage.findingsCorrection': 'Findings correction',
   'stage.analysisChecks': 'Read-only analysis checks',
   'stage.analysisPackage': 'Minimal read-only analysis package',
+  'stage.regressionProof': 'Regression proof',
   'stage.isolatedCopy': 'Isolated read-only copy',
   'stage.reviewAttempt': 'Review {profile} · {model} · effort {effort} · attempt {attempt}',
   'stage.reviewLaneAttempt':

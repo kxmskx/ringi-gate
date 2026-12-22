@@ -22,7 +22,8 @@ and what may change is in [contract.md](contract.md).
 | `bin/ringi.mjs`, `scripts/ringi-cli.mjs` | The `ringi` command: the options and output of its subcommands. `run` is the flow of `agent-review-loop.mjs` with the profile from `ringi.config.mjs` (`loadProjectProfile` in the core). See [cli.md](cli.md). |
 | `scripts/ringi-init.mjs`, `scripts/ringi-doctor.mjs` | `ringi init` (profile and task templates, never overwrites) and `ringi doctor` (read-only checks with the core's preflight functions). |
 | `scripts/ringi-sabotage.mjs`, `scripts/ringi-sabotage-mutations.mjs` | `ringi sabotage`: the gate runs with a planted bug, and the pure functions that find and choose the bugs (see [sabotage.md](sabotage.md)). |
-| `scripts/ringi-copy.mjs` | The temporary copy of a repository and the gate runs in it. |
+| `scripts/ringi-copy.mjs` | The temporary copy of a repository and the gate runs in it, for `ringi sabotage` and the regression proof. |
+| `scripts/ringi-proof.mjs` | The regression proof of a correction (see [profile.md](profile.md#regressionproof)). |
 | `scripts/ringi-hook.mjs`, `scripts/hosts/claude.mjs`, `scripts/hosts/codex.mjs` | `ringi hook`: the record of the start of a subagent or a turn, the review of its change and the delivery of the verdict; and what is special to one host: its events, its answers and its settings (see [agent-hosts.md](agent-hosts.md)). |
 | `scripts/ringi-ci.mjs`, `scripts/ringi-ci-lanes.mjs` | `ringi ci`: the options and output of `classify` and `aggregate`, and the classifier of a diff and the aggregator of the required check (see [ci.md](ci.md)). |
 
@@ -462,7 +463,10 @@ flowchart TD
    one. Each gate must exit with code 0 within its timeout, and the
    repository manifest (see [Fingerprints and hashes](#fingerprints-and-hashes)),
    Git state, dependency state and Corepack cache (in an npm project the npm
-   version) must be identical before and after.
+   version) must be identical before and after. With
+   [`regressionProof`](profile.md#regressionproof) in the profile, a correction
+   round then needs a test that fails on the code as it was reviewed
+   (`REGRESSION_NOT_PROVEN` otherwise).
 5. **Snapshot.** The files of the repository manifest are copied into
    a temporary directory, together with the full diff against HEAD, the
    trusted gate report and the repository instructions. The copy is made

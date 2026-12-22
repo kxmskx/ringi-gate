@@ -35,15 +35,23 @@ const SWAPS = new Map([
 
 const TEST_DIRECTORIES = new Set(['test', 'tests', '__tests__']);
 
-// A JavaScript or TypeScript file that is neither a test nor a declaration.
-export function isMutationSource(path) {
+// *.test.*, *.spec.* or any file in a directory test, tests or __tests__.
+export function isTestFile(path) {
   const segments = path.split('/');
   const name = segments.pop();
   return (
+    /\.(?:test|spec)\./.test(name) ||
+    segments.some((segment) => TEST_DIRECTORIES.has(segment))
+  );
+}
+
+// A JavaScript or TypeScript file that is neither a test nor a declaration.
+export function isMutationSource(path) {
+  const name = path.split('/').pop();
+  return (
     /\.(?:[cm]?[jt]s|[jt]sx)$/.test(name) &&
-    !/\.(?:test|spec)\./.test(name) &&
     !/\.d\.(?:.+\.)?[cm]?ts$/.test(name) &&
-    !segments.some((segment) => TEST_DIRECTORIES.has(segment))
+    !isTestFile(path)
   );
 }
 

@@ -5,6 +5,18 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## Unreleased
+
+- New optional profile key `regressionProof`, for example
+  `{ severities: ['BLOCKER', 'HIGH'] }`: when the writer corrects such a
+  finding, the correction must bring a test that fails on the reviewed code and
+  passes on the corrected one. Ringi checks this with the gates in a temporary
+  copy and otherwise stops with the new code `REGRESSION_NOT_PROVEN`. New
+  report field `regressionProof`. Nothing changes without the key. The hooks
+  ignore it. See [docs/profile.md](docs/profile.md#regressionproof).
+- Projects that copy the runner's `scripts/` by a list of files need three
+  more: `ringi-copy.mjs`, `ringi-proof.mjs` and `ringi-sabotage-mutations.mjs`.
+
 ## 2.2.1 — 2026-12-23
 
 - pnpm projects: a gate that ran nothing is no longer green (all versions up

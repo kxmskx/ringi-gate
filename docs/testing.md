@@ -113,8 +113,8 @@ local Corepack cache. It also imports `scripts/ringi-package.test.mjs`, the
 tests of the npm package (see [Package tests](#package-tests)),
 `scripts/ringi-sabotage.test.mjs`, the tests of `ringi sabotage`, which use
 the real pnpm offline on a synthetic workspace,
-`scripts/ringi-npm.test.mjs`, the tests of npm projects, which use the real
-npm offline on hand-written lockfiles, and
+`scripts/ringi-npm.test.mjs`, the tests of npm projects and of the regression
+proof, which use the real npm offline on hand-written lockfiles, and
 `scripts/ringi-hook.test.mjs`, the tests of `ringi hook` and
 `ringi init --host`, which use recorded event shapes and a stand-in reviewer.
 

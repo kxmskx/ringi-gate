@@ -1,7 +1,8 @@
 # `ringi sabotage`
 
 ```sh
-ringi sabotage <path/to/task.md> [--max <n>] [--review [<n>]] [--dry-run] [--json]
+ringi sabotage <path/to/task.md> [--max <n>] [--review [<n>]]
+               [--review-profiles <a,b,...>] [--dry-run] [--json]
 ```
 
 Green gates say that nothing failed. They do not say that anything would
@@ -12,7 +13,9 @@ the task and shows which bugs they caught and which survived.
 It works in a temporary copy: the repository itself is not changed. Without
 `--review` it starts no agent CLI and calls no model. With
 [`--review`](#--review-would-the-reviewer-find-them) the reviewer of the
-profile then gets some of the bugs that survived.
+profile then gets some of the bugs that survived, and with
+[`--review-profiles`](#--review-profiles-the-same-bugs-for-several-profiles)
+several review profiles get the same ones.
 
 ## Example
 
@@ -206,6 +209,85 @@ rate:
   it catches a bug that survived the others, the measurement stops
   (`CHECK_FAILED`).
 
+## `--review-profiles`: the same bugs for several profiles
+
+`--review` shows how many of the planted bugs one reviewer found. With
+`--review-profiles` 2 to 4 different names from
+[`reviewer.profiles`](profile.md#reviewer) get the same bugs, and you see the
+results side by side (the numbers of this example are made up):
+
+```sh
+ringi sabotage tasks/shipping.md --review 2 --review-profiles standard,critical
+```
+
+```text
+Review: 2 review profiles got the same 2 of the 3 that survived, one at a time
+
+  profile   found   missed  unclear  unchanged  model time  calls  cost                               tokens
+  standard  1 of 2  1       0        2          4 min       3      1.12 USD                           412,000 in, 9,800 out
+  critical  2 of 2  0       0        1          7 min       4      2.95 USD (reported for 3 of them)  530,000 in, 16,400 out
+
+  unchanged: findings on the unchanged version, without a planted bug; they can be right
+  standard: answered by claude-opus-5 high (3)
+  critical: answered by claude-fable-5 high (2), the fallback claude-opus-5 xhigh (1)
+
+The same bugs for every profile:
+  packages/core/src/index.mjs:9  boundary
+    - if (total >= threshold && !express) return 0;
+    + if (total > threshold && !express) return 0;
+    standard: missed
+    critical: found, HIGH: An order of exactly the threshold pays for shipping.
+  packages/core/src/index.mjs:14  guard
+    - if (!Array.isArray(order.items)) {
+    + if (false) {
+    standard: found, HIGH: An order without a list of items throws a TypeError.
+    critical: found (answered by the fallback claude-opus-5 xhigh), HIGH: Items are not checked any more.
+
+2 bugs: a small sample. Another review, or other bugs, can give other numbers.
+```
+
+The gates measure the bugs once and the bugs are chosen once. Then the profiles
+take turns, in the order of the option: each gets the review without a bug and
+one review per bug, with the prompt of an ordinary review. No reviewer is told
+of a planted bug, of the comparison or of another review. What counts as `found`,
+`missed` and `unclear` is the same as [above](#--review-would-the-reviewer-find-them),
+always against the profile's own review without a bug.
+
+- `unchanged` is the number of findings, of any severity, on the version without
+  a planted bug. They can be right: your change may have these problems.
+- `model time` is the time of the model calls added up, without the gates. Lanes
+  run in parallel, so with [review lanes](profile.md#reviewlanes) you wait less.
+- The calls, the cost and the tokens include calls that failed, as far as the
+  agent CLI reports a cost for them.
+
+**Which profile reviews.** A name in the option wins over the `reviewProfile` of
+a [routing](profile.md#routing) rule, as `--review-profile` of `ringi run`
+does. The lanes and the added gates of the rule stay, the same for every
+profile. A review lane with its own `profile` keeps it whatever the option says,
+so there would be nothing to compare: when such a lane can run for this task,
+also only after an escalation, the command stops in the preflight with
+`INVALID_CONFIGURATION`.
+
+**Fallback.** The profile named in `fallbackProfile` may answer with its second
+model. The output lists the models that answered with the number of answers, and
+names them at a bug when a fallback answered there. The numbers of such a
+profile are then those of two models.
+
+**A profile without a result.** When a review of one profile fails, is killed,
+runs out of time or gives an invalid answer, that profile gets no further
+reviews and `no result` with the code, also for the bugs it had already
+reviewed. The other profiles go on, the output is printed, and the exit code is
+`1`. Everything that concerns all profiles stops the whole measurement, as
+without the option: a gate that is red, an agent CLI that is missing, a
+repository or a copy that changed, and Ctrl+C.
+
+**Cost.** Every profile has its own model calls: profiles × (1 + bugs), times
+the review lanes. Standard error shows the largest number for all profiles
+together before the copy is made, with `--dry-run` too.
+
+A few bugs are a small sample. A difference of one bug can be gone in the next
+run, so the output names no winner.
+
 ## Limits
 
 - **A survivor is not always a gap.** Some of the planted changes make no
@@ -239,10 +321,11 @@ rate:
 `0`: the measurement is complete, also when bugs survived; it is a
 measurement, not a gate. `1`: there is no valid measurement; a STOP code of
 [contract.md](contract.md#stop-codes) is on standard error, and there is no
-partial result. `2`: invalid arguments or outside a Git repository.
+partial result. Also `1`, but with the output: a profile of `--review-profiles`
+has no result. `2`: invalid arguments or outside a Git repository.
 
 `--json` prints an object with `schemaVersion` (`1`), `status`
-(`COMPLETED`, `DRY_RUN_OK` or `STOPPED`), `head`, `task` (`path`, `sha256`),
+(`COMPLETED`, `INCOMPLETE`, `DRY_RUN_OK` or `STOPPED`), `head`, `task` (`path`, `sha256`),
 `baseline` (`beforeMs`, `afterMs`: the two clean runs; `null` with
 `--dry-run`), `mutations[]` (`file`, `line`, `kind`, `before`, `after`,
 `result`, and for a caught bug `gate` and `reason`: `failed` or `timeout`)
@@ -255,6 +338,15 @@ also has `review` (`found`, `missed` or `unclear`) and, unless it was missed,
 stopped measurement has `code`, `stage`, `error` and `resume` instead of
 `baseline`, `mutations`, `summary` and `review`. This shape is
 experimental and outside the [contract](contract.md).
+
+With `--review-profiles` there is no `review`. Instead the object has
+`reviewProfiles[]`, in the order of the option: `profile`, `result` (`completed`
+or `no result`), `durationMs` and the usage fields of `review`; when completed
+also `found`, `missed`, `unclear`, `unchangedFindings` and `answeredBy[]`
+(`model`, `effort`, `fallback`, `answers`); without a result `code` and `error`.
+Each bug that went to the reviewers has `reviews[]`: `profile`, `review`
+(`found`, `missed`, `unclear` or `no result`), `finding` as above and
+`answeredBy[]`. `status` is `INCOMPLETE` when a profile has no result.
 
 Text from the repository is shown without control characters and with
 secret-like strings redacted.

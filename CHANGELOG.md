@@ -5,6 +5,17 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## Unreleased
+
+- `ringi sabotage --review --review-profiles <a,b,...>`: 2 to 4 review profiles
+  get the same planted bugs, and the output shows side by side what each found,
+  its findings on the unchanged version, the time, the cost and the tokens, and
+  which model answered. Each profile has its own model calls; their total is
+  shown before the start. A profile whose review fails has `no result`, the
+  others go on, and the exit code is `1`. A review lane with its own `profile`
+  stops the command. Nothing changes without the option. See
+  [docs/sabotage.md](docs/sabotage.md#--review-profiles-the-same-bugs-for-several-profiles).
+
 ## 2.3.0 — 2026-12-23
 
 - New optional profile key `regressionProof`, for example

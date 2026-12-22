@@ -5,7 +5,7 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
-## Unreleased
+## 2.2.0 — 2026-12-22
 
 - npm projects: `ringi init`, `doctor`, `run`, `sabotage`, the hooks and
   `ringi ci` work in a project with `packageManager: npm@<exact version>`, or

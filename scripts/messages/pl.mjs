@@ -262,6 +262,16 @@ export default Object.freeze({
     'Sufiks integralności packageManager musi mieć format obsługiwany przez Corepack: sha<algorytm>.<pełny-hash-hex>.',
   'pnpm.packageJsonRegular': 'package.json musi być zwykłym plikiem z przypiętą wersją pnpm.',
   'pnpm.packageJsonInvalid': 'package.json nie jest poprawnym JSON-em.',
+  'pnpm.settingsUnreadable':
+    'Nie można odczytać ustawień pnpm projektu',
+  'pnpm.settingsInvalid':
+    'pnpm nie może odczytać ustawień albo pakietów projektu ({detail}).',
+  'pnpm.refusedSetting':
+    'pnpm-workspace.yaml ustawia {setting}. Z tym ustawieniem pnpm może pominąć skrypt kontroli albo uruchomić skrypt innego pakietu i mimo to zakończyć się sukcesem. Usuń to ustawienie.',
+  'pnpm.noPackage':
+    'Żaden pakiet nie pasuje do --filter {filter} kontroli {check}, więc przeszłaby bez sprawdzenia czegokolwiek.',
+  'pnpm.emptyScript':
+    'Skrypt kontroli {check} jest pusty albo go nie ma, więc przeszłaby bez sprawdzenia czegokolwiek.',
 
   'corepack.homeAbsolute': 'Ścieżka lokalnego cache Corepacka musi być absolutna.',
   'corepack.versionMissing':

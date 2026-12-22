@@ -446,7 +446,9 @@ flowchart TD
    `codex --version` (and `claude --version` when review is required), reads
    `AGENTS.md` and `CLAUDE.md` from the repository root, and prepares isolated
    Corepack caches with network disabled for the pinned pnpm version
-   (`packageManager` in `package.json` must be `pnpm@<exact version>`). In an
+   (`packageManager` in `package.json` must be `pnpm@<exact version>`). It then
+   checks that the pnpm gates can run
+   ([pnpm settings](profile.md#pnpm-settings)). In an
    [npm project](profile.md#npm-projects) it checks the version and the
    settings of the npm on `PATH` instead, without Corepack.
 2. **Writer round.** The writer receives the task (round 1) or the open
@@ -803,7 +805,8 @@ During the writer round, `PATH` starts with a directory of guard scripts:
   not to this guard.)
 - `pnpm`: only `--version`/`-v` and the exact argv of the task's pnpm checks
   (plus their `nestedInvocations` from the profile) are passed through, always
-  executed as `pnpm [--filter <package>] run <script>`.
+  executed as `pnpm [--filter <package>] run <script>` with Ringi's pnpm
+  settings.
 - `corepack`: only `--version`.
 - `npm`, `npx`, `yarn`, `yarnpkg`, `bun`, `bunx`: only `--version`/`-v`.
 

@@ -176,7 +176,8 @@ depends on a failed one is `warn` with `not checked: … failed`.
 These are the preflight steps of a run, not all of them: a run also checks
 the task file, the secret scan, the dependency fingerprints and installed
 dependency state, and copies the Corepack cache and runs the pinned
-`pnpm --version` in an isolated environment (in an npm project it runs
+`pnpm --version` in an isolated environment, and checks the
+[pnpm settings](profile.md#pnpm-settings) and gates (in an npm project it runs
 `npm ls` and `npm ci --dry-run`). `doctor` passing does not
 guarantee that a run's preflight passes.
 

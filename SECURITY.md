@@ -354,6 +354,17 @@ CLI's admin-managed settings.
   permissions and network access;
   only their environment variables are isolated (separate home, configuration
   and cache directories, Corepack network disabled).
+- In a pnpm project Ringi overrides the settings of `pnpm-workspace.yaml` that
+  can make a gate exit with 0 without running its script
+  (`filter`, `filterProd`, `workspaceRoot`) and refuses
+  those it cannot override (`ifPresent`, `dir`, `resumeFrom`, `recursive`), a
+  `--filter` without a package and an empty script. Settings that choose how a
+  script runs (`scriptShell`, `shellEmulator`, `nodeOptions`) or whether its
+  `pre` and `post` scripts run (`enablePrePostScripts`), and the code of a
+  pnpmfile, whose `updateConfig` hook can change every setting, stay with the
+  project: `pnpm-workspace.yaml` and `.pnpmfile.cjs` are dependency inputs, so a
+  change during a run stops it, but what they say before the run is trusted like
+  the scripts of `package.json`.
 - In an npm project, npm comes from `PATH` and is trusted like Node.js and
   Git: Ringi compares only its version, not its files. Ringi overrides the npm
   settings that can make a gate exit with 0 without running its script

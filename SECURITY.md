@@ -364,8 +364,9 @@ CLI's admin-managed settings.
   scripts without a message. Settings that choose how a script runs,
   such as `script-shell` and `node-options`, stay with the project: `.npmrc`
   is a dependency input, also one that Git ignores next to a `package.json`, so
-  a change during a run stops it, but what it says before the run is trusted
-  like the scripts of `package.json`. The user's `~/.npmrc` is not read: an
+  a change during a run stops it (not in the excluded directories listed
+  above), but what it says before the run is trusted like the scripts of
+  `package.json`. The user's `~/.npmrc` is not read: an
   `ignore-scripts` that is set only there does not hold in the gates.
 - Changes to files ignored by Git, and to paths inside the excluded build and
   cache directories listed above (tracked or not), are not detected by the

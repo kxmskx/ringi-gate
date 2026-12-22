@@ -331,7 +331,9 @@ checks: {
   cost); after 5 minutes each stops the run with `TIMEOUT`. A project that
   needs `legacy-peer-deps` can fail the check of `npm ls`, which then stops the
   run. `install-strategy=linked` is not supported. The directory of a `file:`
-  dependency must not be ignored by Git.
+  dependency must not be ignored by Git or be inside an excluded directory such
+  as `dist`, `coverage` or `tmp`. A `.npmrc` next to a `package.json` must be a
+  regular file.
 
 ### `checks`
 

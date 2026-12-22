@@ -4107,7 +4107,7 @@ async function npmMayInstallNothing(repositoryRoot) {
   if (!metadata?.isFile()) return false;
   const lock = parseJsonObject(await readFile(path));
   if (!isPlainObject(lock?.packages)) return false;
-  const removed = await readRemovedNpmWorkspaces(repositoryRoot, lock.packages);
+  const removed = removedNpmWorkspaces(lock.packages);
   return Object.entries(lock.packages).every(
     ([key, entry]) =>
       key === '' || entry?.optional === true || removed.has(key),
@@ -4115,24 +4115,24 @@ async function npmMayInstallNothing(repositoryRoot) {
 }
 
 // The entries that npm 10 keeps in package-lock.json for a workspace or a
-// linked directory that is gone; npm install, ci and prune do not remove
-// them. Only one that npm itself marks as extraneous, outside node_modules
-// and without a package.json (a directory can stay, with its node_modules).
-async function readRemovedNpmWorkspaces(repositoryRoot, packages) {
-  const removed = new Set();
-  for (const [path, entry] of Object.entries(packages))
-    if (
-      entry?.extraneous === true &&
-      path !== '' &&
-      !path.split('/').includes('node_modules') &&
-      (
-        await lstat(join(repositoryRoot, path, 'package.json')).catch(
-          (error) => error,
-        )
-      )?.code === 'ENOENT'
-    )
-      removed.add(path);
-  return removed;
+// linked directory that is no longer one; npm install, ci and prune neither
+// update nor remove them. Only one that npm itself marks as extraneous,
+// outside node_modules, to which no link of the lockfile leads.
+function removedNpmWorkspaces(packages) {
+  const linked = new Set(
+    Object.values(packages)
+      .filter((entry) => entry?.link === true)
+      .map((entry) => entry.resolved),
+  );
+  return new Set(
+    Object.keys(packages).filter(
+      (path) =>
+        packages[path]?.extraneous === true &&
+        path !== '' &&
+        !path.split('/').includes('node_modules') &&
+        !linked.has(path),
+    ),
+  );
 }
 
 // The object in a JSON file, or undefined for anything else. npm accepts a
@@ -4380,7 +4380,7 @@ async function verifyInstalledNpmState({
         msg('deps.npmLockMismatch', { path: JSON.stringify(recorded.path) }),
       );
   }
-  const removed = await readRemovedNpmWorkspaces(repositoryRoot, lock.packages);
+  const removed = removedNpmWorkspaces(lock.packages);
   const without = (packages) =>
     Object.fromEntries(
       Object.entries(packages).filter(([path]) => !removed.has(path)),

@@ -222,7 +222,7 @@ export default Object.freeze({
   'deps.npmTreeInvalid':
     'npm ls reports a problem in node_modules ({detail}).',
   'deps.npmManifestMismatch':
-    'The dependencies in {path} are not the ones package-lock.json records for it. Update the lockfile first (npm install); the directory of a file: dependency must not be ignored by Git.',
+    'The dependencies in {path} are not the ones package-lock.json records for it. Update the lockfile first (npm install); the directory of a file: dependency must not be ignored by Git or be in an excluded directory (dist, tmp, coverage and so on).',
 
   'npm.lockfiles':
     'package.json has no packageManager field, and next to package-lock.json there is {name}. Remove the lockfile that is not used, or set packageManager.',

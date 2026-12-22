@@ -351,11 +351,11 @@ test('npm: the installed dependencies, the lockfile and the manifests must agree
       },
     ],
     [
-      'the same entry with the package still there',
+      'the same entry with a link to it',
       'DEPENDENCY_STATE_STALE',
       (parts) => {
         parts.lock.packages['packages/gone'] = { version: '1.0.0', extraneous: true };
-        parts.files['packages/gone/package.json'] = json({ name: 'gone', version: '1.0.0' });
+        parts.lock.packages['node_modules/gone'] = { resolved: 'packages/gone', link: true };
       },
     ],
     ['no lockfile', 'DEPENDENCY_STATE_STALE', (parts) => (parts.lock = null)],

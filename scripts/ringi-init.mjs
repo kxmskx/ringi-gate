@@ -262,6 +262,7 @@ export async function runHostInit({ root, dryRun, host }) {
   lines.push(
     "next     add hosts: { checks: ['<check>'] } to ringi.config.mjs and commit it (docs/profile.md)",
     `next     review ${settingsPath}; the hooks run ringi on this machine, and each review calls a model (docs/agent-hosts.md)`,
+    ...(host.nextSteps ?? []).map((step) => `next     ${step}`),
   );
   return lines;
 }

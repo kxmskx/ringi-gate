@@ -328,8 +328,10 @@ finding stops the run for a human decision (see
 Under Claude Code, hooks can run the same check by themselves when a subagent
 ends with a changed working tree: `ringi init --host claude` writes the hook
 settings, and `ringi hook claude` gives the main chat `APPROVE`, `NEEDS YOU`
-or `NO VERDICT`. No message is not approval. Each review calls a model. Under
-another agent host the main chat runs the check itself. See
+or `NO VERDICT`. Under Codex they run it when a turn of the main chat ends with
+changed files (`ringi init --host codex`), with your messages as the task, and
+you get the verdict. No message is not approval. Each review calls a model.
+Under another agent host the main chat runs the check itself. See
 [docs/agent-hosts.md](docs/agent-hosts.md).
 
 `ringi sabotage path/to/task.md` answers another question: would the gates

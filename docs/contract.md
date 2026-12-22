@@ -57,7 +57,9 @@ The `ringi` command and its exit codes are described in [cli.md](cli.md).
 - `hook`: [cli.md](cli.md#ringi-hook); `0` with an answer for the host, also
   for `NO VERDICT`, `1` for a missing or unknown host, never `2`. In the
   contract: a message that starts with `Ringi: APPROVE` approves the change of
-  exactly one subagent, and no other message starts so. A message about
+  exactly one subagent (`claude`), or the uncommitted changes at the end of
+  exactly one turn (`codex`), and no other message starts so.
+  `Ringi: NOTHING TO CHECK` (`codex`) is not an approval. A message about
   several subagents starts with `Ringi: NO VERDICT for <n>`, and its approvals
   are numbered entries that start with `APPROVE`. The rest of
   the messages, the JSON of a host and the state files are outside the

@@ -1,12 +1,24 @@
 # Ringi under an agent host
 
 This page describes how to use Ringi Gate with an agent host whose main chat
-sends subagents to do tasks. There are two ways:
+sends subagents to do tasks. There are three ways:
 
-- [With hooks](#with-hooks-claude-code): the host calls Ringi when a subagent
-  ends. Claude Code only.
-- [By hand](#by-hand): the main chat runs `ringi run --review-only`. Any host,
-  for example Codex.
+- [With hooks, Claude Code](#with-hooks-claude-code): the host calls Ringi
+  when a subagent ends. One verdict for each subagent.
+- [With hooks, Codex](#with-hooks-codex): the host calls Ringi when a turn of
+  the main chat ends. One verdict for the turn.
+- [By hand](#by-hand): the main chat runs `ringi run --review-only`. Any host.
+
+The two hosts differ, because Codex encrypts the brief of a subagent:
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| What is checked | the change of one subagent | every uncommitted change at the end of a turn |
+| The task for the reviewer | the brief of the subagent | your messages |
+| Who gets the correction round | the subagent | the main chat |
+| Who gets the verdict | the main chat | you, as a message of the hook |
+| A change by the main chat itself | checked only when a subagent ends with a change in the same working tree | checked |
+| Before the hooks run | nothing | you trust them once, and again after every change of them |
 
 ## With hooks (Claude Code)
 
@@ -204,6 +216,166 @@ A reviewer started by the hook does not start the hook again: it runs without
 the settings of the project, and its environment has `RINGI_HOOK`, with which
 `ringi hook` starts no review.
 
+## With hooks (Codex)
+
+You write to the main chat as usual, and it can send subagents. When a turn
+ends and files changed in it, `ringi hook codex` runs the gates and one
+independent review of every uncommitted change, with your messages as the task.
+You get the verdict as a message of the hook.
+
+**Only a message that starts with `Ringi: APPROVE` is an approval, and only of
+the files as they were then. Silence is not approval.** Ringi is silent when a
+turn changed no file, and Codex shows nothing when a hook crashes, runs out of
+time or is not trusted. For the hook of a subagent this was measured: over its
+time limit in Codex 0.179.0, a crash in 0.178.0.
+
+The verdicts are shown in the CLI (`Hook · Ringi: ...`) and in the desktop app
+(a box above the message field). **The JSON output of `codex exec --json` does
+not have them, so there no message means nothing.** `codex exec` without
+`--json` was not tried. `codex exec` runs the trusted hooks of the project, but
+not with `--ignore-user-config`, which the Codex writer of `ringi run` uses.
+
+### Setup (Codex)
+
+1. Add `hosts` to `ringi.config.mjs` and commit it, as in the
+   [setup for Claude Code](#setup). The key is the same for both hosts.
+2. Run `ringi init --host codex` in the root of the repository. It creates
+   `.codex/hooks.json`. It never changes a file that exists: then it prints
+   the hooks, and you add them yourself. It writes nothing in `~/.codex`.
+   Commit `.codex/hooks.json`: until then it is an uncommitted change, so no
+   turn starts without one, and it is part of every review.
+3. Trust the hooks: `/hooks` in the CLI, or "Review hooks" in the app. Until
+   then Codex does not run them, and there is no verdict. An approval in the
+   CLI also counts in the app. The Codex documentation says that you must trust
+   them again after every change of them; this was not tried.
+4. Make sure that `ringi` is on the `PATH` of the CLI and of the app, and that
+   the reviewer's CLI is signed in by itself: a reviewer started by a hook uses
+   the sign-in of its CLI, not the one of the app.
+
+The requirements of a run are the same as [above](#setup): a working branch,
+nothing staged, installed dependencies and so on.
+
+### What the hooks do (Codex)
+
+| Event | Time limit of the hook | What `ringi hook codex` does |
+| --- | --- | --- |
+| `UserPromptSubmit` | 120 s | Records your message. The first message of a turn also records the start: `HEAD`, the fingerprint of the files, the uncommitted changes, the reflog of `HEAD` and the stash. It never blocks a message. |
+| `SubagentStart`, `SubagentStop` | 120 s | Records which subagents are at work. No gate and no model. |
+| `Stop` | 1800 s | No change since the start of the turn: nothing. A change: the gates and the review. |
+
+| Result | Answer |
+| --- | --- |
+| The gates pass and the review has no findings | `Ringi: APPROVE` |
+| Findings or a failed gate, the first time in a turn | The main chat gets them and has one correction round. |
+| Findings or a failed gate again, or no change in that round | `Ringi: NEEDS YOU` with the findings. You decide. |
+| A subagent that the turn started is still at work | `Ringi: NO VERDICT`, no correction round. The end of the next turn checks these changes, also when that turn changes nothing. |
+| Files changed, but no uncommitted change is left at the end | `Ringi: NOTHING TO CHECK`, without gates and model. It is not an approval. |
+| Everything else: another STOP code, the time limit, no `hosts` in the profile, the branch `main`, a commit or another `HEAD` since the start, a changed stash, an uncommitted change from before the task that is gone, a start or the first message of a turn that was not recorded | `Ringi: NO VERDICT` with the code and the reason. No correction round. |
+
+With your next message Ringi also says `NO VERDICT` in two cases. An earlier
+turn has no verdict, because you interrupted it or its hook died, and the files
+differ from its start. This does not start a review; the next turn that changes
+files is checked with all uncommitted changes. When a subagent of the
+interrupted turn is still at work, the end of the next turn checks its changes
+as in the table. Or the files changed after the last `APPROVE`, `NEEDS YOU` or
+`NOTHING TO CHECK`, so that answer does not cover them.
+
+Measured in the CLI: Esc while the hook of `Stop` runs ends the hook at once,
+and the next message reports `NO VERDICT`. The reviewer that the hook had
+started goes on until it ends by itself. Esc while the main chat waits for a
+subagent does not stop the subagent: it goes on and can change files.
+
+The time limits are those of [Claude Code](#what-the-hooks-do): a review is
+stopped after 28 minutes, and the hook answers after 29 at the latest. The turn
+ends only after the answer.
+
+### The task for the reviewer
+
+- **Your messages** since the last turn that started without uncommitted
+  changes at the same `HEAD`, because the review covers every uncommitted
+  change. Messages that you send during a turn are part of it. When Ringi
+  answers such a later message with `NO VERDICT` because it could not record it,
+  the task lacks that message, also when the turn gets a verdict.
+- **The turn directly before, and the turns before that one that changed no
+  file**, also when you committed in between, so that a plan and the "yes, do
+  it" after it stay together. The task says that what these messages ask for can
+  be done already.
+- **Repeat a requirement that comes from an older turn.** The task does not have
+  it, and only tells the reviewer that earlier messages may be missing.
+- **Before the first message of each turn, the last answer of the turn before**,
+  when the messages of that turn are in the task too. It is marked as text of
+  the agent: it helps to understand your message and is not a requirement. The
+  answer of the turn that ends now is left out, because there the author judges
+  its own work.
+- Together at most 30,000 characters. The answers are cut first, the oldest
+  before the newer ones. When your messages alone are longer, the verdict is
+  `NO VERDICT`; a new chat starts without them.
+- Only text. The reviewer does not get images or files that you attach to a
+  message.
+- Changes from before the first recorded turn are checked too, and the message
+  says that your messages may not explain them.
+
+### What to know before you use it (Codex)
+
+- **It is a convenience, not a security control.** The agent runs with your
+  rights and can go around the hooks or change the state of Ringi.
+- **Every turn that changes a file costs a review and the time of your gates**,
+  and a correction round can add a second review.
+- **Commit after the verdict.** A commit during a turn gives `NO VERDICT`, also
+  when you asked the chat to make it, because the review covers only uncommitted
+  changes. The rules for `HEAD`, the reflog and the stash are the same as
+  [above](#what-to-know-before-you-use-it).
+- **Changes that are gone.** A turn may delete, rename or reset what changed
+  since the task began, and the message names it. An edit by hand between two
+  working turns of the task counts as the chat's and is only named in the
+  verdict. When an uncommitted change from before the task is gone, every turn
+  that changes files gives `NO VERDICT`, because the diff does not show what is
+  gone. This ends with a commit, with a turn that starts without uncommitted
+  changes, or in a new chat.
+- **Two chats in one working tree, or edits by hand, are checked together with
+  the turn.** The correction round tells the main chat to leave changes that it
+  did not make, and to tell you about them.
+- **When a finding is intended, say so in your own words** in the next message.
+  The reviewer does not see the list of an earlier review.
+- **A turn can end with a question instead of finished work.** The findings tell
+  the main chat not to guess in this case, but to ask and end the turn.
+- **Subagents.** A subagent of an earlier turn that never reported its end does
+  not hold up the review, but every verdict says that it may still be at work.
+  What a subagent changes in a worktree of its own is not seen by this hook. It
+  is not measured whether a finished subagent that gets a new message is seen as
+  at work.
+- **Sessions without a transcript.** The desktop app starts hidden sessions in
+  the same directory, for example to suggest your next message. Their text is
+  never a task and they get no correction round. Without a change Ringi is
+  silent; with one the verdict is `NO VERDICT`.
+- **Files that Git ignores and changed files that the review leaves out**: as
+  [above](#what-to-know-before-you-use-it).
+- The hook commits, reverts and publishes nothing. `APPROVE` is not an approval
+  to commit, push, merge or publish.
+
+The shapes of the events are those of Codex 0.179.0. Another shape gives
+`NO VERDICT`. The hooks were tried with this version and a real reviewer, in the
+CLI and in the desktop app, on macOS.
+
+### State (Codex)
+
+The state is in `$XDG_STATE_HOME/ringi/hosts/codex/`, or
+`~/.local/state/ringi/hosts/codex/`: directories with mode `0700`, files with
+mode `0600`, outside the repository. **It holds the text of your messages and of
+the last answer of each turn**, after the redaction of values that look like
+secrets, and for each turn what is listed [above](#state). Texts of hidden
+sessions are not kept.
+
+When a turn starts without uncommitted changes, Ringi removes the messages and
+turns that its task does not need. The turn directly before it stays. The files
+of a session without a change for 7 days are removed with the next message in
+any chat that has these hooks. To remove everything at once, delete the
+directory.
+
+During a review the generated task file with your messages is also in the
+working tree, in the same place as for [Claude Code](#state), and is removed
+after it. The reports of the reviews stay in `.agent-review-loop/runs/`.
+
 ## By hand
 
 This way uses only `ringi run --review-only` and works with any host.
@@ -336,7 +508,7 @@ both ways are guidance, not a control. The closest thing to enforcement is `ring
 
 ## What Ringi does not guarantee here
 
-- The writer is the host's subagent, not a Ringi writer. The guarantees
+- The writer is the host's agent, not a Ringi writer. The guarantees
   Ringi gives its own writer (the isolated environment, network blocking,
   the Git directory fingerprint, the private index and the implementer's
   sandbox) do not cover the subagent's work. Ringi checks the result after
@@ -360,5 +532,4 @@ both ways are guidance, not a control. The closest thing to enforcement is `ring
   as `node_modules` are not in the diff the reviewer sees. Review such a
   change yourself.
 
-Hooks for other hosts are a plan, not a feature; see
-[ROADMAP.md](../ROADMAP.md).
+There are no hooks for other hosts.

@@ -178,7 +178,11 @@ on.
   Without these options a run writes nothing in the state directory.
 - `ringi hook` keeps its own state there, in `hosts/` (directories `0700`,
   files `0600`): fingerprints, the paths and content hashes of uncommitted
-  files, findings and verdicts, no key, no brief and no file content. It
+  files, findings and verdicts, no key, no brief and no file content. For
+  Codex it also keeps the text of the user's messages and of the last answer
+  of each turn, after the same redaction as in the reports, while the task of
+  the next review needs them (see
+  [agent-hosts.md](docs/agent-hosts.md#state-codex)). It
   is a convenience, not a security control: a subagent runs with the rights of
   the user and can go around it (see
   [agent-hosts.md](docs/agent-hosts.md#what-to-know-before-you-use-it)).

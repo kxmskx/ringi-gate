@@ -218,7 +218,7 @@ export const PROFILE = {
   // prompts: optional { implementer: { guidance }, reviewer: { guidance } }: project guidance in the prompts
   // providerModules: optional list of provider module objects
   // ci: optional { docsPaths, lanes } for ringi ci (the lanes of CI)
-  // hosts: optional { checks } for ringi hook (subagents of an agent host)
+  // hosts: optional { checks } for ringi hook (changes under an agent host)
   // createPresenters: optional function returning presentation hooks
 };
 ```
@@ -1207,14 +1207,14 @@ workflow (see [ci.md](ci.md#ringi-ci-aggregate)).
 ### `hosts`
 
 Optional; only `ringi hook` reads it (see
-[agent-hosts.md](agent-hosts.md#with-hooks-claude-code)). A profile without
+[agent-hosts.md](agent-hosts.md)), the same key for every host. A profile without
 `hosts` behaves exactly as before, and `ringi hook` then answers `NO VERDICT`.
 
 ```js
 hosts: { checks: ['pnpm run test'] },
 ```
 
-- `checks`: the gates of a subagent's change, a non-empty list of names from
+- `checks`: the gates of a change that the hook checks, a non-empty list of names from
   `checks` without duplicates. The review runs the full-track class
   (`implementation`), so the gates of its check set always run too: `hosts`
   adds gates and never removes one. All gates and the review together have 28

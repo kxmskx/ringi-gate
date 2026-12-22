@@ -54,7 +54,7 @@ run, the estimated time are on standard error.
   and the checks of its task class; gates that only
   [routing](profile.md#routing) would add are not run.
 - A committed `ringi.config.mjs`, the pinned pnpm in the local Corepack
-  cache and installed dependencies, as for [`ringi run`](cli.md#ringi-run).
+  cache (in an npm project the npm on `PATH`) and installed dependencies, as for [`ringi run`](cli.md#ringi-run).
 - Read permission for every file of the repository, also the ignored ones:
   all of them are copied.
 
@@ -104,7 +104,7 @@ and kinds. The same change gives the same bugs.
    repository, linked from it, imports from. At most 50,000 entries of these
    are checked; a line on standard error says when there were more.
 3. The gates run on the copy without a bug, with the arguments, the isolated
-   environment and the pinned pnpm of `ringi run`. All must pass.
+   environment and the package manager of `ringi run`. All must pass.
 4. For each bug: the bug is written, the gates run up to the first one that
    fails, and the file gets its original bytes back. After every run of a
    gate, green or red, what is left of its process group is killed, for

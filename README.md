@@ -217,9 +217,9 @@ Trust boundaries:
   without network; see
   [docs/architecture.md](docs/architecture.md#claude-code-as-implementer).
   Its `git` is a guard that passes only an allowlist of
-  read-only subcommand names (options are not filtered); its `pnpm` allows
-  only the task's declared pnpm checks (and nested invocations declared for
-  them in the profile); other package managers are blocked. The guards cover
+  read-only subcommand names (options are not filtered); its `pnpm` (in an npm
+  project its `npm`) allows only the task's declared checks (and nested
+  invocations declared for them in the profile); other package managers are blocked. The guards cover
   only commands resolved through `PATH`; see [SECURITY.md](SECURITY.md).
 - **Runner** is the only component whose results count: it runs the gates,
   verifies that Git state, dependencies and checked files did not change
@@ -288,13 +288,14 @@ requirement, with a hint. A target repository needs:
 
 - `package.json` with `packageManager` pinned to an exact pnpm version, that
   pnpm version in the local Corepack cache, and dependencies installed with
-  pnpm;
+  pnpm; or an [npm project](docs/profile.md#npm-projects) with
+  `package-lock.json` and dependencies installed with `npm ci`;
 - `AGENTS.md` and `CLAUDE.md` at the root;
 - `ringi.config.mjs` at the root (the profile; `ringi init` writes a first
   one), committed together with the modules it imports;
 - a working branch (not `main` or `master`) with nothing staged;
-- `git` (2.45 or newer), `pnpm`, `corepack` and the implementer's CLI on
-  `PATH`, plus the reviewer's CLI when the task requires independent review
+- `git` (2.45 or newer), `pnpm` and `corepack` (in an npm project only
+  `npm`) and the implementer's CLI on `PATH`, plus the reviewer's CLI when the task requires independent review
   (with the default profile setting, `codex` and `claude`).
 
 `ringi run` loads `ringi.config.mjs` once, before the first round, with a
@@ -388,8 +389,8 @@ and before the final report. A change made before the run (for example
 one a writer left behind in an earlier run) is not detected, because the
 fingerprint starts from the files as they are. `ringi doctor` reports
 `runner-location` as `warn` when the runner lies inside the repository
-(see [SECURITY.md](SECURITY.md)). The runner requires pnpm in the target
-repository, so a dev dependency there must be installed with pnpm.
+(see [SECURITY.md](SECURITY.md)). A dev dependency
+must be installed with the package manager of the target repository.
 
 ## Project profile
 
@@ -397,11 +398,12 @@ The profile is a JavaScript module exporting `PROFILE` (for the `ringi`
 command, `ringi.config.mjs` at the repository root), validated fail-closed
 before any process starts. In short:
 
-- **`checks`**: the registry of gate commands. Programs are limited to `pnpm`
-  and `git`; the check name must equal its argv. pnpm checks must name a
+- **`checks`**: the registry of gate commands. Programs are limited to `pnpm`,
+  `npm` and `git`; the check name must equal its argv. pnpm checks must name a
   package script (`[script]`, `['run', script]`, optionally with
   `['--filter', package, ...]`) and always run as
-  `pnpm [--filter <package>] run <script>`; git checks are limited to
+  `pnpm [--filter <package>] run <script>`; npm checks are `npm test` and
+  `npm run <script> [--workspace <package>]`; git checks are limited to
   `git diff --check` with a few read-only options.
 - **`checkSets`**: `base` checks for every implementation task, `docs` checks
   for documentation tasks.
@@ -460,7 +462,7 @@ Reference and examples: [docs/profile.md](docs/profile.md),
   can serve it. Two modules are built in as examples and defaults: `codex`
   (Codex CLI, implementer, the default) and `claude` (Claude Code CLI,
   reviewer and the default one, or experimental implementer).
-  Target projects must use pnpm.
+  Target projects must use pnpm or npm.
 - Runner messages are in English, with Polish as a localization
   (`locale: 'pl'` in the profile); the messages of the `ringi` command are
   in English. Implementer and reviewer prompts follow the same locale: English

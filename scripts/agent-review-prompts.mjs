@@ -203,6 +203,9 @@ function buildCodexPromptEn({
   findings,
   taskMode,
   codexModel,
+  // True in an npm project; without it the texts about pnpm are exactly the
+  // fixed ones.
+  npm = false,
   maxAnalysisArtifactBytes,
   analysisCompletenessSentinel,
   projectGuidance,
@@ -226,7 +229,11 @@ The structured result must contain the fullAnalysis field with the full, self-co
   const executionContract =
     taskMode === 'analysis'
       ? 'Do not run the full application gates of the "Required checks" section. Run only the targeted read checks needed for the analysis. The runner runs the internal integrity checks, saves the artifact and starts the independent review. A missing network alone is not a reason for the BLOCKED status when local tools and data are sufficient. A real need for the network or a missing required local dependency still requires the safe BLOCKED status.'
-      : 'Run the targeted tests appropriate to the change. By default, do not run the full gates of the "Required checks" section and do not repeat them after further edits; the runner runs each of them exactly once after your round. Run a full gate only as a necessary reproducer when no meaningful targeted check exists, and record the reason in the report. The pinned pnpm is available offline through an isolated cache. A missing network alone is not a reason for the BLOCKED status when local tools, dependencies and the cache are sufficient. A real need for the network or a missing required local dependency still requires the safe BLOCKED status. Do not skip targeted tests.';
+      : 'Run the targeted tests appropriate to the change. By default, do not run the full gates of the "Required checks" section and do not repeat them after further edits; the runner runs each of them exactly once after your round. Run a full gate only as a necessary reproducer when no meaningful targeted check exists, and record the reason in the report. ' +
+        (npm
+          ? 'npm is available for the scripts of the checks of the task.'
+          : 'The pinned pnpm is available offline through an isolated cache.') +
+        ' A missing network alone is not a reason for the BLOCKED status when local tools, dependencies and the cache are sufficient. A real need for the network or a missing required local dependency still requires the safe BLOCKED status. Do not skip targeted tests.';
   return `Write the final report in a terse, compressed style. The compression applies only to the final report; the quality of the implementation, tests and documentation stays full.
 
 The writer uses model ${codexModel}. Some identifiers passed by the runner (such as the analysis sentinel) keep historical names; they are compatibility identifiers only. Use them exactly as given.
@@ -246,7 +253,7 @@ ${executionContract}
 
 ${task.quality?.docs ? `TASK CLASS: ${task.taskClass}. The writer checks the description against its sources; docs-minor does not change semantics. For this class the following rule refines the general phase contract: the writer verifies the documentation sources; corrections require only the docs gates and the explicit additional gates: ${task.checks.join(', ')}. Do not add application tests or a full gate unless the task explicitly requires them. Independent review: ${task.quality.independentReviewRequired ? 'required, also findings-first after a contract correction' : 'NOT_REQUIRED under the approved policy'}.` : ''}
 
-FORBIDDEN during the round: installing, updating, adding or removing dependencies; pnpm install/add/remove/update and their aliases; changing the lockfile, packageManager or a workspace configuration that requires a reinstall; using npm, npx, yarn, yarnpkg, bun or bunx, also to run scripts; bypassing any wrapper through Corepack or a direct or absolute path to package manager binaries. If the accepted task requires a change to dependency inputs, ${taskMode === 'analysis' ? 'write nothing and return BLOCKED' : 'keep the needed changes in the working tree, install nothing and return BLOCKED'} stating that a human must make the decision and do the installation.
+FORBIDDEN during the round: installing, updating, adding or removing dependencies; ${npm ? 'npm install, npm ci, npm update, npm uninstall, npm exec and their aliases' : 'pnpm install/add/remove/update and their aliases'}; changing the lockfile, packageManager or a workspace configuration that requires a reinstall; using ${npm ? 'pnpm, pnpx, npx' : 'npm, npx'}, yarn, yarnpkg, bun or bunx, also to run scripts; bypassing any wrapper through Corepack or a direct or absolute path to package manager binaries. If the accepted task requires a change to dependency inputs, ${taskMode === 'analysis' ? 'write nothing and return BLOCKED' : 'keep the needed changes in the working tree, install nothing and return BLOCKED'} stating that a human must make the decision and do the installation.
 
 ${projectGuidance}ORIGINAL TASK (${task.path}):
 ---
@@ -334,6 +341,9 @@ function buildCodexPromptPl({
   findings,
   taskMode,
   codexModel,
+  // True in an npm project; without it the texts about pnpm are exactly the
+  // fixed ones.
+  npm = false,
   maxAnalysisArtifactBytes,
   analysisCompletenessSentinel,
   projectGuidance,
@@ -357,7 +367,11 @@ Wynik strukturalny musi zawierać pole fullAnalysis z pełną, samodzielną anal
   const executionContract =
     taskMode === 'analysis'
       ? 'Nie uruchamiaj pełnych gates aplikacji z sekcji „Wymagane kontrole”. Wykonuj tylko celowane kontrole odczytowe potrzebne do analizy. Runner wykona wewnętrzne kontrole integralności, zapis artefaktu i niezależne review. Sam brak sieci nie jest powodem statusu BLOCKED, jeżeli wystarczają lokalne narzędzia i dane. Rzeczywista potrzeba sieci albo brak wymaganej lokalnej zależności nadal wymaga bezpiecznego statusu BLOCKED.'
-      : 'Uruchom testy celowane właściwe dla zmiany. Nie uruchamiaj domyślnie pełnych gates z sekcji „Wymagane kontrole” ani nie powtarzaj ich po kolejnych edycjach; runner wykona każdą z nich dokładnie raz po Twojej rundzie. Pełną gate uruchom tylko jako konieczny reproducer, gdy nie istnieje sensowna kontrola celowana, i zapisz powód w raporcie. Przypięty pnpm jest dostępny offline przez izolowany cache. Sam brak sieci nie jest powodem statusu BLOCKED, jeżeli lokalne narzędzia, zależności i cache wystarczają. Rzeczywista potrzeba sieci albo brak wymaganej lokalnej zależności nadal wymaga bezpiecznego statusu BLOCKED. Nie pomijaj testów celowanych.';
+      : 'Uruchom testy celowane właściwe dla zmiany. Nie uruchamiaj domyślnie pełnych gates z sekcji „Wymagane kontrole” ani nie powtarzaj ich po kolejnych edycjach; runner wykona każdą z nich dokładnie raz po Twojej rundzie. Pełną gate uruchom tylko jako konieczny reproducer, gdy nie istnieje sensowna kontrola celowana, i zapisz powód w raporcie. ' +
+        (npm
+          ? 'npm jest dostępny dla skryptów kontroli zadania.'
+          : 'Przypięty pnpm jest dostępny offline przez izolowany cache.') +
+        ' Sam brak sieci nie jest powodem statusu BLOCKED, jeżeli lokalne narzędzia, zależności i cache wystarczają. Rzeczywista potrzeba sieci albo brak wymaganej lokalnej zależności nadal wymaga bezpiecznego statusu BLOCKED. Nie pomijaj testów celowanych.';
   return `/caveman ultra
 
 Kompresja dotyczy wyłącznie raportu końcowego. Jakość implementacji, testów i dokumentacji pozostaje pełna.
@@ -379,7 +393,7 @@ ${executionContract}
 
 ${task.quality?.docs ? `KLASA ZADANIA: ${task.taskClass}. Executor sprawdza opis ze źródłami; docs-minor nie zmienia semantyki. Dla tej klasy poniższa reguła uszczegóławia ogólny kontrakt faz: executor weryfikuje źródła dokumentacji; korekty wymagają wyłącznie gates docs i jawnych dodatkowych gates: ${task.checks.join(', ')}. Nie dodawaj testów aplikacji ani pełnej gate bez jawnego wymagania zadania. Niezależne review: ${task.quality.independentReviewRequired ? 'wymagane, także findings-first po korekcie kontraktu' : 'NOT_REQUIRED według zatwierdzonej polityki'}.` : ''}
 
-ZABRONIONE podczas rundy: instalowanie, aktualizowanie, dodawanie albo usuwanie zależności; pnpm install/add/remove/update i ich aliasy; zmiana lockfile, packageManager lub konfiguracji workspace wymagającej ponownej instalacji; używanie npm, npx, yarn, yarnpkg, bun lub bunx, w tym do uruchamiania skryptów; obchodzenie któregokolwiek wrappera przez Corepack albo bezpośrednią/absolutną ścieżkę do binariów package managerów. Jeżeli zaakceptowane zadanie wymaga zmiany wejść zależności, ${taskMode === 'analysis' ? 'nie zapisuj niczego i zwróć BLOCKED' : 'zachowaj potrzebne zmiany w working tree, nie instaluj niczego i zwróć BLOCKED'} z informacją, że decyzję oraz instalację musi wykonać człowiek.
+ZABRONIONE podczas rundy: instalowanie, aktualizowanie, dodawanie albo usuwanie zależności; ${npm ? 'npm install, npm ci, npm update, npm uninstall, npm exec i ich aliasy' : 'pnpm install/add/remove/update i ich aliasy'}; zmiana lockfile, packageManager lub konfiguracji workspace wymagającej ponownej instalacji; używanie ${npm ? 'pnpm, pnpx, npx' : 'npm, npx'}, yarn, yarnpkg, bun lub bunx, w tym do uruchamiania skryptów; obchodzenie któregokolwiek wrappera przez Corepack albo bezpośrednią/absolutną ścieżkę do binariów package managerów. Jeżeli zaakceptowane zadanie wymaga zmiany wejść zależności, ${taskMode === 'analysis' ? 'nie zapisuj niczego i zwróć BLOCKED' : 'zachowaj potrzebne zmiany w working tree, nie instaluj niczego i zwróć BLOCKED'} z informacją, że decyzję oraz instalację musi wykonać człowiek.
 
 ${projectGuidance}ORYGINALNE ZADANIE (${task.path}):
 ---

@@ -81,7 +81,8 @@ anywhere else it stops with exit code `1` and writes nothing. It creates:
 - `ringi.config.mjs`: a profile whose gates are `pnpm run check`,
   `pnpm run lint` and `pnpm run test` for those of the scripts `check`,
   `lint` and `test` that the project's `package.json` defines, plus
-  `git diff --check`. All of them form the `base` check set; the `docs` set
+  `git diff --check`. In an [npm project](profile.md#npm-projects) they are
+  `npm run check` and so on, without scripts that are empty. All of them form the `base` check set; the `docs` set
   is `git diff --check`. Comments in the file explain the fields and point
   to [profile.md](profile.md). The other profile fields take the core
   defaults. The generated profile passes the core validation (tested).
@@ -143,7 +144,8 @@ ringi doctor [--json]
 
 Read-only checks of the repository of the current directory and of this
 machine. `doctor` calls no model and uses no network; the only processes it
-starts are read-only Git commands and the agent CLIs' version commands
+starts are read-only Git commands, in an npm project `npm` for its version and
+settings, and the agent CLIs' version commands
 (`codex --version`, `claude --version`), the same ones the run's preflight
 starts. It does load `ringi.config.mjs`, which runs the profile's own code,
 as a run does, but only after `profile-committed` found it committed and
@@ -161,11 +163,11 @@ depends on a failed one is `warn` with `not checked: … failed`.
 | `runner-location` | the runner installation (the directory of `bin/` and `scripts/`) lies outside the repository; inside it (for example `node_modules/ringi-gate`) the check is `warn`, with the hint to install the runner outside (globally or through `npx` from the npm cache): a writer can change those files, and a change made before a run is not detected | `RUNNER_ROOT` |
 | `branch` | a branch is checked out and it is not `main` or `master` | `readBranch`, `WORKING_BRANCHES_BLOCKED` |
 | `staged-changes` | nothing is staged in the repository's index | `assertNoStagedChanges` |
-| `package-manager` | `package.json` has `packageManager: pnpm@<exact version>` | `readPinnedPnpmVersion` |
-| `corepack-cache` | that pnpm version is in the local Corepack cache (no symbolic links, within the size limits, integrity suffix matching when present) | `resolveCorepackHome`, `walkCorepackTree`, `validatePinnedCorepackIntegrity` |
+| `package-manager` | `package.json` has `packageManager: pnpm@<exact version>`, or the project is an [npm project](profile.md#npm-projects) and the npm on `PATH` has the right version and usable settings | `readPackageManager`, `checkNpmProject` |
+| `corepack-cache` | that pnpm version is in the local Corepack cache (no symbolic links, within the size limits, integrity suffix matching when present); no such entry in an npm project | `resolveCorepackHome`, `walkCorepackTree`, `validatePinnedCorepackIntegrity` |
 | `agents-md`, `claude-md` | `AGENTS.md` and `CLAUDE.md` can be read at the repository root | the same `readFile` as the run |
 | `profile-committed` | before the import: the bytes of `ringi.config.mjs` on disk hash to the blob of `HEAD:ringi.config.mjs` and of its index entry, a regular file without `skip-worktree` or `assume-unchanged` (no `git status`, no fsmonitor, no filters; see [profile.md](profile.md#protection-of-ringiconfigmjs)); otherwise, also when Git cannot be read, `fail` with `PROFILE_UNCOMMITTED`, the profile is not imported and the checks that need it are `not checked` | `readUncommittedProjectProfileFiles` |
-| `profile` | `ringi.config.mjs` exists, loads under the rules of [profile.md](profile.md#protection-of-ringiconfigmjs), passes the profile validation and the run's fingerprint check right after the load, and every module it imports is committed and equal to `HEAD` (otherwise `PROFILE_UNCOMMITTED`; their code has run by then) | `loadProjectProfile` (which uses `resolveRunnerProfile`), `assertProjectProfileUnchanged`, `readUncommittedProjectProfileFiles` |
+| `profile` | `ringi.config.mjs` exists, loads under the rules of [profile.md](profile.md#protection-of-ringiconfigmjs), passes the profile validation and the run's fingerprint check right after the load, and every module it imports is committed and equal to `HEAD` (otherwise `PROFILE_UNCOMMITTED`; their code has run by then), and every check runs with `git` or the package manager of the project | `assertCheckPrograms`, `loadProjectProfile` (which uses `resolveRunnerProfile`), `assertProjectProfileUnchanged`, `readUncommittedProjectProfileFiles` |
 | `providers` | the profile's implementer and reviewer map to provider modules that serve those roles; a module that breaks the role rules fails here with `PROVIDER_ROLE_NOT_ALLOWED` | `resolveRunnerProfile`, `roleProvider` |
 | `repository-layout` | for an implementer whose Git directory is checked (Claude Code, modules from `providerModules`): no linked worktree, submodule or object alternates | `assertImplementerRepositoryLayout` |
 | `implementer-cli` | the implementer CLI answers `--version`, and its module's preflight accepts the version and platform (Codex CLI and Claude Code: any version, on macOS or Linux); `warn` with `UNPROBED_VERSION` and the probed versions when the module lists `probedVersions` for the role and the version is not one of them or cannot be read (see [providers.md](providers.md#contract)) | `environmentReport` |
@@ -174,7 +176,8 @@ depends on a failed one is `warn` with `not checked: … failed`.
 These are the preflight steps of a run, not all of them: a run also checks
 the task file, the secret scan, the dependency fingerprints and installed
 dependency state, and copies the Corepack cache and runs the pinned
-`pnpm --version` in an isolated environment. `doctor` passing does not
+`pnpm --version` in an isolated environment (in an npm project it runs
+`npm ls` and `npm ci --dry-run`). `doctor` passing does not
 guarantee that a run's preflight passes.
 
 Output: a table on standard output, or with `--json` an object
@@ -366,7 +369,8 @@ after the gates and before the review) and the review. It is
 holds the run id and its lineage, the task's path and SHA-256, the
 fingerprints of the profile and the runner, the branch, `HEAD`, the hashes
 of the repository manifest and of the diff against `HEAD`, the dependency
-fingerprints and the Corepack cache, the round, the findings with their
+fingerprints, the Corepack cache (not in an npm project, where a resumed run
+compares the npm version only with a pinned one), the round, the findings with their
 `findingId` and the writer's validated report. It holds no gate results.
 Its strings are redacted like the reports. After a stop the checkpoint also
 records the stop code and whether it is resumable.

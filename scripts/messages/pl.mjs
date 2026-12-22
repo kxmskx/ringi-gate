@@ -2,6 +2,8 @@
 // en.mjs; the texts are those of the runner before the catalog.
 export default Object.freeze({
   'profile.invalid': 'Niepoprawny profil runnera.',
+  'profile.checkProgram':
+    'Kontrola {check} nie używa {manager}, czyli menedżera pakietów projektu.',
   'provider.roleRules': 'Dostawca nie spełnia reguł ról: {detail}',
   'provider.invalidModule': 'Niepoprawny moduł dostawcy w profilu runnera: {detail}',
   'provider.contractViolation': 'Dostawca {id} ({role}) naruszył kontrakt rdzenia: {reason}.',
@@ -188,7 +190,7 @@ export default Object.freeze({
     'Nieprawidłowy DOCKER_HOST. Dozwolony jest wyłącznie standardowy lokalny socket Docker unix://.',
 
   'deps.metadataMissing':
-    'Brakuje lokalnych metadanych zależności. Wykonaj ręcznie poza workflow: pnpm install --frozen-lockfile.',
+    'Brakuje lokalnych metadanych zależności. Wykonaj ręcznie poza workflow: {install}.',
   'deps.metadataSymlink':
     'Chroniona ścieżka metadanych zależności {path} zawiera dowiązanie symboliczne.',
   'deps.metadataNotRegular':
@@ -203,18 +205,58 @@ export default Object.freeze({
   'deps.inputSymlink': 'Wejście zależności {path} nie może być dowiązaniem symbolicznym.',
   'deps.inputTotalLimit': 'Wejścia zależności przekraczają łączny limit {limit} B.',
   'deps.inputsChanged':
-    'Wejścia zależności zmieniły się podczas workflow. Sprawdź diff, wykonaj świadomie pnpm install --frozen-lockfile poza pętlą, ponownie zatwierdź zakres i uruchom workflow od początku. Zmiany nie zostały cofnięte.',
+    'Wejścia zależności zmieniły się podczas workflow. Sprawdź diff, wykonaj świadomie {install} poza pętlą, ponownie zatwierdź zakres i uruchom workflow od początku. Zmiany nie zostały cofnięte.',
   'deps.repair':
-    '{reason} Wykonaj ręcznie poza workflow: pnpm install --frozen-lockfile. Workflow nie naprawia ani nie kopiuje lockfile.',
+    '{reason} Wykonaj ręcznie poza workflow: {install}. Workflow nie naprawia ani nie kopiuje lockfile.',
   'deps.validationEscape': 'Wejście walidacji zależności wychodzi poza katalog tymczasowy.',
   'deps.lockMismatch':
     'pnpm-lock.yaml i zainstalowany node_modules/.pnpm/lock.yaml nie są bajtowo identyczne.',
-  'deps.manifestsUnverifiable': 'Nie można zweryfikować spójności manifestów z pnpm-lock.yaml',
-  'deps.manifestsMismatch': 'Manifesty package.json nie są spójne z pnpm-lock.yaml ({detail}).',
+  'deps.manifestsUnverifiable': 'Nie można zweryfikować spójności manifestów z {lockfile}',
+  'deps.manifestsMismatch': 'Manifesty package.json nie są spójne z {lockfile} ({detail}).',
+  'deps.npmLockMissing':
+    'Brakuje package-lock.json albo Git go ignoruje.',
+  'deps.npmLockInvalid':
+    'package-lock.json nie jest poprawnym lockfile w wersji 2 lub 3.',
+  'deps.npmLockMismatch':
+    'Zainstalowane zależności nie są zgodne z package-lock.json (pierwsza różnica: {path}).',
+  'deps.npmVersionOnDisk':
+    'Pakietu w {path} brakuje albo ma inną wersję niż zapisana przez npm.',
+  'deps.npmTreeUnverifiable':
+    'Nie można sprawdzić node_modules poleceniem npm ls',
+  'deps.npmTreeInvalid':
+    'npm ls zgłasza problem w node_modules ({detail}).',
+  'deps.npmManifestMismatch':
+    'Zależności w {path} nie są zgodne z zapisem w package-lock.json. Najpierw zaktualizuj lockfile (npm install); katalog zależności file: nie może być ignorowany przez Git ani leżeć w katalogu wykluczonym (dist, tmp, coverage itd.).',
+
+  'npm.lockfiles':
+    'package.json nie ma pola packageManager, a obok package-lock.json jest {name}. Usuń nieużywany lockfile albo ustaw packageManager.',
+  'npm.hashSuffix':
+    'Ringi nie sprawdza sumy npm, bo npm pochodzi z PATH. Zostaw w packageManager samą wersję: npm@<dokładna-wersja>.',
+  'npm.pinExact':
+    'Pole packageManager musi mieć format npm@<dokładna-wersja>.',
+  'npm.shrinkwrap':
+    'npm-shrinkwrap.json nie jest obsługiwany. Użyj package-lock.json.',
+  'npm.versionUnreadable':
+    'Nie można odczytać wersji npm',
+  'npm.versionInvalid': 'npm z PATH nie podaje dokładnej wersji, tylko {actual}.',
+  'npm.versionMismatch':
+    'npm z PATH ma wersję {actual}, oczekiwano {expected}.',
+  'npm.settingsUnreadable':
+    'Nie można odczytać ustawień npm projektu',
+  'npm.workspaceSetting':
+    'npm uruchomiłby tu skrypty innego pakietu: .npmrc ustawia workspace albo repozytorium jest workspace projektu nadrzędnego. Usuń to ustawienie ({detail}).',
+  'npm.globalConfigSetting':
+    '.npmrc ustawia globalconfig. Wskazany plik mógłby zmienić to, co uruchamia kontrola, bez wiedzy Ringi. Przenieś jego ustawienia do .npmrc.',
+  'npm.workspaceUnreadable':
+    'npm nie może odczytać workspace kontroli {check} ({detail}).',
+  'npm.ignoredScript':
+    '.npmrc ustawia ignore-scripts, więc npm pominąłby skrypt {script} kontroli {check}. Wywołaj go w samym skrypcie kontroli albo usuń to ustawienie.',
+  'npm.emptyScript':
+    'Skrypt kontroli {check} jest pusty, więc przeszłaby bez sprawdzenia czegokolwiek.',
 
   'pnpm.pinExact': 'Pole packageManager musi przypinać dokładną wersję pnpm.',
   'pnpm.pinFormat': 'Pole packageManager musi mieć format pnpm@<dokładna-wersja>.',
-  'pnpm.onlyPnpm': 'Workflow obsługuje wyłącznie packageManager pnpm.',
+  'pnpm.onlyPnpm': 'Workflow obsługuje jako packageManager wyłącznie pnpm i npm.',
   'pnpm.pinSemver': 'Pole packageManager musi przypinać dokładną wersję semver pnpm.',
   'pnpm.integritySuffix':
     'Sufiks integralności packageManager musi mieć format obsługiwany przez Corepack: sha<algorytm>.<pełny-hash-hex>.',
@@ -283,6 +325,7 @@ export default Object.freeze({
   'writer.responseCountMismatch': 'niezgodna liczba odpowiedzi',
   'writer.needsHumanConflict': 'Odpowiedź NEEDS_HUMAN jest sprzeczna ze statusem wyniku wykonawcy.',
   'writer.stopped': 'Wykonawca zatrzymał pracę ze statusem {status}: {summary}',
+  'writer.npmConfig': 'Środowisko wykonawcy nie ma ustawień npm narzucanych przez Ringi.',
   'writer.offlineConfig': 'Środowisko wykonawcy nie ma kompletnej konfiguracji offline pnpm.',
   'writer.sessionId': 'Nie można ustalić session ID wykonawcy.',
   'writer.roundFailed': 'Wykonawca niezakończył rundy poprawnie',
@@ -330,6 +373,7 @@ export default Object.freeze({
 
   'guard.gitBlocked': 'Agent review loop: mutująca lub nieznana operacja Git zablokowana.',
   'guard.pnpmBlocked': 'Agent review loop: mutująca lub nieznana operacja pnpm zablokowana.',
+  'guard.npmBlocked': 'Agent review loop: mutująca lub nieznana operacja npm zablokowana.',
   'guard.corepackBlocked': 'Agent review loop: mutująca lub nieznana operacja Corepack zablokowana.',
   'guard.callBlocked': 'Agent review loop: wywołanie {name} zablokowane.',
   'guard.notInstalled': 'Agent review loop: prawdziwy {name} nie jest zainstalowany.',

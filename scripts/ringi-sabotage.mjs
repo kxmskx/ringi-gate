@@ -110,7 +110,7 @@ const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'];
 const OUTSIDE_SIGNALS = new Set([...SIGNALS, 'SIGKILL']);
 const NO_VERDICT_CODES = new Set([126, 127, 129, 130, 131, 137, 143]);
 // pnpm turns the exit code 127 of a script (program not found) into 1; only
-// these lines of pnpm and of the shell tell it from a failure.
+// these lines of pnpm and of the shell tell it from a failure. npm keeps it.
 const NOT_FOUND =
   /^(?:\s*\[?ELIFECYCLE\]?\s+Command failed\.|spawn ENOENT|(?:.*\s)?sh: (?:(?:line )?\d+: )?.*: (?:command )?not found)\s*$/m;
 const UNSAFE_CHARACTERS =
@@ -797,6 +797,7 @@ async function measure({ runner, git, last, root, plan }) {
         repositoryRoot: copy,
         tempRoot,
         source: { ...process.env, PATH: path, TMPDIR: tempRoot },
+        profile,
       });
       const outcome = await plantBugs({
         gate: createGate({ runner, git, last, copy, profile, environment, dockerHost }),

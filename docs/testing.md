@@ -15,7 +15,8 @@
   ```
 
 - npm on `PATH` (it comes with Node.js): the package tests run `npm pack`
-  and `npm install --offline`.
+  and `npm install --offline`, and the tests of npm projects run gates with
+  it.
 - A POSIX environment: tests use `which` to locate programs.
 
 The tests do not need the Git history of this repository: a shallow clone or
@@ -111,7 +112,9 @@ synthetic repositories with stand-in agent CLIs that only answer
 local Corepack cache. It also imports `scripts/ringi-package.test.mjs`, the
 tests of the npm package (see [Package tests](#package-tests)),
 `scripts/ringi-sabotage.test.mjs`, the tests of `ringi sabotage`, which use
-the real pnpm offline on a synthetic workspace, and
+the real pnpm offline on a synthetic workspace,
+`scripts/ringi-npm.test.mjs`, the tests of npm projects, which use the real
+npm offline on hand-written lockfiles, and
 `scripts/ringi-hook.test.mjs`, the tests of `ringi hook` and
 `ringi init --host`, which use recorded event shapes and a stand-in reviewer.
 

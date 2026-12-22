@@ -70,11 +70,12 @@ the profile section and the example workflow follow them.
     such a change;
   - the dependencies of the reviewed checkout are installed from the base's
     lockfile before the pull request's tree is put in place. The core's
-    preflight runs pnpm, which reads the dependency inputs of the working
+    preflight runs pnpm or npm, which reads the dependency inputs of the working
     tree, but only ever in the base's version: a pull request that changes
     one is stopped before the review (above);
   - the gates of the review run are only the profile's `git` checks
-    (`git diff --check`); checks that run the project's scripts (`pnpm …`)
+    (`git diff --check`); checks that run the project's scripts (`pnpm …`,
+    `npm …`)
     run in the lane jobs, which have no secret. A required gate rule that
     asks for such a check stops the review with its own code;
   - the reviewer CLI is installed in an exact version (never a range or
@@ -123,7 +124,9 @@ the workflow that runs it.
    `.github/workflows/` and replace its lane jobs with the jobs that run
    the checks of your lanes. Keep `--docs-jobs` and `--full-jobs` of the
    aggregator equal to those jobs. The workflow installs `ringi-gate` with
-   pnpm from the project's lockfile (`pnpm exec ringi`).
+   pnpm from the project's lockfile (`pnpm exec ringi`). In an npm project
+   replace these steps with `npm ci --ignore-scripts` and
+   `npx --no-install ringi`.
 3. In the branch protection (or ruleset) of the default branch, require
    the single check `ringi-ci required`. Do not require the lane jobs: a
    job outside the lane is skipped by design, and GitHub counts a skipped

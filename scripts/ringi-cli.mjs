@@ -87,7 +87,7 @@ Options:
   doctor: `Usage: ringi doctor [--json]
 
 Checks Node.js, Git, the branch, staged changes, package.json and the pnpm
-Corepack cache, AGENTS.md and CLAUDE.md, ringi.config.mjs and its providers,
+Corepack cache or npm, AGENTS.md and CLAUDE.md, ringi.config.mjs and its providers,
 and the agent CLIs (their --version only), with the runner's own preflight
 functions. Read-only; no model calls, no network.
 
@@ -307,10 +307,17 @@ async function initCommand(args) {
     return 1;
   }
   const dryRun = args.includes('--dry-run');
-  const lines =
-    hostId === undefined
-      ? await runInit({ root, dryRun })
-      : await runHostInit({ root, dryRun, host: HOSTS[hostId] });
+  let lines;
+  try {
+    lines =
+      hostId === undefined
+        ? await runInit({ root, dryRun })
+        : await runHostInit({ root, dryRun, host: HOSTS[hostId] });
+  } catch (error) {
+    if (!(error instanceof AgentWorkflowError)) throw error;
+    write(process.stderr, `ringi init: ${error.message}`);
+    return 1;
+  }
   write(process.stdout, lines.join('\n'));
   return 0;
 }

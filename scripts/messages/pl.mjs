@@ -226,7 +226,7 @@ export default Object.freeze({
   'deps.npmTreeInvalid':
     'npm ls zgłasza problem w node_modules ({detail}).',
   'deps.npmManifestMismatch':
-    'Zależności w {path} nie są zgodne z zapisem w package-lock.json. Najpierw zaktualizuj lockfile (npm install).',
+    'Zależności w {path} nie są zgodne z zapisem w package-lock.json. Najpierw zaktualizuj lockfile (npm install); Git nie może ignorować katalogu zależności file:.',
 
   'npm.lockfiles':
     'package.json nie ma pola packageManager, a obok package-lock.json jest {name}. Usuń nieużywany lockfile albo ustaw packageManager.',

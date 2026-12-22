@@ -342,6 +342,22 @@ test('npm: the installed dependencies, the lockfile and the manifests must agree
     ],
     ['dependency added without the lockfile', 'DEPENDENCY_MANIFEST_MISMATCH', (parts) => (parts.manifest.dependencies = { dep: '^1.0.0', other: '1.0.0' })],
     ['dependency removed without the lockfile', 'DEPENDENCY_MANIFEST_MISMATCH', (parts) => (parts.manifest.dependencies = {})],
+    [
+      'entry that npm 10 keeps for a removed workspace, and a byte order mark',
+      'DRY_RUN_OK',
+      (parts) => {
+        parts.lock.packages['packages/gone'] = { version: '1.0.0', extraneous: true };
+        parts.files['node_modules/dep/package.json'] = `\uFEFF${parts.files['node_modules/dep/package.json']}`;
+      },
+    ],
+    [
+      'the same entry with the package still there',
+      'DEPENDENCY_STATE_STALE',
+      (parts) => {
+        parts.lock.packages['packages/gone'] = { version: '1.0.0', extraneous: true };
+        parts.files['packages/gone/package.json'] = json({ name: 'gone', version: '1.0.0' });
+      },
+    ],
     ['no lockfile', 'DEPENDENCY_STATE_STALE', (parts) => (parts.lock = null)],
     [
       'project without dependencies',

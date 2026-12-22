@@ -4106,18 +4106,40 @@ async function npmMayInstallNothing(repositoryRoot) {
   const metadata = await lstat(path).catch(() => undefined);
   if (!metadata?.isFile()) return false;
   const lock = parseJsonObject(await readFile(path));
-  return (
-    isPlainObject(lock?.packages) &&
-    Object.entries(lock.packages).every(
-      ([key, entry]) => key === '' || entry?.optional === true,
-    )
+  if (!isPlainObject(lock?.packages)) return false;
+  const removed = await readRemovedNpmWorkspaces(repositoryRoot, lock.packages);
+  return Object.entries(lock.packages).every(
+    ([key, entry]) =>
+      key === '' || entry?.optional === true || removed.has(key),
   );
 }
 
-// The object in a JSON file, or undefined for anything else.
+// The entries that npm 10 keeps in package-lock.json for a workspace or a
+// linked directory that is gone; npm install, ci and prune do not remove
+// them. Only one that npm itself marks as extraneous, outside node_modules
+// and without a package.json (a directory can stay, with its node_modules).
+async function readRemovedNpmWorkspaces(repositoryRoot, packages) {
+  const removed = new Set();
+  for (const [path, entry] of Object.entries(packages))
+    if (
+      entry?.extraneous === true &&
+      path !== '' &&
+      !path.split('/').includes('node_modules') &&
+      (
+        await lstat(join(repositoryRoot, path, 'package.json')).catch(
+          (error) => error,
+        )
+      )?.code === 'ENOENT'
+    )
+      removed.add(path);
+  return removed;
+}
+
+// The object in a JSON file, or undefined for anything else. npm accepts a
+// byte order mark.
 function parseJsonObject(content) {
   try {
-    const value = JSON.parse(content.toString('utf8'));
+    const value = JSON.parse(content.toString('utf8').replace(/^\uFEFF/, ''));
     return isPlainObject(value) ? value : undefined;
   } catch {
     return undefined;
@@ -4157,14 +4179,18 @@ async function createDependencyInputFingerprint({
   let paths = (await listRepositoryPaths(runner, repositoryRoot, stage))
     .filter(isDependencyInputPath)
     .sort();
-  // npm reads the .npmrc of the root also when Git ignores it, and one with
-  // script-shell decides what a gate runs.
-  if (
-    npm &&
-    !paths.includes('.npmrc') &&
-    (await lstat(join(repositoryRoot, '.npmrc')).catch(() => undefined))
-  )
-    paths = [...paths, '.npmrc'].sort();
+  // npm reads the .npmrc next to a package.json also when Git ignores it, and
+  // one with script-shell decides what a gate runs.
+  if (npm) {
+    const known = new Set(paths);
+    for (const path of ['package.json', ...paths]) {
+      if (basename(path) !== 'package.json') continue;
+      const settings = join(dirname(path), '.npmrc');
+      if (await lstat(join(repositoryRoot, settings)).catch(() => undefined))
+        known.add(settings);
+    }
+    paths = [...known].sort();
+  }
   const entries = [];
   let totalBytes = 0;
   for (const path of paths) {
@@ -4354,19 +4380,26 @@ async function verifyInstalledNpmState({
         msg('deps.npmLockMismatch', { path: JSON.stringify(recorded.path) }),
       );
   }
+  const removed = await readRemovedNpmWorkspaces(repositoryRoot, lock.packages);
+  const without = (packages) =>
+    Object.fromEntries(
+      Object.entries(packages).filter(([path]) => !removed.has(path)),
+    );
+  const locked = without(lock.packages);
+  installed = without(installed);
   // Only packages that nothing but optional dependencies need may be missing.
   // devOptional and peer packages are installed.
   const different =
     Object.keys(installed).find(
       (path) =>
-        !Object.hasOwn(lock.packages, path) ||
-        !isDeepStrictEqual(installed[path], lock.packages[path]),
+        !Object.hasOwn(locked, path) ||
+        !isDeepStrictEqual(installed[path], locked[path]),
     ) ??
-    Object.keys(lock.packages).find(
+    Object.keys(locked).find(
       (path) =>
         path !== '' &&
         !Object.hasOwn(installed, path) &&
-        lock.packages[path]?.optional !== true,
+        locked[path]?.optional !== true,
     );
   if (different !== undefined)
     throw stop(
@@ -4393,7 +4426,7 @@ async function verifyInstalledNpmState({
     );
   // The root ('') and the workspaces and linked directories of the project.
   // A directory outside the repository has no manifest here.
-  for (const path of new Set(['', ...Object.keys(lock.packages)])) {
+  for (const path of new Set(['', ...Object.keys(locked)])) {
     const segments = path.split('/');
     if (segments.includes('node_modules') || segments[0] === '..') continue;
     const manifestPath = path === '' ? 'package.json' : `${path}/package.json`;
@@ -4404,7 +4437,7 @@ async function verifyInstalledNpmState({
       !manifest ||
       !isDeepStrictEqual(
         npmDependencyFields(manifest),
-        npmDependencyFields(lock.packages[path]),
+        npmDependencyFields(locked[path]),
       )
     )
       throw stop(

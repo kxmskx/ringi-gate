@@ -314,6 +314,8 @@ checks: {
   has one stops with `INVALID_CONFIGURATION`. The `pre` and `post` scripts of
   scripts that a gate calls (`npm run` inside a script) are left out by npm
   without a message.
+- The user's `~/.npmrc` is not read, as in a pnpm project: an `ignore-scripts`
+  that is set only there does not hold in the gates. Set it in the project.
 - The global npm configuration of the machine is not read. `globalconfig` in
   `.npmrc` stops with `INVALID_CONFIGURATION`: npm lets it win over the
   environment, and Ringi would not see a change of the file it names.
@@ -326,9 +328,10 @@ checks: {
 - Known limits: a file changed by hand inside an installed package is not
   detected, only another version. The two npm commands take about 2 seconds each
   for 1,500 packages, but 20 seconds and more for 4,000 (`npm ci` has the same
-  cost); after 5 minutes each stops the run with `TIMEOUT`. A project that needs `legacy-peer-deps` can fail the check of
-  `npm ls`, which then stops the run. `install-strategy=linked` is not
-  supported.
+  cost); after 5 minutes each stops the run with `TIMEOUT`. A project that
+  needs `legacy-peer-deps` can fail the check of `npm ls`, which then stops the
+  run. `install-strategy=linked` is not supported. The directory of a `file:`
+  dependency must not be ignored by Git.
 
 ### `checks`
 

@@ -44,6 +44,7 @@ import {
   DEFAULT_REVIEWS,
   MAX_BUGS,
   MAX_REVIEWS,
+  MAX_REVIEW_PROFILES,
   runSabotage,
   SABOTAGE_HELP,
 } from './ringi-sabotage.mjs';
@@ -364,11 +365,26 @@ async function sabotageCommand(args) {
         if (options.review < 1 || options.review > MAX_REVIEWS)
           return wrong(`--review takes a whole number from 1 to ${MAX_REVIEWS}.`);
       }
+    } else if (argument === '--review-profiles') {
+      index += 1;
+      const names = (args[index] ?? '').split(',');
+      if (
+        names.length < 2 ||
+        names.length > MAX_REVIEW_PROFILES ||
+        names.includes('') ||
+        new Set(names).size < names.length
+      )
+        return wrong(
+          `--review-profiles takes 2 to ${MAX_REVIEW_PROFILES} different names of review profiles, separated by commas.`,
+        );
+      options.reviewProfiles = names;
     } else if (argument.startsWith('-'))
       return wrong(`unknown option ${JSON.stringify(argument)} for sabotage.`);
     else operands.push(argument);
   }
   if (operands.length !== 1) return wrong('sabotage takes exactly one task file.');
+  if (options.reviewProfiles && !options.review)
+    return wrong('--review-profiles needs --review.');
   return runSabotage({ ...options, taskPath: operands[0] });
 }
 

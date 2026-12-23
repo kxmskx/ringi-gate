@@ -209,12 +209,11 @@ Everything below "Later (after 2.0)" is a plan, not a feature. The
   codes name the role; report, plan and ledger have `schemaVersion` and
   `ledgerVersion` 2. The terminal dashboard is a presenter behind one
   presentation boundary. See [docs/migration-2.0.md](docs/migration-2.0.md).
+- `ringi sabotage`: planted bugs in a copy of the change, for the gates alone
+  (2.1.0), for the reviewer (`--review`, 2.3.0) and for several review profiles
+  side by side (`--review-profiles`). See [docs/sabotage.md](docs/sabotage.md).
 
 ## Later (after 2.0, not implemented)
-- `ringi sabotage`, part 3: a comparison of models and review profiles on the
-  same bugs. Parts 1 (the gates alone, no model) and 2 (`--review`: the bugs
-  that survived go to the reviewer) are implemented; see
-  [docs/sabotage.md](docs/sabotage.md).
 - Provider modules for other agent CLIs, each with a checked security
   declaration and conformance fixtures from the real CLI, on the open
   provider interface.

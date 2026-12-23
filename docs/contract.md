@@ -52,8 +52,9 @@ The `ringi` command and its exit codes are described in [cli.md](cli.md).
   `unverified`, `2` for invalid arguments or outside a Git repository.
 - `sabotage`: [cli.md](cli.md#ringi-sabotage); `0` when the measurement is
   complete, also when planted bugs survived, `1` when there is no valid
-  measurement, `2` for invalid arguments or outside a Git repository. The
-  choice of the bugs is outside the contract.
+  measurement or a profile of `--review-profiles` has no result, `2` for
+  invalid arguments or outside a Git repository. The choice of the bugs is
+  outside the contract.
 - `hook`: [cli.md](cli.md#ringi-hook); `0` with an answer for the host, also
   for `NO VERDICT`, `1` for a missing or unknown host, never `2`. In the
   contract: a message that starts with `Ringi: APPROVE` approves the change of
@@ -93,6 +94,9 @@ the same options and codes and the same report apart from
 - `--review`: `sabotage`, the bugs that survived also go to the reviewer; an
   optional number limits them ([cli.md](cli.md#ringi-sabotage)). Without it
   `sabotage` calls no model. What counts as found is outside the contract.
+- `--review-profiles`: `sabotage` with `--review`, 2 to 4 different review
+  profiles, separated by commas, that get the same bugs
+  ([cli.md](cli.md#ringi-sabotage)).
 - `--base`, `--head`: `ci classify` and `ci review`, the two commits of
   the diff (full SHAs).
 - `--checks`: `ci classify`, also print the lane's checks.

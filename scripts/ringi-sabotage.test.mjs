@@ -102,7 +102,7 @@ function run(program, args, cwd, env) {
 // A workspace where the test of packages/api covers packages/core, with an
 // uncommitted change in packages/core. temporary is the TMPDIR of ringi.
 // reviewer: the body of a stand-in claude, which has the prompt, the reviewed
-// source, the number of earlier calls and answer(findings).
+// source, the effort, the number of earlier calls and answer(findings).
 async function createWorkspace({ reviewer } = {}) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'ringi-sabotage-')));
   const project = join(base, 'project');
@@ -188,10 +188,11 @@ async function createWorkspace({ reviewer } = {}) {
 const { appendFileSync, readFileSync } = require('node:fs');
 if (process.argv[2] === '--version') { console.log('2.1.348 (Claude Code)'); process.exit(0); }
 const prompt = readFileSync(0, 'utf8');
+const effort = process.argv[process.argv.indexOf('--effort') + 1];
 const source = readFileSync('packages/core/index.mjs', 'utf8');
 const log = ${JSON.stringify(reviews)};
 const calls = readFileSync(log, 'utf8').split('\\n').length - 1;
-appendFileSync(log, JSON.stringify({ prompt, cwd: process.cwd(), source }) + '\\n');
+appendFileSync(log, JSON.stringify({ prompt, cwd: process.cwd(), source, effort }) + '\\n');
 const answer = (findings) => console.log(JSON.stringify({ type: 'result', is_error: false, total_cost_usd: 0.25,
   usage: { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 50 },
   structured_output: { verdict: findings.length ? 'REQUEST_CHANGES' : 'APPROVE', findings, checks: ['read the diff'], confirmedNoChanges: true } }));
@@ -230,14 +231,15 @@ ${reviewer}
   });
   // The index is out of date for this file: Git would like to refresh it.
   await utimes(join(project, 'AGENTS.md'), 1, 1);
-  const sabotage = (...options) =>
-    spawnSync(process.execPath, [ringiBin, 'sabotage', ...options, 'tasks/example-task.md', '--json'], {
+  const terminal = (...options) =>
+    spawnSync(process.execPath, [ringiBin, 'sabotage', ...options, 'tasks/example-task.md'], {
       cwd: project,
       env,
       encoding: 'utf8',
       shell: false,
     });
-  return { base, project, temporary, reviews, write, sabotage };
+  const sabotage = (...options) => terminal(...options, '--json');
+  return { base, project, temporary, reviews, write, sabotage, terminal };
 }
 
 // Every entry of a directory, .git and node_modules included, with its
@@ -370,5 +372,122 @@ test('ringi sabotage --review: a finding that is there without the bug is unclea
     } finally {
       await rm(base, { recursive: true, force: true });
     }
+  }
+});
+
+test('ringi sabotage --review-profiles: two profiles get the same bugs, the table and the JSON agree, the gates measure once, and a fallback is named', async () => {
+  const { base, project, temporary, reviews, sabotage, terminal } = await createWorkspace({
+    // economy (medium) always criticizes line 7; the first model of critical
+    // (high) is not available for the bug there, and its fallback finds it.
+    reviewer: `const planted = source.includes('total > 1000');
+if (effort === 'high' && planted) { console.error('overloaded_error'); process.exit(1); }
+answer(effort === 'medium' || planted ? [finding] : []);`,
+  });
+  try {
+    const before = await contents(project);
+    const child = sabotage('--review', '--review-profiles', 'economy,critical');
+    assert.equal(child.status, 0, child.stderr);
+    assert.match(child.stderr, /the 2 review profiles will be called at most 12 times in all/);
+    assert.match(child.stderr, /the reviewers are called 6 times \(at most 9\) in all/);
+    assert.equal(child.stderr.match(/running the gates without a bug$/gm).length, 1);
+    assert.equal(child.stderr.match(/\d\/3 (?:caught|survived)/g).length, 3);
+    const report = JSON.parse(child.stdout);
+    assert.equal(report.status, 'COMPLETED');
+    assert.equal(Object.hasOwn(report, 'review'), false);
+    const high = { model: 'claude-fable-5', effort: 'high', fallback: false };
+    const xhigh = { model: 'claude-opus-5', effort: 'xhigh', fallback: true };
+    const usage = { costUsd: 0.75, inputTokens: 3330, outputTokens: 150 };
+    assert.deepEqual(
+      report.reviewProfiles.map(({ durationMs, ...entry }) => (assert.ok(durationMs > 0), entry)),
+      [
+        {
+          profile: 'economy', result: 'completed', found: 0, missed: 1, unclear: 1, unchangedFindings: 1,
+          answeredBy: [{ model: 'claude-opus-5', effort: 'medium', fallback: false, answers: 3 }],
+          calls: 3, callsWithCost: 3, ...usage,
+        },
+        {
+          profile: 'critical', result: 'completed', found: 1, missed: 1, unclear: 0, unchangedFindings: 0,
+          answeredBy: [{ ...high, answers: 2 }, { ...xhigh, answers: 1 }],
+          calls: 4, callsWithCost: 3, ...usage,
+        },
+      ],
+    );
+    assert.deepEqual(
+      report.mutations.map(({ line, reviews: given }) => [
+        line, given?.map(({ profile, review }) => [profile, review]),
+      ]),
+      [
+        [2, undefined],
+        [2, [['economy', 'missed'], ['critical', 'missed']]],
+        [7, [['economy', 'unclear'], ['critical', 'found']]],
+      ],
+    );
+    assert.deepEqual(report.mutations[2].reviews[1].answeredBy, [xhigh]);
+
+    const calls = (await readFile(reviews, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+    assert.deepEqual(
+      calls.map(({ effort }) => effort),
+      ['medium', 'medium', 'medium', 'high', 'high', 'high', 'xhigh'],
+    );
+    assert.equal(new Set(calls.map(({ source }) => source)).size, 3);
+    assert.equal(new Set(calls.map(({ prompt }) => prompt)).size, 1);
+
+    const { status, stdout } = terminal('--review', '--review-profiles', 'economy,critical');
+    assert.equal(status, 0);
+    assert.match(stdout, /^ {2}economy +0 of 2 +1 +1 +1 .* 3 +0\.75 USD +3,330 in, 150 out$/m);
+    assert.match(stdout, /^ {2}critical +1 of 2 +1 +0 +0 .* 4 +0\.75 USD \(reported for 3 of them\) /m);
+    assert.match(stdout, /critical: found \(answered by the fallback claude-opus-5 xhigh\), HIGH: /);
+    assert.doesNotMatch(stdout, /\bbest\b|false alarm/i);
+    assert.deepEqual(await contents(project), before);
+    assert.deepEqual(await leftovers(temporary), []);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('ringi sabotage --review-profiles: a profile whose review fails has no result, the other one is measured, exit code 1', async () => {
+  const { base, temporary, sabotage } = await createWorkspace({
+    reviewer: `const planted = source.includes('total > 1000');
+if (effort === 'medium' && planted) process.exit(1);
+answer(planted ? [finding] : []);`,
+  });
+  try {
+    const child = sabotage('--review', '--review-profiles', 'economy,standard');
+    assert.equal(child.status, 1, child.stderr);
+    const report = JSON.parse(child.stdout);
+    assert.equal(report.status, 'INCOMPLETE');
+    const [economy, standard] = report.reviewProfiles;
+    assert.deepEqual([economy.result, economy.code, economy.calls], ['no result', 'REVIEWER_PROCESS_FAILED', 3]);
+    for (const field of ['found', 'missed', 'unclear', 'unchangedFindings'])
+      assert.equal(Object.hasOwn(economy, field), false, field);
+    assert.deepEqual([standard.result, standard.found, standard.missed], ['completed', 1, 1]);
+    assert.deepEqual(
+      report.mutations.slice(1).map(({ reviews: given }) => given.map(({ review }) => review)),
+      [['no result', 'missed'], ['no result', 'found']],
+    );
+    assert.deepEqual(await leftovers(temporary), []);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('ringi sabotage --review-profiles: wrong arguments give exit code 2 before anything is copied or run', async () => {
+  const { base, temporary, sabotage } = await createWorkspace();
+  try {
+    for (const [options, message] of [
+      [['--review-profiles', 'economy,critical'], /needs --review/],
+      [['--review', '--review-profiles', 'economy'], /2 to 4 different names/],
+      [['--review', '--review-profiles', 'economy,economy'], /2 to 4 different names/],
+      [['--review', '--review-profiles', 'a,b,c,d,e'], /2 to 4 different names/],
+      [['--review', '--review-profiles', 'economy,unknown'], /no review profile "unknown"/],
+    ]) {
+      const child = sabotage(...options);
+      assert.equal(child.status, 2, child.stderr);
+      assert.match(child.stderr, message);
+      assert.equal(child.stdout, '');
+    }
+    assert.deepEqual(await readdir(temporary), []);
+  } finally {
+    await rm(base, { recursive: true, force: true });
   }
 });

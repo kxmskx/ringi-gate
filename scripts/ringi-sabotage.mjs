@@ -52,14 +52,24 @@ import {
   mutationLines,
   selectMutations,
 } from './ringi-sabotage-mutations.mjs';
-import { plannedReviews, reviewBugs, usageText } from './ringi-sabotage-review.mjs';
+import {
+  costText,
+  noteUsage,
+  plannedReviews,
+  reviewBugs,
+  reviewSummary,
+  tokensText,
+  usageText,
+} from './ringi-sabotage-review.mjs';
 
 export const DEFAULT_BUGS = 10;
 export const MAX_BUGS = 50;
 export const DEFAULT_REVIEWS = 3;
 export const MAX_REVIEWS = 10;
+export const MAX_REVIEW_PROFILES = 4;
 
-export const SABOTAGE_HELP = `Usage: ringi sabotage <path/to/task.md> [--max <n>] [--review [<n>]] [--dry-run] [--json]
+export const SABOTAGE_HELP = `Usage: ringi sabotage <path/to/task.md> [--max <n>] [--review [<n>]]
+                      [--review-profiles <a,b,...>] [--dry-run] [--json]
 
 Would the gates catch a bug in this change? Plants small bugs in the changed
 lines of the uncommitted changes, one at a time, in a temporary copy of the
@@ -73,14 +83,18 @@ Options:
                   (default ${DEFAULT_REVIEWS}), to the reviewer of the profile, one review per
                   bug and one without a bug, and show which it found. The
                   gates run before each review too
+  --review-profiles <a,b,...>
+                  With --review: give the same bugs to each of 2 to ${MAX_REVIEW_PROFILES} review
+                  profiles of ringi.config.mjs and show the results side by
+                  side. Each profile has its own model calls
   --dry-run       Print the chosen bugs; make no copy, run no gate and call no
                   model
   --json          Print the result as JSON on stdout
   -h, --help      Show this help
 
 Exit code: 0 when the measurement is complete (also when bugs survived), 1
-when there is no valid measurement, 2 for invalid arguments or outside a Git
-repository.
+when there is no valid measurement or a compared review profile has no result,
+2 for invalid arguments or outside a Git repository.
 `;
 
 // The time limit of a gate with a bug in place: this many times its slowest
@@ -101,8 +115,8 @@ const printable = (value) =>
 const shortened = (text) =>
   text.length > MAX_LINE_WIDTH ? `${text.slice(0, MAX_LINE_WIDTH - 1)}…` : text;
 
-// options: { taskPath, max, review, dryRun, json }; the arguments are read in
-// ringi-cli.mjs. Returns the exit code.
+// options: { taskPath, max, review, reviewProfiles, dryRun, json }; the
+// arguments are read in ringi-cli.mjs. Returns the exit code.
 export async function runSabotage(options) {
   const { runner, git, last } = createCopyRunner();
   let root;
@@ -126,11 +140,21 @@ export async function runSabotage(options) {
       repositoryRoot: root,
     });
     await assertProfileCommitted({ runner: git, root, projectProfile });
+    const resolved = internal.resolveRunnerProfile(profile);
+    const { profiles } = resolved.reviewer;
+    const unknown = options.reviewProfiles?.find((name) => !Object.hasOwn(profiles, name));
+    if (unknown !== undefined) {
+      write(
+        process.stderr,
+        `ringi sabotage: --review-profiles: no review profile ${JSON.stringify(unknown)}; the profile has ${Object.keys(profiles).join(', ')}.`,
+      );
+      return 2;
+    }
     const report = await withLocale(internal.profileLocale(profile), async () => {
       const plan = await planBugs({
         git,
         root,
-        profile: internal.resolveRunnerProfile(profile),
+        profile: resolved,
         profileFiles: projectProfile.files.map(({ path }) => path),
         options,
         known,
@@ -143,7 +167,7 @@ export async function runSabotage(options) {
       process.stdout,
       options.json ? JSON.stringify(report, null, 2) : formatReport(report),
     );
-    return 0;
+    return report.status === 'INCOMPLETE' ? 1 : 0;
   } catch (error) {
     return reportStop(error, { json: options.json, known });
   }
@@ -264,14 +288,19 @@ async function planBugs({ git, root, profile, profileFiles, options, known }) {
       'See docs/sabotage.md for the kinds of bugs and the files that are left out.',
     );
   const bugs = selectMutations(places, options.max);
-  if (options.review)
+  if (options.review) {
+    const names = options.reviewProfiles;
+    const { most } = plannedReviews(profile, task, Math.min(options.review, bugs.length), names);
+    const reviewer = names ? `the ${names.length} review profiles` : 'the reviewer';
     note(
-      `--review: ${options.dryRun ? 'a run would call the reviewer' : 'the reviewer will be called'} at most ${plannedReviews(profile, task, Math.min(options.review, bugs.length)).most} times`,
+      `--review: ${options.dryRun ? `a run would call ${reviewer}` : `${reviewer} will be called`} at most ${most} times${names ? ' in all' : ''}`,
     );
+  }
   return {
     profile,
     task,
     review: options.review,
+    reviewProfiles: options.reviewProfiles,
     state,
     sources,
     bugs,
@@ -419,31 +448,37 @@ async function measure({ runner, git, last, root, plan }) {
         outcome.reviews = await reviewBugs({
           git,
           copy,
+          clean,
           profile,
           task,
           sources,
           survivors: bugs.filter((_, index) => outcome.mutations[index].result === 'survived'),
           max: plan.review,
+          names: plan.reviewProfiles,
           environment: { ...process.env, PATH: path },
           note: (text) => note(printable(text)),
         });
       // The result is valid only for the repository that was measured.
       const changed = stateDifference(original, await readState(git, root, 'checks'));
-      if (changed !== undefined)
+      if (changed !== undefined) {
+        noteUsage(outcome.reviews?.runs ?? [], note);
         throw stopped(
           `The repository changed during the measurement (${changed}), so the result does not describe it.`,
           'WORKING_TREE_CHANGED',
           'checks',
           'Run ringi sabotage again and leave the repository unchanged meanwhile.',
         );
+      }
       return outcome;
     },
   );
   const caught = results.mutations.filter(({ result }) => result === 'caught');
-  const reviewed = (bug) => {
-    const { review, finding } = results.reviews?.outcomes.get(bug) ?? {};
+  const { bugs: reviewedBugs, runs } = results.reviews ?? { bugs: [], runs: [] };
+  const names = plan.reviewProfiles;
+  const outcome = ({ outcomes }, bug) => {
+    const { review, finding } = outcomes.get(bug);
     return {
-      ...(review ? { review } : {}),
+      review,
       ...(finding
         ? {
             finding: Object.fromEntries(
@@ -453,8 +488,21 @@ async function measure({ runner, git, last, root, plan }) {
         : {}),
     };
   };
+  const reviewed = (bug) => {
+    if (!reviewedBugs.includes(bug)) return {};
+    if (!names) return outcome(runs[0], bug);
+    return {
+      reviews: runs.map((run) => ({
+        profile: run.name,
+        ...(run.failure
+          ? { review: 'no result' }
+          : { ...outcome(run, bug), answeredBy: run.outcomes.get(bug).answeredBy }),
+      })),
+    };
+  };
   return {
     ...report,
+    ...(runs.some(({ failure }) => failure) ? { status: 'INCOMPLETE' } : {}),
     baseline: results.baseline,
     mutations: report.mutations.map((mutation, index) => ({
       ...mutation,
@@ -474,7 +522,34 @@ async function measure({ runner, git, last, root, plan }) {
         };
       }),
     },
-    ...(results.reviews ? { review: results.reviews.summary } : {}),
+    ...(names
+      ? { reviewProfiles: runs.map(profileResult) }
+      : results.reviews
+        ? { review: reviewSummary(runs[0]) }
+        : {}),
+  };
+}
+
+// One review profile of --review-profiles in the JSON output.
+function profileResult(run) {
+  const { found, missed, unclear, ...usage } = reviewSummary(run);
+  const answeredBy = [];
+  for (const answer of run.answers) {
+    const same = answeredBy.find((entry) =>
+      ['model', 'effort', 'fallback'].every((key) => entry[key] === answer[key]),
+    );
+    if (same) same.answers += 1;
+    else answeredBy.push({ ...answer, answers: 1 });
+  }
+  return {
+    profile: run.name,
+    ...(run.failure
+      ? { result: 'no result', code: run.failure.code, error: printable(run.failure.message) }
+      : run.unchanged === null
+        ? { result: 'not called' }
+        : { result: 'completed', found, missed, unclear, unchangedFindings: run.unchanged, answeredBy }),
+    durationMs: Math.round(run.durationMs),
+    ...usage,
   };
 }
 
@@ -563,7 +638,7 @@ async function plantBugs({ gate, checks, limits, copy, clean, sources, bugs }) {
   return { baseline: { beforeMs, afterMs }, mutations };
 }
 
-function formatReport({ status, mutations, summary, review }) {
+function formatReport({ status, mutations, summary, review, reviewProfiles }) {
   const count = (number, noun) => `${number} ${noun}${number === 1 ? '' : 's'}`;
   const list = (entries) =>
     entries.flatMap(({ file, line, kind, before, after }) => [
@@ -611,6 +686,56 @@ function formatReport({ status, mutations, summary, review }) {
       `${usageText(usage)}.`,
     ];
   };
+  const formatProfiles = () => {
+    const bugs = mutations.filter(({ reviews }) => reviews);
+    if (bugs.length === 0) return ['Review: no bug survived, so no reviewer was called.'];
+    const answerer = ({ model, effort, fallback }) =>
+      `${fallback ? 'the fallback ' : ''}${model} ${effort}`;
+    const rows = [
+      ['profile', 'found', 'missed', 'unclear', 'unchanged', 'model time', 'calls', 'cost', 'tokens'],
+      ...reviewProfiles.map((entry) => [
+        entry.profile,
+        ...(entry.result === 'completed'
+          ? [
+              `${entry.found} of ${bugs.length}`,
+              ...[entry.missed, entry.unclear, entry.unchangedFindings].map(String),
+            ]
+          : ['no result', '-', '-', '-']),
+        duration(entry.durationMs),
+        String(entry.calls),
+        costText(entry),
+        tokensText(entry),
+      ]),
+    ];
+    const widths = rows[0].map((_, column) => Math.max(...rows.map((cells) => cells[column].length)));
+    return [
+      `Review: ${reviewProfiles.length} review profiles got the same ${bugs.length} of the ${survived.length} that survived, one at a time`,
+      '',
+      ...rows.map((cells) =>
+        `  ${cells.map((cell, column) => cell.padEnd(widths[column])).join('  ')}`.trimEnd(),
+      ),
+      '',
+      '  unchanged: findings on the unchanged version, without a planted bug; they can be right',
+      ...reviewProfiles.map((entry) =>
+        entry.result === 'completed'
+          ? `  ${entry.profile}: answered by ${entry.answeredBy.map((answer) => `${answerer(answer)} (${answer.answers})`).join(', ')}`
+          : `  ${entry.profile}: no result, ${entry.code}. ${entry.error}`,
+      ),
+      '',
+      'The same bugs for every profile:',
+      ...bugs.flatMap((bug) => [
+        ...list([bug]),
+        ...bug.reviews.map(({ profile, review: result, finding, answeredBy = [] }) => {
+          const answered = answeredBy.some(({ fallback }) => fallback)
+            ? ` (answered by ${[...new Set(answeredBy.map(answerer))].join(', ')})`
+            : '';
+          return `    ${profile}: ${result}${answered}${finding ? `, ${finding.severity}: ${shortened(finding.impact)}` : ''}`;
+        }),
+      ]),
+      '',
+      `${count(bugs.length, 'bug')}: a small sample. Another review, or other bugs, can give other numbers.`,
+    ];
+  };
   const width = String(summary.planted).length;
   const row = (number, text) => `  ${String(number).padStart(width)} ${text}`;
   return [
@@ -628,5 +753,6 @@ function formatReport({ status, mutations, summary, review }) {
       : ['No planted bug survived. Other bugs are possible.']),
     ...places,
     ...(review ? ['', ...formatReview(review)] : []),
+    ...(reviewProfiles ? ['', ...formatProfiles()] : []),
   ].join('\n');
 }

@@ -523,7 +523,8 @@ repository.
 ## `ringi sabotage`
 
 ```sh
-ringi sabotage <path/to/task.md> [--max <n>] [--review [<n>]] [--dry-run] [--json]
+ringi sabotage <path/to/task.md> [--max <n>] [--review [<n>]]
+               [--review-profiles <a,b,...>] [--dry-run] [--json]
 ```
 
 Would the gates catch a bug in this change? The command plants small bugs in
@@ -538,13 +539,18 @@ in [sabotage.md](sabotage.md).
   (default 3), to the reviewer of the profile, and show which it found: one
   model call without a bug and one per bug, for each review lane. See
   [sabotage.md](sabotage.md#--review-would-the-reviewer-find-them).
+- `--review-profiles <a,b,...>`: with `--review`, give the same bugs to each of
+  2 to 4 different profiles of `reviewer.profiles` and show the results side by
+  side. Each profile has its own model calls. See
+  [sabotage.md](sabotage.md#--review-profiles-the-same-bugs-for-several-profiles).
 - `--dry-run`: print the chosen bugs; make no copy, run no gate and call no
   model.
 - `--json`: print the result as JSON (experimental shape).
 
 Exit codes: `0` when the measurement is complete, also when bugs survived,
-`1` when there is no valid measurement (a STOP code), `2` for invalid
-arguments or outside a Git repository.
+`1` when there is no valid measurement (a STOP code) or a profile of
+`--review-profiles` has no result, `2` for invalid arguments (also an unknown
+review profile) or outside a Git repository.
 
 ## `ringi hook`
 

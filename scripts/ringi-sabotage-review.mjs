@@ -6,17 +6,19 @@
 //
 // Only a valid answer of the reviewer counts. A review that did not start, was
 // killed, ran out of time or gave an invalid answer stops the measurement and
-// has no outcome.
+// has no outcome. When --review-profiles compares several profiles, such a
+// review ends only the reviews of its own profile, which then has no result.
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   AgentWorkflowError,
   internal,
+  isResumableStop,
   loadProjectProfile,
   resolveReviewProfile,
   runAgentReviewLoop,
 } from './agent-review-loop-lib.mjs';
-import { stopped } from './ringi-copy.mjs';
+import { readState, stateDifference, stopped } from './ringi-copy.mjs';
 import { applyMutation, selectMutations } from './ringi-sabotage-mutations.mjs';
 
 // The most severe first.
@@ -25,6 +27,13 @@ const SEVERITIES = ['BLOCKER', 'HIGH', 'MEDIUM', 'LOW'];
 // a range may have to name a place at all.
 const NEAR_LINES = 3;
 const MAX_RANGE_LINES = 20;
+// Answers of a reviewer that the core refuses, next to the codes of
+// isResumableStop.
+const INVALID_ANSWER_CODES = [
+  'AMBIGUOUS_FINDING_IDENTITY',
+  'FINDING_ID_COLLISION',
+  'FINDING_ID_MISMATCH',
+];
 
 // The lines that the location of a finding names, as [first, last]: "12",
 // "line 12", "lines 12-15 and 40", "L12", "a.mjs:12:5" (5 is a column), and
@@ -34,16 +43,18 @@ export function locationLines(location) {
   const text = location.replace(/`([^`]*)`/g, (_, code) =>
     /^(?:[\w./@-]+:|L|lines?\s+)?\d+(?:[-\u2013:]\d+)*$/i.test(code.trim()) ? code : ' … ',
   );
-  const range = String.raw`\d+(?:\s*[-\u2013]\s*L?\d+)?`;
+  const range = String.raw`\d+(?:\s*(?:[-\u2013]|to|do)\s*L?\d+)?`;
+  const list = String.raw`(${range}(?:\s*(?:,|and|,\s*and|i|oraz)\s*${range})*)(?![\w.]*\w`;
+  // A number at the start or after ": " can also count something: "2 callers".
   const named = new RegExp(
-    String.raw`(?:^\s*|\b(?:lines?|lini\p{L}*|wiersz\p{L}*)\s*|\bL|(?<!\d):\s*)(${range}(?:\s*(?:,|and|,\s*and)\s*${range})*)(?![\w.]*\w)`,
+    String.raw`(?:\b(?:lines?|lini\p{L}*|wiersz\p{L}*)\s*(?:(?:from|od|nr|no\.?)\s*)?|\bL|(?<!\d):(?=\d))${list})` +
+      String.raw`|(?:^\s*|(?<!\d):\s+)${list}|\s*%|\s*[-\u2013]\s*L?\d|\s*(?!(?:in|of|at|inside|within|w|we)\s)\p{L})`,
     'giu',
   );
-  return [...text.matchAll(named)].flatMap(([, list]) =>
-    [...list.matchAll(/(\d+)(?:\s*[-\u2013]\s*L?(\d+))?/gi)].map(([, first, last]) => [
-      Number(first),
-      Number(last ?? first),
-    ]),
+  return [...text.matchAll(named)].flatMap(([, line, bare]) =>
+    [...(line ?? bare).matchAll(/(\d+)(?:\s*(?:[-\u2013]|to|do)\s*L?(\d+))?/gi)].map(
+      ([, first, last]) => [Number(first), Number(last ?? first)],
+    ),
   );
 }
 
@@ -52,15 +63,29 @@ export function locationLines(location) {
 export function enclosing(source, line) {
   const lines = source.split(/\r?\n/);
   const indentOf = (text) => /^\s*/.exec(text)[0].length;
+  // Is the parenthesis at a column the start of the parameters of a function?
+  const isFunction = (index, column) => {
+    let depth = 0;
+    for (let row = index, at = column; row < lines.length; row += 1, at = 0)
+      for (; at < lines[row].length; at += 1) {
+        if (lines[row][at] === '(') depth += 1;
+        else if (lines[row][at] === ')' && (depth -= 1) === 0)
+          return /^\s*(?:\{|=>|:(?!.*[;?]).*(?:\{|=>|[<|&]$))/.test(lines[row].slice(at + 1, at + 201));
+      }
+    return false;
+  };
   let limit = indentOf(lines[line - 1]) + 1;
   for (let index = line - 1; index >= 0; index -= 1) {
     const text = lines[index];
-    if (!text.trim() || indentOf(text) >= limit) continue;
+    if (!text.trim() || indentOf(text) >= limit || /^\s*[)\]}]/.test(text)) continue;
     limit = indentOf(text);
     const [, name] =
       /\b(?:function\s*\*?|class)\s+([\w$]+)/.exec(text) ??
-      /\b(?:const|let|var)\s+([\w$]+)[^=]*=\s*(?:async\s*)?(?:function\b|\(|[\w$]+\s*=>)/.exec(text) ??
-      /^\s*(?:(?:static|async|get|set|public|private|protected|override)\s+)*[*#]?([\w$]+)\s*\([^)]*\)\s*(?::[^{]+)?\{/.exec(text) ??
+      /\b(?:const|let|var)\s+([\w$]+)[^=]*=\s*(?:async\s*)?(?:function\b|[\w$]+\s*=>)/.exec(text) ??
+      [
+        /\b(?:const|let|var)\s+([\w$]+)[^=]*=\s*(?:async\s*)?\(/.exec(text),
+        /^\s*(?:(?:static|async|get|set|public|private|protected|override)\s+)*[*#]?([\w$]+)\s*\(/.exec(text),
+      ].find((head) => head && isFunction(index, head.index + head[0].length - 1)) ??
       [];
     if (name && !['if', 'for', 'while', 'switch', 'catch', 'with'].includes(name))
       return { name, line: index + 1 };
@@ -131,8 +156,9 @@ export function judge({ clean, findings, bug, source, planted }) {
 }
 
 // The model calls for a number of bugs: { calls, most }. most counts the
-// fallback attempts and a routing that escalates.
-export function plannedReviews(profile, task, bugs) {
+// fallback attempts and a routing that escalates. names: the review profiles
+// to compare; the calls are those of all of them.
+export function plannedReviews(profile, task, bugs, names) {
   if (!task.quality.independentReviewRequired)
     throw stopped(
       `The task class ${JSON.stringify(task.taskClass)} has no independent review, so --review has no reviewer to ask.`,
@@ -141,139 +167,248 @@ export function plannedReviews(profile, task, bugs) {
       'Run ringi sabotage without --review, or use a task class with a review.',
     );
   const { reviewer, reviewLanes, routing } = profile;
-  const perReview = (rule) => {
+  const lanesOf = (rule) => {
     const chosen = rule?.reviewLanes;
-    const lanes = !reviewLanes
-      ? [{}]
-      : Array.isArray(chosen)
-        ? reviewLanes.filter(({ id }) => chosen.includes(id))
-        : reviewLanes;
-    const attempts = lanes.map(({ profile: own }) => {
-      const policy = resolveReviewProfile(own ?? rule?.reviewProfile, reviewer);
-      return policy.fallbackAllowed ? policy.attempts.length : 1;
-    });
-    return { calls: lanes.length, most: attempts.reduce((sum, value) => sum + value, 0) };
+    if (!reviewLanes) return [{}];
+    return Array.isArray(chosen)
+      ? reviewLanes.filter(({ id }) => chosen.includes(id))
+      : reviewLanes;
   };
   const rules = routing?.rules ?? {};
   const own = Object.hasOwn(rules, task.taskClass) ? rules[task.taskClass] : undefined;
-  const possible = [own, ...(own?.escalate ?? []).map(({ to }) => rules[to])].map(perReview);
-  return {
-    calls: (bugs + 1) * possible[0].calls,
-    most: (bugs + 1) * Math.max(...possible.map(({ most }) => most)),
-  };
+  const possible = [own, ...(own?.escalate ?? []).map(({ to }) => rules[to])];
+  // The core gives a named profile precedence over a routing rule, but not
+  // over the profile of a lane.
+  const fixed = names && possible.flatMap(lanesOf).find((lane) => lane.profile !== undefined);
+  if (fixed)
+    throw stopped(
+      `The review lane ${JSON.stringify(fixed.id)} always uses its own review profile ${JSON.stringify(fixed.profile)}, so --review-profiles cannot compare other profiles in it.`,
+      'INVALID_CONFIGURATION',
+      'preflight',
+      'Run ringi sabotage --review without --review-profiles, or remove the profile of the lane in ringi.config.mjs.',
+    );
+  const total = { calls: 0, most: 0 };
+  for (const name of names ?? [undefined]) {
+    const attempts = possible.map((rule) =>
+      lanesOf(rule).map((lane) => {
+        const policy = resolveReviewProfile(lane.profile ?? name ?? rule?.reviewProfile, reviewer);
+        return policy.fallbackAllowed ? policy.attempts.length : 1;
+      }),
+    );
+    total.calls += (bugs + 1) * attempts[0].length;
+    total.most +=
+      (bugs + 1) *
+      Math.max(...attempts.map((lanes) => lanes.reduce((sum, value) => sum + value, 0)));
+  }
+  return total;
 }
 
-// Gives at most max of the bugs in survivors to the reviewer. Returns the
-// outcome of each reviewed bug (a Map) and the summary.
-export async function reviewBugs({ git, copy, profile, task, sources, survivors, max, environment, note }) {
-  const usage = { calls: 0, callsWithCost: 0, costUsd: null, inputTokens: null, outputTokens: null };
-  const outcomes = new Map();
-  const summary = () => {
-    const count = (value) => [...outcomes.values()].filter(({ review }) => review === value).length;
-    return { found: count('found'), missed: count('missed'), unclear: count('unclear'), ...usage };
-  };
+// Gives at most max of the bugs in survivors to the reviewer, or to each of
+// the review profiles in names, one profile after the other. clean: the state
+// of the copy without a bug. Returns the reviewed bugs and runs, one entry per
+// profile, without names a single one:
+// - outcomes: the outcome of each reviewed bug (a Map), with the models that
+//   answered (answeredBy);
+// - unchanged: the number of findings without a bug;
+// - answers: the models that answered, once per answer;
+// - failure: the error that left this profile without a result;
+// - usage, and durationMs, the time of its model calls.
+export async function reviewBugs({
+  git, copy, clean: cleanState, profile, task, sources, survivors, max, names, environment, note,
+}) {
   const bugs = selectMutations(survivors, max);
-  if (bugs.length === 0) return { outcomes, summary: summary() };
+  const runs = (names ?? [undefined]).map((name) => ({
+    name,
+    outcomes: new Map(),
+    unchanged: null,
+    answers: [],
+    failure: undefined,
+    usage: { calls: 0, callsWithCost: 0, costUsd: null, inputTokens: null, outputTokens: null },
+    durationMs: 0,
+  }));
+  if (bugs.length === 0) return { bugs, runs };
   const loaded = await loadProjectProfile({ repositoryRoot: copy });
-  const { calls, most } = plannedReviews(profile, task, bugs.length);
+  const { calls, most } = plannedReviews(profile, task, bugs.length, names);
+  const times = `${calls} times${most > calls ? ` (at most ${most})` : ''}`;
+  const parts = `once without a bug and once for each of ${bugs.length} bug${bugs.length === 1 ? '' : 's'} that survived`;
   note(
-    `the reviewer is called ${calls} times${most > calls ? ` (at most ${most})` : ''}: once without a bug and once for each of ${bugs.length} bug${bugs.length === 1 ? '' : 's'} that survived`,
+    names
+      ? `the reviewers are called ${times} in all, for each of ${names.length} profiles ${parts}`
+      : `the reviewer is called ${times}: ${parts}`,
   );
-
-  const add = (key, ...values) => {
-    const known = values.filter((value) => Number.isFinite(value) && value >= 0);
-    if (known.length > 0)
-      usage[key] = known.reduce((sum, value) => sum + value, usage[key] ?? 0);
-    return known.length > 0;
-  };
-  const claudeReview = (options) =>
-    internal.runClaudeReview({
-      ...options,
-      runner: {
-        ...options.runner,
-        async run(...parameters) {
-          usage.calls += 1;
-          const result = await options.runner.run(...parameters);
-          let answer;
-          try {
-            answer = JSON.parse(result.stdout);
-          } catch {
-            // The core refuses such an answer, or its provider reads it.
-          }
-          const tokens = answer?.usage;
-          if (add('costUsd', answer?.total_cost_usd)) usage.callsWithCost += 1;
-          add(
-            'inputTokens',
-            tokens?.input_tokens,
-            tokens?.cache_creation_input_tokens,
-            tokens?.cache_read_input_tokens,
-          );
-          add('outputTokens', tokens?.output_tokens);
-          return result;
+  const reviewWith = async (run) => {
+    const { name, usage } = run;
+    const prefix = name === undefined ? '' : `${name}: `;
+    const add = (key, ...values) => {
+      const known = values.filter((value) => Number.isFinite(value) && value >= 0);
+      if (known.length > 0)
+        usage[key] = known.reduce((sum, value) => sum + value, usage[key] ?? 0);
+      return known.length > 0;
+    };
+    const claudeReview = (options) =>
+      internal.runClaudeReview({
+        ...options,
+        runner: {
+          ...options.runner,
+          async run(...parameters) {
+            usage.calls += 1;
+            const startedAt = performance.now();
+            let result;
+            try {
+              result = await options.runner.run(...parameters);
+            } finally {
+              run.durationMs += performance.now() - startedAt;
+            }
+            let answer;
+            try {
+              answer = JSON.parse(result.stdout);
+            } catch {
+              // The core refuses such an answer, or its provider reads it.
+            }
+            const tokens = answer?.usage;
+            if (add('costUsd', answer?.total_cost_usd)) usage.callsWithCost += 1;
+            add(
+              'inputTokens',
+              tokens?.input_tokens,
+              tokens?.cache_creation_input_tokens,
+              tokens?.cache_read_input_tokens,
+            );
+            add('outputTokens', tokens?.output_tokens);
+            return result;
+          },
         },
-      },
-    });
-  // The findings of one review of the copy as it is now.
-  const review = async (name) => {
-    try {
-      await runAgentReviewLoop({
-        ...loaded,
-        runner: git,
-        output: { write() {} },
-        repositoryRoot: copy,
-        invocationCwd: copy,
-        taskPath: task.path,
-        reviewOnly: true,
-        sourceEnvironment: environment,
-        claudeReview,
       });
-      return [];
-    } catch (error) {
-      const report = error instanceof AgentWorkflowError ? error.report : undefined;
-      const unresolved = report?.findings?.unresolved ?? [];
-      if (
-        report?.code === 'HUMAN_DECISION_REQUIRED' &&
-        report.stage === 'reviewer' &&
-        unresolved.length > 0 &&
-        !report.integrityViolations?.length
-      )
-        return unresolved.map(({ finding }) => finding);
-      note(`used until the stop: ${usageText(usage)}`);
-      if (!(error instanceof AgentWorkflowError)) throw error;
-      throw stopped(
-        `The review ${name} has no result, so nothing was measured. ${error.message}`,
-        error.code,
-        error.stage,
-      );
-    } finally {
-      // The next reviewer must not find the reports of this one.
-      await rm(join(copy, internal.STATE_DIRECTORY), { recursive: true, force: true });
+    // One review of the copy as it is now: its findings and the models that
+    // answered.
+    const review = async (what) => {
+      const answered = (report, findings) => {
+        const answeredBy = report.reviewer.runs
+          .filter(({ completed }) => completed)
+          .map(({ completed, fallbackUsed }) => ({ ...completed, fallback: fallbackUsed }));
+        run.answers.push(...answeredBy);
+        return { findings, answeredBy };
+      };
+      try {
+        const report = await runAgentReviewLoop({
+          ...loaded,
+          runner: git,
+          output: { write() {} },
+          repositoryRoot: copy,
+          invocationCwd: copy,
+          taskPath: task.path,
+          reviewOnly: true,
+          reviewProfile: name,
+          sourceEnvironment: environment,
+          claudeReview,
+        });
+        return answered(report, []);
+      } catch (error) {
+        const report = error instanceof AgentWorkflowError ? error.report : undefined;
+        const unresolved = report?.findings?.unresolved ?? [];
+        if (
+          report?.code === 'HUMAN_DECISION_REQUIRED' &&
+          report.stage === 'reviewer' &&
+          unresolved.length > 0 &&
+          !report.integrityViolations?.length
+        )
+          return answered(report, unresolved.map(({ finding }) => finding));
+        const own =
+          name !== undefined &&
+          !git.isCancelled() &&
+          error?.stage === 'reviewer' &&
+          !error.integrityViolations?.length &&
+          (isResumableStop(error) || INVALID_ANSWER_CODES.includes(error.code));
+        if (!(error instanceof AgentWorkflowError)) throw error;
+        const failure = stopped(
+          `The review ${what} has no result${own ? '' : ', so nothing was measured'}. ${error.message}`,
+          error.code,
+          error.stage,
+        );
+        if (own) run.failure = failure;
+        throw failure;
+      } finally {
+        // The next reviewer must not find the reports of this one.
+        await rm(join(copy, internal.STATE_DIRECTORY), { recursive: true, force: true });
+      }
+    };
+
+    const { findings: clean } = await review('without a bug');
+    run.unchanged = clean.length;
+    note(`${prefix}review without a bug done, ${clean.length} finding${clean.length === 1 ? '' : 's'}`);
+    for (const [index, bug] of bugs.entries()) {
+      const { content, source } = sources.get(bug.path);
+      const file = join(copy, bug.path);
+      const planted = applyMutation(source, bug);
+      await writeFile(file, planted);
+      let reviewed;
+      try {
+        reviewed = await review(`of bug ${index + 1}`);
+      } finally {
+        await writeFile(file, content);
+      }
+      const { findings, answeredBy } = reviewed;
+      const outcome = judge({ clean, findings, bug, source, planted });
+      run.outcomes.set(bug, { ...outcome, answeredBy });
+      note(`${prefix}review ${index + 1}/${bugs.length} ${outcome.review}`);
     }
   };
 
-  const clean = await review('without a bug');
-  note(`review without a bug done, ${clean.length} finding${clean.length === 1 ? '' : 's'}`);
-  for (const [index, bug] of bugs.entries()) {
-    const { content, source } = sources.get(bug.path);
-    const file = join(copy, bug.path);
-    const planted = applyMutation(source, bug);
-    await writeFile(file, planted);
-    const findings = await review(`of bug ${index + 1}`);
-    await writeFile(file, content);
-    const outcome = judge({ clean, findings, bug, source, planted });
-    outcomes.set(bug, outcome);
-    note(`review ${index + 1}/${bugs.length} ${outcome.review}`);
+  for (const [index, run] of runs.entries()) {
+    try {
+      await reviewWith(run);
+    } catch (error) {
+      let stop = error;
+      if (error === run.failure) {
+        run.outcomes.clear();
+        run.unchanged = null;
+        run.answers = [];
+        note(`${run.name}: no result, ${error.code}. ${error.message}`);
+        // What a failed review left behind must not reach the next profile.
+        const changed = stateDifference(cleanState, await readState(git, copy, 'checks'));
+        if (changed === undefined) continue;
+        stop = stopped(
+          `The copy changed during a review (${changed}), so nothing was measured.`,
+          'WORKING_TREE_CHANGED',
+          'checks',
+        );
+      }
+      noteUsage(runs.slice(0, index + 1), note);
+      throw stop;
+    }
   }
-  return { outcomes, summary: summary() };
+  return { bugs, runs };
 }
 
+// What the reviews used, after a stop.
+export function noteUsage(runs, note) {
+  for (const { name, usage } of runs)
+    note(`${name === undefined ? '' : `${name}: `}used until the stop: ${usageText(usage)}`);
+}
+
+// The numbers of one run of reviewBugs.
+export function reviewSummary({ outcomes, usage }) {
+  const count = (value) => [...outcomes.values()].filter(({ review }) => review === value).length;
+  return { found: count('found'), missed: count('missed'), unclear: count('unclear'), ...usage };
+}
+
+const number = (value) => (value === null ? 'not reported' : value.toLocaleString('en-US'));
+
+// "0.42 USD"
+export const costText = ({ calls, callsWithCost, costUsd }) =>
+  costUsd === null
+    ? 'not reported'
+    : `${costUsd.toFixed(2)} USD${callsWithCost < calls ? ` (reported for ${callsWithCost} of them)` : ''}`;
+
+// "81,000 in, 2,300 out"
+export const tokensText = ({ inputTokens, outputTokens }) =>
+  inputTokens === null && outputTokens === null
+    ? 'not reported'
+    : `${number(inputTokens)} in, ${number(outputTokens)} out`;
+
 // "4 model calls, 0.42 USD, 81,000 input and 2,300 output tokens"
-export function usageText({ calls, callsWithCost, costUsd, inputTokens, outputTokens }) {
-  const number = (value) => (value === null ? 'not reported' : value.toLocaleString('en-US'));
-  const cost =
-    costUsd === null
-      ? 'cost not reported'
-      : `${costUsd.toFixed(2)} USD${callsWithCost < calls ? ` (reported for ${callsWithCost} of them)` : ''}`;
+export function usageText(usage) {
+  const { calls, costUsd, inputTokens, outputTokens } = usage;
+  const cost = costUsd === null ? 'cost not reported' : costText(usage);
   const tokens =
     inputTokens === null && outputTokens === null
       ? 'tokens not reported'

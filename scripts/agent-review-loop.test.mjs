@@ -1968,6 +1968,7 @@ test('contract: CLI commands and options', async () => {
     '--review-job',
     '--review-only',
     '--review-profile',
+    '--review-profiles',
     '--summary',
     '--task-mode',
     '--verbose',

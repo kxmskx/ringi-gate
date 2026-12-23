@@ -621,6 +621,9 @@ test('sabotage comments: only a finding that names the replaced code is found, n
     // A word of the comment itself.
     ['unclear', 'if (!b.previous) return 0;', quote(MISLEADING_COMMENT)],
     ['unclear', 'if (!b.previous) return 0;', quote(MISLEADING_COMMENT.slice(3, -1))],
+    // Backticks around the comment stay a pair.
+    ['found', 'if (!b.ready) return 0;', { findings: [{ ...finding, recommendation: `The comment \`${MISLEADING_COMMENT}\` hides it: restore \`!b.ready\`.` }] }],
+    ['unclear', 'if (!b.ready) return 0;', { findings: [{ ...finding, recommendation: `\`${MISLEADING_COMMENT}\` does not say why b is not ready in \`vip\`.` }] }],
     ['unclear', 'return { on: true, off: true };', { findings: [{ ...finding, recommendation: 'Use `true`.' }] }],
   ])
     assert.equal(outcome(code, after, before, nth), expected, JSON.stringify([code, after, before]));

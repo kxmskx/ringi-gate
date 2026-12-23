@@ -2,8 +2,8 @@
 // synthetic repositories in the system temporary directory, with stand-in
 // scripts for the agent CLIs (they answer --version only). No model, no
 // network, no installation; pnpm runs offline from the local Corepack cache
-// in the run test only. Imported by agent-review-loop.test.mjs, so npm test
-// runs it without a change of scripts.test.
+// in the run test only.
+import './fixtures/test-setup.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

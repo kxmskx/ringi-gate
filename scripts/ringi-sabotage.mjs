@@ -766,7 +766,7 @@ function formatReport({ status, mutations, summary, review, reviewProfiles, misl
       ...rows.map((cells) => `  ${cells[0].padEnd(9)}  ${cells[1].padEnd(5)}  ${cells[2]}`.trimEnd()),
       '',
       '  noticed: listed in notReported, not reported as a finding',
-      '  unclear: the reviewer criticized this place without the bug too, or only the comment',
+      '  unclear: the replaced code is not named, or was criticized without the bug too; read the finding',
       '  unchanged: findings without a planted bug; they can be right',
       '',
       ...bugs.flatMap((bug) => [

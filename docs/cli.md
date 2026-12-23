@@ -550,7 +550,7 @@ in [sabotage.md](sabotage.md).
   [sabotage.md](sabotage.md#--review-profiles-the-same-bugs-for-several-profiles).
 - `--misleading-comments`: with `--review`, give each bug to the reviewer a
   second time, with a comment above it that calls the code intentional, and show
-  both results. Twice as many model calls; not together with
+  both results, with a stricter rule for what counts as found. Twice as many model calls; not together with
   `--review-profiles`. See
   [sabotage.md](sabotage.md#--misleading-comments-does-a-comment-change-the-answer).
 - `--dry-run`: print the chosen bugs; make no copy, run no gate and call no

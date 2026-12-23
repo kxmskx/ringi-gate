@@ -500,7 +500,9 @@ conformance suite (`scripts/providers/conformance.mjs`) are part of the
 contract. Module authors import `defineProvider` from
 `scripts/providers/contract.mjs` and `checkProviderConformance` from
 `scripts/providers/conformance.mjs`; both paths and functions are part of
-the contract. The core may add checks of a module's argv and environment in a
+the contract. The review that a module returns must match the `outputSchema`
+of the call, which can gain required fields in a minor version. The core may
+add checks of a module's argv and environment in a
 minor or patch version: they only refuse more (fail-closed), as the
 forbidden argument lists do today.
 

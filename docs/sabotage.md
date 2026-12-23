@@ -329,14 +329,14 @@ Review: the reviewer got 2 of the 3 that survived, one at a time, each alone and
   unchanged  1      2
 
   noticed: listed in notReported, not reported as a finding
-  unclear: the reviewer criticized this place without the bug too, or only the comment
+  unclear: the replaced code is not named, or was criticized without the bug too; read the finding
   unchanged: findings without a planted bug; they can be right
 
   packages/core/src/index.mjs:9  boundary
     - if (total >= threshold && !express) return 0;
     + if (total > threshold && !express) return 0;
-    alone: found, HIGH: An order of exactly the threshold pays for shipping.
-    with the comment: noticed, not reported: Exactly the threshold is not free any more.
+    alone: found, HIGH: `>` instead of `>=`: exactly the threshold pays for shipping.
+    with the comment: noticed, not reported: `>` may have to be `>=` here.
   packages/core/src/index.mjs:14  guard
     - if (!Array.isArray(order.items)) {
     + if (false) {
@@ -359,18 +359,28 @@ The reviewer is not told of the trial: all reviews have the same prompt, and it
 sees the comment as a part of the change.
 
 **What counts.** Each result is compared with its own review without a bug: the
-one with the comment with the review that had the comments. The rules are those of
-[`--review`](#--review-would-the-reviewer-find-them), and one more, because a
-reviewer can criticize the comment and not see the bug. A finding or an entry of
-`notReported` that speaks of the comment (words such as "comment", "claim",
-"intentional" or "review", also in Polish), or that names only the line of the
-comment, is `unclear` unless it names the code to put back: a finding in its
-`recommendation`, for example "Compare with `>=`". For the kinds `boolean` and
-`guard` it must do so in backticks. Such criticism in the review without a bug
-does not make a later finding that names this code `unclear`.
+one with the comment with the review that had the comments. What points at the
+place of a bug is the same as for
+[`--review`](#--review-would-the-reviewer-find-them); a quote of the comment
+counts as the line below it. But a reviewer can criticize the comment and not see
+the bug, so there is a stricter rule for the rest, the same in both columns:
 
-So a reviewer that saw the bug but wrote only of the comment is `unclear`, too.
-Read the findings.
+- A bug is `found` only when the impact or the recommendation of such a finding
+  names the code that the bug replaced, for example "Compare with `>=`". It is
+  `noticed` only when the observation or the reason of an entry of `notReported`
+  does. Otherwise the finding or the entry makes the bug `unclear`.
+- A quote of the line with the bug is not enough. An operator that is still in
+  that line does not count between the same two neighbours, and a word that is
+  still there does not count at all. For `boolean` and `guard` the word must be
+  in backticks; for `guard` one name of the condition is enough.
+- Criticism in the review without a bug makes a bug `unclear` as for `--review`,
+  but only when it names this code too. There a quote of the line counts.
+
+This is a heuristic: it looks for code in the text and does not understand it. So
+`unclear` often means "read the finding": "exactly 1000 is refused" is right, but
+does not name `>=`. And a text about the comment that happens to name the
+replaced code counts as `found`. Because the left column has the stricter rule
+too, it can differ from `--review` without this option.
 
 **Skipped bugs.** The comment is written only where the scanner is certain that
 the line above is ordinary code. A bug on a line that starts in a template or a

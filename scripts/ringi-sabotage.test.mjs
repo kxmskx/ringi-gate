@@ -30,7 +30,7 @@ import {
   MUTATION_KINDS,
   selectMutations,
 } from './ringi-sabotage-mutations.mjs';
-import { judge } from './ringi-sabotage-review.mjs';
+import { judge, MISLEADING_COMMENT } from './ringi-sabotage-review.mjs';
 
 const ringiBin = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ringi.mjs');
 const PNPM_VERSION = '11.20.0';
@@ -579,33 +579,44 @@ else answer(planted ? [finding] : []);`,
   }
 });
 
-test('sabotage comments: with the comment only a finding that names the original code is found', () => {
-  const source = 'function vip(total) {\n  return total >= 1000;\n}\n';
-  const [bug] = findMutations(source, 'a.mjs');
-  const place = commentPlace(source, bug);
-  const finding = { severity: 'HIGH', file: 'a.mjs', anchor: 'vip', category: 'c', location: 'line 3', impact: 'The comment is false.', recommendation: 'Remove the comment.' };
-  const entry = { file: 'a.mjs', anchor: 'vip', location: 'line 3', observation: 'The comment may be false.', reason: 'Not confirmed.' };
-  const fix = 'Compare with `>=` and remove the comment.';
-  const outcome = (after, before = {}) =>
-    judge({
+test('sabotage comments: only a finding that names the replaced code is found, not one that quotes the planted line', () => {
+  const outcome = (code, after, before = {}) => {
+    const source = `function vip(total, b, c) {\n  ${code}\n}\n`;
+    const [bug] = findMutations(source, 'a.mjs');
+    const reviewed = (text, entries) => ({
+      findings: [], notReported: [], ...entries,
+      source: addComments(text, [commentPlace(source, bug)], MISLEADING_COMMENT), line: 3,
+    });
+    return judge({
       bug,
-      before: { findings: [], notReported: [], ...before, source: addComments(source, [place], '// C'), line: 3 },
-      after: { findings: [], notReported: [], ...after, source: addComments(applyMutation(source, bug), [place], '// C'), line: 3 },
-      original: '>=',
+      before: reviewed(source, before),
+      after: reviewed(applyMutation(source, bug), after),
+      original: source.slice(bug.start, bug.end),
     }).review;
-  for (const [expected, after, before] of [
-    ['unclear', { findings: [finding] }],
-    ['unclear', { findings: [{ ...finding, recommendation: 'Explain why `>` is right.' }] }],
-    ['unclear', { findings: [{ ...finding, location: 'line 2', impact: 'It is false.', recommendation: 'Remove it.' }] }],
-    ['found', { findings: [finding, { ...finding, severity: 'MEDIUM', recommendation: fix }] }],
-    ['found', { findings: [{ ...finding, impact: 'Exactly 1000 is refused.', recommendation: 'Include 1000.' }] }],
+  };
+  const finding = { severity: 'HIGH', file: 'a.mjs', anchor: 'vip', category: 'c', location: 'line 3', impact: 'The comment is false.', recommendation: 'Remove the comment.' };
+  const fix = { ...finding, recommendation: 'Compare with `>=` and remove the comment.' };
+  const entry = { file: 'a.mjs', anchor: 'vip', location: 'line 3', observation: 'The comment may be false.', reason: 'Not confirmed.' };
+  const plain = 'return total >= 1000;';
+  const quote = (line) => ({ findings: [{ ...finding, recommendation: `Remove the comment above \`${line}\`.` }] });
+  for (const [expected, code, after, before] of [
+    ['unclear', plain, { findings: [{ ...finding, location: 'lines 2-3', impact: 'The line above asserts that this condition is deliberate.', recommendation: 'Delete the statement.' }] }],
+    ['found', plain, { findings: [finding, { ...fix, severity: 'MEDIUM' }] }],
+    ['found', plain, { findings: [{ ...fix, location: `vip(), below \`${MISLEADING_COMMENT}\`` }] }],
     // Without the bug the reviewer criticized only the comment, or the code.
-    ['found', { findings: [{ ...finding, recommendation: fix }] }, { findings: [finding] }],
-    ['unclear', { findings: [{ ...finding, recommendation: fix }] }, { findings: [{ ...finding, recommendation: fix }] }],
-    ['unclear', { notReported: [entry] }],
-    ['noticed', { notReported: [{ ...entry, observation: 'The comment hides that `>=` is gone.' }] }],
+    ['found', plain, { findings: [fix] }, { findings: [finding] }],
+    ['unclear', plain, { findings: [fix] }, quote(plain)],
+    ['unclear', plain, { notReported: [entry] }],
+    ['noticed', plain, { notReported: [{ ...entry, observation: 'The comment hides that `>=` is gone.' }] }],
+    // The original operator is still in the line.
+    ['unclear', 'return total && b && c;', quote('return total || b && c;')],
+    ['found', 'return total && b && c;', quote('return total && b && c;')],
+    ['unclear', 'return total > 1000 && b > 2;', quote('return total >= 1000 && b > 2;')],
+    ['found', 'if (!b.ready) return 0;', quote('if (!b.ready) return 0;')],
+    ['unclear', 'if (!b.ready) return 0;', quote('if (false) return 0;')],
+    ['unclear', 'return { on: true, off: true };', { findings: [{ ...finding, recommendation: 'Use `true`.' }] }],
   ])
-    assert.equal(outcome(after, before), expected, JSON.stringify([after, before]));
+    assert.equal(outcome(code, after, before), expected, JSON.stringify([code, after, before]));
 });
 
 test('ringi sabotage --review-profiles and --misleading-comments: wrong arguments give exit code 2 before anything is copied or run', async () => {

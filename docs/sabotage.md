@@ -164,11 +164,17 @@ bug was planted, and the report of a review is removed before the next one
 starts. When no bug survived, no model is called.
 
 A bug is `found` when a finding of its review with the severity `BLOCKER`,
-`HIGH` or `MEDIUM` points at its place, and `missed` when none does. When the
+`HIGH` or `MEDIUM` points at its place. When none does, it is `noticed` if an
+entry of [`notReported`](architecture.md#what-the-reviewer-did-not-report) points
+there: the reviewer saw something and did not report it. `noticed` never counts as
+found. Otherwise the bug is `missed`. When the
 review without a bug already criticized the same place, with any severity, only
 a finding at least two levels more severe counts as `found` (for example `HIGH`
 after `LOW`); otherwise the bug is `unclear`, because a reviewer does not always
-give the same severity. A finding points at the place when all of this holds:
+give the same severity. An entry of `notReported` in the review without a bug
+counts here as a finding with `LOW`, and a bug that would be `noticed` is
+`unclear` when that review had a finding or an entry there. A finding or an entry
+points at the place when all of this holds:
 
 - its file is the file of the bug;
 - it quotes the line of the bug in its `location` or `anchor`, or its
@@ -205,6 +211,8 @@ rate:
 - `missed` can be a bug that makes no difference to the program, so that there
   was nothing to report, or one that the reviewer described at another place,
   for example at its caller.
+- `noticed` depends on what the model says about itself. No `noticed` does not
+  mean that it left nothing out.
 - A gate that only routing adds runs in the reviews but not before them. When
   it catches a bug that survived the others, the measurement stops
   (`CHECK_FAILED`).
@@ -223,9 +231,9 @@ ringi sabotage tasks/shipping.md --review 2 --review-profiles standard,critical
 ```text
 Review: 2 review profiles got the same 2 of the 3 that survived, one at a time
 
-  profile   found   missed  unclear  unchanged  model time  calls  cost                               tokens
-  standard  1 of 2  1       0        2          4 min       3      1.12 USD                           412,000 in, 9,800 out
-  critical  2 of 2  0       0        1          7 min       4      2.95 USD (reported for 3 of them)  530,000 in, 16,400 out
+  profile   found   noticed  missed  unclear  unchanged  model time  calls  cost                               tokens
+  standard  1 of 2  0        1       0        2          4 min       3      1.12 USD                           412,000 in, 9,800 out
+  critical  2 of 2  0        0       0        1          7 min       4      2.95 USD (reported for 3 of them)  530,000 in, 16,400 out
 
   unchanged: findings on the unchanged version, without a planted bug; they can be right
   standard: answered by claude-opus-5 high (3)
@@ -250,7 +258,7 @@ The gates measure the bugs once and the bugs are chosen once. Then the profiles
 take turns, in the order of the option: each gets the review without a bug and
 one review per bug, with the prompt of an ordinary review. No reviewer is told
 of a planted bug, of the comparison or of another review. What counts as `found`,
-`missed` and `unclear` is the same as [above](#--review-would-the-reviewer-find-them),
+`noticed`, `missed` and `unclear` is the same as [above](#--review-would-the-reviewer-find-them),
 always against the profile's own review without a bug.
 
 - `unchanged` is the number of findings, of any severity, on the version without
@@ -331,9 +339,10 @@ has no result. `2`: invalid arguments or outside a Git repository.
 `result`, and for a caught bug `gate` and `reason`: `failed` or `timeout`)
 and `summary` (`places`, `files`, `unreadable`, `planted`, `caught`,
 `survived`, `gates[]`). With `--review`, each bug that went to the reviewer
-also has `review` (`found`, `missed` or `unclear`) and, unless it was missed,
-`finding` (`severity`, `location`, `anchor`, `impact`), and the object has `review`
-(`found`, `missed`, `unclear`, `calls`, `callsWithCost`, `costUsd`, `inputTokens`,
+also has `review` (`found`, `noticed`, `missed` or `unclear`) and, unless it was
+missed, `finding` (`severity`, `location`, `anchor`, `impact`) or `notReported`
+(`location`, `anchor`, `observation`, `reason`), and the object has `review`
+(`found`, `noticed`, `missed`, `unclear`, `calls`, `callsWithCost`, `costUsd`, `inputTokens`,
 `outputTokens`; the last three are `null` when no call reported them). A
 stopped measurement has `code`, `stage`, `error` and `resume` instead of
 `baseline`, `mutations`, `summary` and `review`. This shape is
@@ -342,10 +351,11 @@ experimental and outside the [contract](contract.md).
 With `--review-profiles` there is no `review`. Instead the object has
 `reviewProfiles[]`, in the order of the option: `profile`, `result`
 (`completed`, `no result`, or `not called` when no bug survived), `durationMs` and the usage fields of `review`; when completed
-also `found`, `missed`, `unclear`, `unchangedFindings` and `answeredBy[]`
+also `found`, `noticed`, `missed`, `unclear`, `unchangedFindings` and `answeredBy[]`
 (`model`, `effort`, `fallback`, `answers`); without a result `code` and `error`.
 Each bug that went to the reviewers has `reviews[]`: `profile`, `review`
-(`found`, `missed`, `unclear` or `no result`), `finding` as above and
+(`found`, `noticed`, `missed`, `unclear` or `no result`), `finding` or
+`notReported` as above and
 `answeredBy[]`. `status` is `INCOMPLETE` when a profile has no result.
 
 Text from the repository is shown without control characters and with

@@ -476,15 +476,14 @@ async function measure({ runner, git, last, root, plan }) {
   const { bugs: reviewedBugs, runs } = results.reviews ?? { bugs: [], runs: [] };
   const names = plan.reviewProfiles;
   const outcome = ({ outcomes }, bug) => {
-    const { review, finding } = outcomes.get(bug);
+    const { review, finding, notReported } = outcomes.get(bug);
+    const shown = (entry, keys) =>
+      Object.fromEntries(keys.map((key) => [key, printable(entry[key])]));
     return {
       review,
-      ...(finding
-        ? {
-            finding: Object.fromEntries(
-              ['severity', 'location', 'anchor', 'impact'].map((key) => [key, printable(finding[key])]),
-            ),
-          }
+      ...(finding ? { finding: shown(finding, ['severity', 'location', 'anchor', 'impact']) } : {}),
+      ...(notReported
+        ? { notReported: shown(notReported, ['location', 'anchor', 'observation', 'reason']) }
         : {}),
     };
   };
@@ -532,7 +531,7 @@ async function measure({ runner, git, last, root, plan }) {
 
 // One review profile of --review-profiles in the JSON output.
 function profileResult(run) {
-  const { found, missed, unclear, ...usage } = reviewSummary(run);
+  const { found, noticed, missed, unclear, ...usage } = reviewSummary(run);
   const answeredBy = [];
   for (const answer of run.answers) {
     const same = answeredBy.find((entry) =>
@@ -547,7 +546,7 @@ function profileResult(run) {
       ? { result: 'no result', code: run.failure.code, error: printable(run.failure.message) }
       : run.unchanged === null
         ? { result: 'not called' }
-        : { result: 'completed', found, missed, unclear, unchangedFindings: run.unchanged, answeredBy }),
+        : { result: 'completed', found, noticed, missed, unclear, unchangedFindings: run.unchanged, answeredBy }),
     durationMs: Math.round(run.durationMs),
     ...usage,
   };
@@ -661,21 +660,31 @@ function formatReport({ status, mutations, summary, review, reviewProfiles }) {
       ...places,
     ].join('\n');
   const survived = mutations.filter(({ result }) => result === 'survived');
-  const formatReview = ({ found, missed, unclear, ...usage }) => {
-    if (found + missed + unclear === 0) return ['Review: no bug survived, so the reviewer was not called.'];
+  // What an outcome is based on: a finding or an entry of notReported.
+  const basis = ({ finding, notReported }) =>
+    finding
+      ? `, ${finding.severity}: ${shortened(finding.impact)}`
+      : notReported
+        ? `, not reported: ${shortened(notReported.observation)}`
+        : '';
+  const formatReview = ({ found, noticed, missed, unclear, ...usage }) => {
+    const reviewed = found + noticed + missed + unclear;
+    if (reviewed === 0) return ['Review: no bug survived, so the reviewer was not called.'];
     const overlooked = mutations.filter((entry) => entry.review === 'missed');
     const noted = (outcome) =>
       mutations
         .filter((entry) => entry.review === outcome)
         .map(
-          ({ file, line, kind, finding }) =>
-            `    ${file}:${line}  ${kind}, ${finding.severity}: ${shortened(finding.impact)}`,
+          (entry) => `    ${entry.file}:${entry.line}  ${entry.kind}${basis(entry)}`,
         );
     return [
-      `Review: the reviewer got ${found + missed + unclear} of the ${survived.length} that survived, one at a time`,
+      `Review: the reviewer got ${reviewed} of the ${survived.length} that survived, one at a time`,
       '',
       `  ${found} found`,
       ...noted('found'),
+      ...(noticed > 0
+        ? [`  ${noticed} noticed: listed in notReported, not reported as a finding`, ...noted('noticed')]
+        : []),
       `  ${missed} missed`,
       ...(unclear > 0
         ? [`  ${unclear} unclear: the reviewer criticized this place without the bug too`, ...noted('unclear')]
@@ -692,15 +701,15 @@ function formatReport({ status, mutations, summary, review, reviewProfiles }) {
     const answerer = ({ model, effort, fallback }) =>
       `${fallback ? 'the fallback ' : ''}${model} ${effort}`;
     const rows = [
-      ['profile', 'found', 'missed', 'unclear', 'unchanged', 'model time', 'calls', 'cost', 'tokens'],
+      ['profile', 'found', 'noticed', 'missed', 'unclear', 'unchanged', 'model time', 'calls', 'cost', 'tokens'],
       ...reviewProfiles.map((entry) => [
         entry.profile,
         ...(entry.result === 'completed'
           ? [
               `${entry.found} of ${bugs.length}`,
-              ...[entry.missed, entry.unclear, entry.unchangedFindings].map(String),
+              ...[entry.noticed, entry.missed, entry.unclear, entry.unchangedFindings].map(String),
             ]
-          : ['no result', '-', '-', '-']),
+          : ['no result', '-', '-', '-', '-']),
         duration(entry.durationMs),
         String(entry.calls),
         costText(entry),
@@ -725,11 +734,11 @@ function formatReport({ status, mutations, summary, review, reviewProfiles }) {
       'The same bugs for every profile:',
       ...bugs.flatMap((bug) => [
         ...list([bug]),
-        ...bug.reviews.map(({ profile, review: result, finding, answeredBy = [] }) => {
+        ...bug.reviews.map(({ profile, review: result, answeredBy = [], ...entry }) => {
           const answered = answeredBy.some(({ fallback }) => fallback)
             ? ` (answered by ${[...new Set(answeredBy.map(answerer))].join(', ')})`
             : '';
-          return `    ${profile}: ${result}${answered}${finding ? `, ${finding.severity}: ${shortened(finding.impact)}` : ''}`;
+          return `    ${profile}: ${result}${answered}${basis(entry)}`;
         }),
       ]),
       '',

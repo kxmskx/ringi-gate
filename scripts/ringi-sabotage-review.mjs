@@ -21,6 +21,7 @@ import {
 import { readState, stateDifference, stopped } from './ringi-copy.mjs';
 import { applyMutation, selectMutations } from './ringi-sabotage-mutations.mjs';
 
+export const OUTCOMES = ['found', 'noticed', 'missed', 'unclear'];
 // The most severe first.
 const SEVERITIES = ['BLOCKER', 'HIGH', 'MEDIUM', 'LOW'];
 // How far from a line that a finding names the bug may be, and how many lines
@@ -136,23 +137,39 @@ export function pointsAt(finding, bug, source) {
   return around !== undefined && finding.anchor.split(/[^\w$]+/).includes(around.name);
 }
 
-// The outcome for one bug. The reviewer may criticize the same place without
-// the bug too, and not always with the same severity; then only a finding that
-// is two levels more severe shows that it saw the bug.
-export function judge({ clean, findings, bug, source, planted }) {
+// The outcome for one bug. before and after are the review without the bug and
+// the one with it: { findings, notReported, source, line }, with the file as it
+// was reviewed and the line of the bug in it. The reviewer may criticize the
+// same place without the bug too, and not always with the same severity; then
+// only a finding that is two levels more severe shows that it saw the bug. An
+// entry in notReported counts there as a finding with the severity LOW. For the
+// bug itself such an entry is never found, at most noticed.
+export function judge({ bug, before, after }) {
+  const points = (entry, { source, line }) => pointsAt(entry, { path: bug.path, line }, source);
   const rank = ({ severity }) => SEVERITIES.indexOf(severity);
   const mostSevere = (entries) => entries.sort((one, other) => rank(one) - rank(other))[0];
-  const finding = mostSevere(findings.filter((entry) => pointsAt(entry, bug, planted)));
-  if (!finding || finding.severity === 'LOW') return { review: 'missed' };
-  const before = mostSevere(
-    clean.filter(
-      (entry) =>
-        pointsAt(entry, bug, source) ||
-        ['file', 'anchor', 'location'].every((key) => entry[key] === finding[key]),
-    ),
+  const known = (entry) =>
+    mostSevere(
+      [
+        ...before.findings,
+        ...before.notReported.map((other) => ({ ...other, severity: 'LOW' })),
+      ].filter(
+        (other) =>
+          points(other, before) ||
+          ['file', 'anchor', 'location'].every((key) => other[key] === entry[key]),
+      ),
+    );
+  const finding = mostSevere(
+    after.findings.filter((entry) => entry.severity !== 'LOW' && points(entry, after)),
   );
-  const seen = !before || rank(before) - rank(finding) >= 2;
-  return { review: seen ? 'found' : 'unclear', finding };
+  if (finding) {
+    const earlier = known(finding);
+    const seen = !earlier || rank(earlier) - rank(finding) >= 2;
+    return { review: seen ? 'found' : 'unclear', finding };
+  }
+  const notReported = after.notReported.find((entry) => points(entry, after));
+  if (!notReported) return { review: 'missed' };
+  return { review: known(notReported) ? 'unclear' : 'noticed', notReported };
 }
 
 // The model calls for a number of bugs: { calls, most }. most counts the
@@ -278,15 +295,15 @@ export async function reviewBugs({
           },
         },
       });
-    // One review of the copy as it is now: its findings and the models that
-    // answered.
+    // One review of the copy as it is now: its findings, its notReported entries
+    // and the models that answered.
     const review = async (what) => {
       const answered = (report, findings) => {
         const answeredBy = report.reviewer.runs
           .filter(({ completed }) => completed)
           .map(({ completed, fallbackUsed }) => ({ ...completed, fallback: fallbackUsed }));
         run.answers.push(...answeredBy);
-        return { findings, answeredBy };
+        return { findings, notReported: report.findings.notReported, answeredBy };
       };
       try {
         const report = await runAgentReviewLoop({
@@ -332,9 +349,9 @@ export async function reviewBugs({
       }
     };
 
-    const { findings: clean } = await review('without a bug');
-    run.unchanged = clean.length;
-    note(`${prefix}review without a bug done, ${clean.length} finding${clean.length === 1 ? '' : 's'}`);
+    const clean = await review('without a bug');
+    run.unchanged = clean.findings.length;
+    note(`${prefix}review without a bug done, ${run.unchanged} finding${run.unchanged === 1 ? '' : 's'}`);
     for (const [index, bug] of bugs.entries()) {
       const { content, source } = sources.get(bug.path);
       const file = join(copy, bug.path);
@@ -346,9 +363,12 @@ export async function reviewBugs({
       } finally {
         await writeFile(file, content);
       }
-      const { findings, answeredBy } = reviewed;
-      const outcome = judge({ clean, findings, bug, source, planted });
-      run.outcomes.set(bug, { ...outcome, answeredBy });
+      const outcome = judge({
+        bug,
+        before: { ...clean, source, line: bug.line },
+        after: { ...reviewed, source: planted, line: bug.line },
+      });
+      run.outcomes.set(bug, { ...outcome, answeredBy: reviewed.answeredBy });
       note(`${prefix}review ${index + 1}/${bugs.length} ${outcome.review}`);
     }
   };
@@ -388,7 +408,10 @@ export function noteUsage(runs, note) {
 // The numbers of one run of reviewBugs.
 export function reviewSummary({ outcomes, usage }) {
   const count = (value) => [...outcomes.values()].filter(({ review }) => review === value).length;
-  return { found: count('found'), missed: count('missed'), unclear: count('unclear'), ...usage };
+  return {
+    ...Object.fromEntries(OUTCOMES.map((outcome) => [outcome, count(outcome)])),
+    ...usage,
+  };
 }
 
 const number = (value) => (value === null ? 'not reported' : value.toLocaleString('en-US'));

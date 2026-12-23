@@ -77,7 +77,7 @@ and functions:
 | implementer, optional | `resumeKeepsSessionId`, `gitDirectoryWritable`, `scratchDirectories` | See [Core checks](#core-checks). |
 | reviewer | `processArgs({ model, effort, outputSchema })` | argv of a review attempt; the reviewer never resumes a session. |
 | reviewer | `processEnvironment({ environment })` | Exactly `environment`. |
-| reviewer | `reviewOutput(envelope)` | The review inside the parsed JSON output as `{ value }` or `{ text }`, or `undefined`. |
+| reviewer | `reviewOutput(envelope)` | The review inside the parsed JSON output as `{ value }` or `{ text }`, or `undefined`. It must match `outputSchema`, with every required field, also `notReported`. |
 | reviewer | `fallbackReason(text)` | `MODEL_UNAVAILABLE`, `CAPACITY_UNAVAILABLE`, `USAGE_LIMIT_EXHAUSTED` or `undefined` for a failed attempt's redacted output; never a reason for authentication, permission or configuration errors. |
 | reviewer, optional | `preflight({ version, platform })` | The same as the implementer's, called before the first review when a review is required. |
 

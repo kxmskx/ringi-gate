@@ -309,6 +309,7 @@ export default Object.freeze({
   'label.reviewerResult': 'Wynik reviewera',
   'label.reviewerOutput': 'Wyjście reviewera',
   'label.reviewerFinding': 'Finding reviewera',
+  'label.reviewerNotReported': 'Wpis notReported reviewera',
   'label.confirmation': 'Potwierdzenie {label}',
   'label.analysisConfirmation': 'Potwierdzenie review analizy',
   'label.readTask': 'oryginalnego zadania',
@@ -359,6 +360,7 @@ export default Object.freeze({
   'reviewer.invalidResult': 'Reviewer zwróciłniepoprawny wynik strukturalny.',
   'reviewer.verdictConflict': 'Verdict reviewera jest sprzeczny z jego listą findings.',
   'reviewer.invalidFinding': 'Reviewer zwróciłniepoprawne finding.',
+  'reviewer.invalidNotReported': 'Reviewer zwrócił niepoprawny wpis notReported.',
   'reviewer.findingOutside': 'Reviewer zwróciłfinding ze ścieżką poza repo.',
   'reviewer.analysisFindingTarget':
     'Finding analityczny musi wskazywać logiczny artefakt i dokładny nagłówek jego sekcji.',
@@ -542,6 +544,10 @@ export default Object.freeze({
   'dashboard.reviewAttempts': 'Review {profile} · próby {attempts}',
   'dashboard.fallbackUsed': 'fallback dozwolony {allowed} · użyty {used}',
   'dashboard.reportPath': 'Raport {path}',
+  'dashboard.notReported':
+    'Reviewer widział, ale nie zgłosił jako findings: {count}. To nie zmienia wyniku.',
+  'dashboard.notReportedEntry': '{place}: {observation} Powód: {reason}',
+  'dashboard.notReportedMore': 'I jeszcze {count} w {path}',
   'dashboard.reviewPlan': 'Review {profile} · próby {attempts} · fallback dozwolony {allowed}',
   'dashboard.recent': 'OSTATNIE PRZEJŚCIA',
   'dashboard.appendPreflight': 'PREFLIGHT  run {runId} · gałąź {branch}',

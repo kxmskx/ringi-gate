@@ -488,6 +488,8 @@ flowchart TD
 6. **Independent review.** The reviewer returns a structured verdict with
    findings (`BLOCKER`, `HIGH`, `MEDIUM`, `LOW`). The runner computes the
    result itself: any finding of any severity means another writer round.
+   What the reviewer saw but did not report is in a
+   [separate list](#what-the-reviewer-did-not-report).
    The snapshot and the working tree must be unchanged before and after each
    review attempt. With [review lanes](#review-lanes) several reviewers run
    in parallel and their findings are merged.
@@ -552,13 +554,39 @@ one reviewer per lane instead of one reviewer:
   order with that severity, and `lanes`, every lane that reported it in
   profile order. The merged list keeps the order of first appearance
   (lanes in profile order). The merged verdict is `APPROVE` only when every
-  lane approved; the merged `checks` carry the lane id. The zero findings
+  lane approved; the merged `checks` carry the lane id, and the entries of
+  `notReported` have it in `lane`. The zero findings
   policy applies to the merged findings, so any finding of any lane means
   another writer round, and the writer receives the merged findings.
 
 A `findingId` is derived from the finding's identity (`file`, `anchor`,
 `category`), so two lanes that report the same id report the same identity;
 only the text and severity may differ, and the merge keeps one of them.
+
+### What the reviewer did not report
+
+A model that reviews code can see a problem and leave it out. So the result of
+the reviewer has a required list for that, `notReported`, in both modes: 0 to 20
+entries with `file`, `anchor`, `location`, `observation` and `reason`, with the
+limits and path rules of a finding. A missing list or a wrong entry is
+`INVALID_AGENT_OUTPUT`.
+
+The prompt says what belongs there: an old problem that has nothing to do with
+the change, or a suspicion that the reviewer could not confirm. A defect that
+the change introduces, exposes or makes relevant is a finding, also a subtle
+one, and an earlier finding that still applies stays one.
+
+- **It decides nothing.** The verdict, the rounds, the zero findings policy and
+  the STOP codes are the same with and without entries. No writer and no later
+  reviewer gets them, and they are not in a checkpoint.
+- **You see it, also after `APPROVE`:** in the report
+  (`rounds[].reviewer.output.notReported` and, of the last review of the run,
+  `findings.notReported`), after the summary in the terminal (up to 10 entries,
+  shortened) and in the messages of the [hooks](agent-hosts.md).
+  `ringi ci review` gives only the number.
+- **It proves nothing.** The list is what the model says about itself. An empty
+  list does not mean that the reviewer saw nothing, and an entry can be wrong.
+  When an entry is a defect of your change, treat it as a finding.
 
 ### Routing
 

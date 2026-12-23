@@ -212,6 +212,9 @@ Everything below "Later (after 2.0)" is a plan, not a feature. The
 - `ringi sabotage`: planted bugs in a copy of the change, for the gates alone
   (2.1.0), for the reviewer (`--review`, 2.3.0) and for several review profiles
   side by side (`--review-profiles`). See [docs/sabotage.md](docs/sabotage.md).
+- What the reviewer saw and did not report (`notReported`): a required list in
+  its answer, shown to a person also after `APPROVE`, without an effect on the
+  result. See [docs/architecture.md](docs/architecture.md#what-the-reviewer-did-not-report).
 
 ## Later (after 2.0, not implemented)
 - Provider modules for other agent CLIs, each with a checked security

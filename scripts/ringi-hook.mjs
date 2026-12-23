@@ -72,6 +72,7 @@ const MAX_INPUT_BYTES = 64 * 1024 * 1024;
 // Hosts cut a longer text (Claude Code: 10,000 characters).
 const MAX_ANSWER_CHARACTERS = 9_500;
 const MAX_FINDINGS_CHARACTERS = 6_000;
+const MAX_NOT_REPORTED_CHARACTERS = 1_500;
 const MAX_REASON_CHARACTERS = 1_500;
 // Subagents in one message; each entry then has at least 300 characters.
 const MAX_ENTRIES = 30;
@@ -628,7 +629,7 @@ async function onStop(context) {
   if (result.verdict === 'APPROVE')
     return finish(approveOutcome({ event, start, tree, changed, ...result }));
   if (record.rounds > 0)
-    return needsYou('The change did not pass after its correction round.', result.findings, result.resumed);
+    return needsYou('The change did not pass after its correction round.', forPerson(result), result.resumed);
   // Counted before the answer: a round that cannot be recorded is not given.
   const { outcome, ...rest } = record;
   await save(context, {
@@ -636,7 +637,8 @@ async function onStop(context) {
     phase: 'running',
     rounds: record.rounds + 1,
     corrected: tree.fingerprint,
-    findings: result.findings,
+    // Only shown to a person later; the agent gets the findings alone.
+    findings: forPerson(result),
   });
   return {
     type: 'correct',
@@ -747,6 +749,7 @@ async function review(context, { root, tree, start, task }) {
       return {
         verdict: 'APPROVE',
         gates: report.quality?.effectiveGates ?? [],
+        notReported: notReportedText(report, context.event),
         resumed,
       };
     return none('UNEXPECTED_ERROR', 'The report of the review does not match this change.');
@@ -756,6 +759,7 @@ async function review(context, { root, tree, start, task }) {
     return {
       verdict: 'FINDINGS',
       findings: findingsText(unresolved, report.reportPath),
+      notReported: notReportedText(report, context.event),
       resumed,
     };
   if (code === 'CHECK_FAILED' && trusted)
@@ -806,15 +810,43 @@ function findingsText(unresolved, reportPath) {
     ({ finding }, index) =>
       `${index + 1}. ${finding.severity} ${line(finding.file, 300)} (${line(finding.location, 300)}): ${line(finding.impact, 2_000)}\n   Recommendation: ${line(finding.recommendation, 2_000)}`,
   );
+  return listText(
+    `Findings of the review (${items.length}):`,
+    items,
+    MAX_FINDINGS_CHARACTERS,
+    reportPath,
+  );
+}
+
+// What the reviewer saw and did not report as a finding: for a person, never
+// for the agent that corrects the change. undefined when there is nothing.
+function notReportedText(report, event) {
+  const entries = report.findings?.notReported ?? [];
+  if (entries.length === 0) return undefined;
+  return listText(
+    `Seen by the reviewer, not reported as findings (${entries.length}). This does not change the verdict${event.turn ? '' : '; show it to the user'}:`,
+    entries.map(
+      ({ lane, file, location, observation, reason }, index) =>
+        `${index + 1}. ${lane === undefined ? '' : `[${line(lane, 80)}] `}${line(file, 200)} (${line(location, 200)}): ${line(observation, 600)}\n   Reason: ${line(reason, 300)}`,
+    ),
+    MAX_NOT_REPORTED_CHARACTERS,
+    report.reportPath,
+  );
+}
+
+const forPerson = ({ findings, notReported }) =>
+  [findings, notReported].filter(Boolean).join('\n');
+
+function listText(head, items, max, reportPath) {
   const shown = [];
   let size = 0;
   for (const item of items) {
-    if (shown.length > 0 && size + item.length > MAX_FINDINGS_CHARACTERS) break;
+    if (shown.length > 0 && size + item.length > max) break;
     shown.push(item);
     size += item.length;
   }
   return [
-    `Findings of the review (${items.length}):`,
+    head,
     ...shown,
     ...(shown.length < items.length
       ? [`And ${items.length - shown.length} more in ${line(reportPath, 300)}.`]
@@ -887,7 +919,7 @@ function needsYouOutcome({ event, start, tree, changed, reason, findings, resume
   };
 }
 
-function approveOutcome({ event, start, tree, changed, gates, resumed, notes }) {
+function approveOutcome({ event, start, tree, changed, gates, notReported, resumed, notes }) {
   return {
     verdict: 'APPROVE',
     root: start.root,
@@ -895,6 +927,7 @@ function approveOutcome({ event, start, tree, changed, gates, resumed, notes }) 
     text: [
       'Ringi: APPROVE',
       `${who(event) || 'For this turn: '}the gates passed (${line(gates.join(', '), 500)}) and the independent review has no findings.`,
+      ...(notReported ? [notReported] : []),
       ...reviewed({ start, tree, changed, resumed, notes }),
       'It is not an approval to commit, push, merge or publish.',
     ].join('\n'),
@@ -1435,16 +1468,17 @@ async function onTurnEnd(context) {
   if ((await readSession(store)).messages.length !== messages.length)
     return refuse('INVALID_TASK', 'A message of the user arrived during the check, so the review did not know the whole task.');
   if (result.verdict === 'APPROVE')
-    return finish({ ...approveOutcome({ ...verdict, gates: result.gates }), messages: messages.length });
+    return finish({ ...approveOutcome({ ...verdict, gates: result.gates, notReported: result.notReported }), messages: messages.length });
   if (rounds > 0)
-    return needsYou('The change did not pass after the correction round.', result.findings);
+    return needsYou('The change did not pass after the correction round.', forPerson(result));
   // Counted before the answer: a round that cannot be recorded is not given.
   await update({
     phase: 'running',
     outcome: undefined,
     rounds: rounds + 1,
     corrected: tree.fingerprint,
-    findings: result.findings,
+    // Only shown to a person later; the agent gets the findings alone.
+    findings: forPerson(result),
   });
   return {
     type: 'correct',

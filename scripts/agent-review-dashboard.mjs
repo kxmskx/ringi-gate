@@ -790,6 +790,37 @@ export function renderDashboard(
   return bordered(lines.slice(0, safeHeight - 2), safeWidth, color).join('\n');
 }
 
+// What the reviewer saw and did not report as a finding (findings.notReported
+// of the report), after the final view, which has no room for it. Text of a
+// model: each entry is one cleaned, shortened line.
+const MAX_NOT_REPORTED_LINES = 10;
+function notReportedLines(report, locale = currentLocale()) {
+  const entries = report?.findings?.notReported ?? [];
+  if (entries.length === 0) return [];
+  const rest = entries.length - MAX_NOT_REPORTED_LINES;
+  return [
+    t(locale, 'dashboard.notReported', { count: entries.length }),
+    ...entries
+      .slice(0, MAX_NOT_REPORTED_LINES)
+      .map(
+        ({ lane, file, location, observation, reason }, index) =>
+          `  ${index + 1}. ${t(locale, 'dashboard.notReportedEntry', {
+            place: `${lane === undefined ? '' : `[${cleanText(lane)}] `}${cleanText(file, 160)} (${cleanText(location, 160)})`,
+            observation: cleanText(observation, 400),
+            reason: cleanText(reason, 200),
+          })}`,
+      ),
+    ...(rest > 0
+      ? [
+          `  ${t(locale, 'dashboard.notReportedMore', {
+            count: rest,
+            path: cleanText(report.reportPath, 400),
+          })}`,
+        ]
+      : []),
+  ];
+}
+
 function appendEventLines(state, event, nowMs) {
   const locale = stateLocale(state);
   if (event.type === 'metadata') {
@@ -1304,7 +1335,10 @@ export function createTerminalDashboard({
     dispose();
     if (!started || mode === 'json') return;
     // One stable final summary on the original screen; never erase its history.
-    write(output, `${view(mode === 'interactive')}\n`);
+    write(
+      output,
+      `${[view(mode === 'interactive'), ...notReportedLines(report, stateLocale(state))].join('\n')}\n`,
+    );
   }
   function dispose() {
     if (disposed) return;

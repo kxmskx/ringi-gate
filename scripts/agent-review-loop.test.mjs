@@ -585,6 +585,10 @@ ${task.markdown}
 Raport JSON: status, wykonane zmiany, uruchomione kontrole, elementy odłożone, krótkie podsumowanie, findingResponses${selectedTaskMode === 'analysis' ? ' oraz pełne fullAnalysis' : ''}.`;
 }
 
+// Added to the reviewer prompts after the copy was made.
+const referenceNotReportedRule = (defect) =>
+  `${defect} jest zawsze findingiem, także gdy jest subtelna i gdy ktoś inny mógłby jej nie zauważyć: nie pomijaj jej i nie przenoś do notReported. notReported jest na resztę tego, co widziałeś: zastany, niezwiązany problem albo podejrzenie, którego mimo próby nie umiesz potwierdzić. Podaj file, anchor, location, observation i reason, czyli dlaczego to nie jest finding. Wcześniejszy finding, który nadal obowiązuje, pozostaje findingiem. Listę czyta człowiek; nie zmienia ona verdictu. Pusta lista jest poprawna: nie wypełniaj jej na siłę.`;
+
 function legacyClaudePrompt({
   task,
   taskMode = 'implementation',
@@ -620,7 +624,7 @@ Po pełnym odczycie sprawdź zgodność hashy i oceń założenia, architekturę
 Zwróć wyłącznie wynik zgodny ze schematem. reviewConfirmation musi dokładnie odtworzyć poniższe ścieżki i SHA-256 oraz ustawić fullyRead=true dla zadania, manifestu, pełnego artefaktu i każdego wymaganego dokumentu. Brak pełnego odczytu oznacza, że nie wolno zwrócić wyniku:
 ${JSON.stringify(expectedConfirmation, null, 2)}
 
-Dla findingu użyj file=${JSON.stringify(LEGACY_ANALYSIS_FINDING_FILE)} oraz anchor równego dokładnej, pełnej linii semantycznego nagłówka Markdown z artefaktu, np. „## Model zagrożeń”; numer linii nie jest anchorem. Te same file, anchor i category oznaczają ten sam problem w kolejnych rundach. W location podaj rzeczywistą sekcję lub ścieżkę artefaktu z manifestu. Dwa różne problemy muszą różnić się category. Verdict jest oceną reviewera; runner niezależnie egzekwuje ZERO_FINDINGS. APPROVE stosuj wyłącznie przy pustej liście findings wszystkich poziomów BLOCKER/HIGH/MEDIUM/LOW. REQUEST_CHANGES stosuj przy każdym findingu. W checks wymień odczyt zadania, manifestu, pełnego artefaktu, zaufanych instrukcji, kontroli integralności i dokładnego zestawu dokumentów. confirmedNoChanges=true tylko jeśli niczego nie zmieniłeś.
+Dla findingu użyj file=${JSON.stringify(LEGACY_ANALYSIS_FINDING_FILE)} oraz anchor równego dokładnej, pełnej linii semantycznego nagłówka Markdown z artefaktu, np. „## Model zagrożeń”; numer linii nie jest anchorem. Te same file, anchor i category oznaczają ten sam problem w kolejnych rundach. W location podaj rzeczywistą sekcję lub ścieżkę artefaktu z manifestu. Dwa różne problemy muszą różnić się category. Verdict jest oceną reviewera; runner niezależnie egzekwuje ZERO_FINDINGS. APPROVE stosuj wyłącznie przy pustej liście findings wszystkich poziomów BLOCKER/HIGH/MEDIUM/LOW. REQUEST_CHANGES stosuj przy każdym findingu. ${referenceNotReportedRule('Wada analizy')} Dla wpisu notReported obowiązują te same zasady file i anchor co dla findingu. W checks wymień odczyt zadania, manifestu, pełnego artefaktu, zaufanych instrukcji, kontroli integralności i dokładnego zestawu dokumentów. confirmedNoChanges=true tylko jeśli niczego nie zmieniłeś.
 
 ORYGINALNE ZADANIE jest zapisane wyłącznie w ${originalTaskPath}; nie polegaj na skrócie w tym promptcie.`;
   }
@@ -643,7 +647,7 @@ ${correctionContext}
 
 ${task.quality?.docs ? `Klasa ${task.taskClass}: oceń kontrakt dokumentacji ze źródłami. Gates wymagane w tej rundzie: ${task.checks.join(', ')}. Nie wymagaj dodatkowych testów aplikacji ani pełnej gate poza jawnym zadaniem. W korekcie potwierdź poprzednie findings i dowody ich usunięcia.` : ''}
 
-Zwróć wyłącznie wynik zgodny ze schematem. Dla każdego findingu podaj severity, znormalizowaną ścieżkę repo file, stabilny symbol lub semantyczny anchor, precyzyjną techniczną category, miejsce diagnostyczne location, skutek i rekomendację. Nie używaj numeru linii jako anchoru. Te same file, anchor i category oznaczają ten sam problem mimo zmiany severity, tekstu lub linii; dwa różne problemy muszą różnić się category. Verdict jest oceną reviewera; runner niezależnie obliczy wynik według polityki zero findings. APPROVE stosuj wyłącznie przy pustej liście findings wszystkich poziomów BLOCKER/HIGH/MEDIUM/LOW. REQUEST_CHANGES stosuj przy każdym findingu niezależnie od severity. W checks podaj wykonane odczyty/kontrole, bez przedstawiania deklaracji wykonawcy jako wyniku runnera. confirmedNoChanges=true tylko jeśli niczego nie zmieniłeś.
+Zwróć wyłącznie wynik zgodny ze schematem. Dla każdego findingu podaj severity, znormalizowaną ścieżkę repo file, stabilny symbol lub semantyczny anchor, precyzyjną techniczną category, miejsce diagnostyczne location, skutek i rekomendację. Nie używaj numeru linii jako anchoru. Te same file, anchor i category oznaczają ten sam problem mimo zmiany severity, tekstu lub linii; dwa różne problemy muszą różnić się category. Verdict jest oceną reviewera; runner niezależnie obliczy wynik według polityki zero findings. APPROVE stosuj wyłącznie przy pustej liście findings wszystkich poziomów BLOCKER/HIGH/MEDIUM/LOW. REQUEST_CHANGES stosuj przy każdym findingu niezależnie od severity. ${referenceNotReportedRule('Wada, którą zmiana wprowadza, ujawnia albo czyni istotną,')} W checks podaj wykonane odczyty/kontrole, bez przedstawiania deklaracji wykonawcy jako wyniku runnera. confirmedNoChanges=true tylko jeśli niczego nie zmieniłeś.
 
 ORYGINALNE ZADANIE:
 ---
@@ -2786,6 +2790,7 @@ function approveAnalysisReview(snapshot, overrides = {}) {
       checks: [
         'Odczytano zadanie, manifest, pełny artefakt i wszystkie dokumenty.',
       ],
+      notReported: [],
       confirmedNoChanges: true,
       reviewConfirmation: fullyReadConfirmation(snapshot.expectedConfirmation),
       ...overrides,
@@ -2801,6 +2806,7 @@ function approveReview() {
       verdict: 'APPROVE',
       findings: [],
       checks: ['odczyt diffu'],
+      notReported: [],
       confirmedNoChanges: true,
     },
     stdout: '',
@@ -2825,6 +2831,7 @@ function requestChanges(round, overrides = {}) {
         },
       ],
       checks: ['odczyt diffu'],
+      notReported: [],
       confirmedNoChanges: true,
     },
     stdout: '',
@@ -4318,10 +4325,119 @@ test('a review that asks for changes without a finding is invalid', () => {
         verdict: 'REQUEST_CHANGES',
         findings: [],
         checks: [],
+        notReported: [],
         confirmedNoChanges: true,
       }),
     (error) => error.code === 'INVALID_AGENT_OUTPUT',
   );
+});
+
+test('notReported is required in both modes, and a wrong entry is invalid', () => {
+  const sha256 = 'a'.repeat(64);
+  const expectedConfirmation = {
+    task: { path: 'task.md', sha256 },
+    manifest: { path: 'manifest.json', sha256 },
+    artifact: { path: 'analysis.md', sha256 },
+    documents: [],
+  };
+  for (const [taskMode, file, anchor, more] of [
+    ['implementation', 'src/a.mjs', 'load', {}],
+    [
+      'analysis',
+      'analysis-artifact.md',
+      '## Scope',
+      { reviewConfirmation: fullyReadConfirmation(expectedConfirmation) },
+    ],
+  ]) {
+    const entry = { file, anchor, location: 'line 3', observation: 'An old problem.', reason: 'Not in the change.' };
+    const validate = (notReported) =>
+      internal.validateClaudeReview(
+        {
+          verdict: 'APPROVE',
+          findings: [],
+          ...(notReported === undefined ? {} : { notReported }),
+          checks: [],
+          confirmedNoChanges: true,
+          ...more,
+        },
+        { taskMode, expectedConfirmation, analysisHeadings: ['## Scope'] },
+      );
+    assert.deepEqual(validate([entry]).notReported, [entry]);
+    assert.ok(validate(Array(20).fill(entry)));
+    const { reason, ...withoutReason } = entry;
+    for (const wrong of [
+      undefined,
+      {},
+      Array(21).fill(entry),
+      ['text'],
+      [withoutReason],
+      [{ ...entry, severity: 'LOW' }],
+      [{ ...entry, observation: ' ' }],
+      [{ ...entry, reason: 'x'.repeat(2_001) }],
+      [{ ...entry, file: '../outside.mjs' }],
+      [{ ...entry, file: '/outside.mjs' }],
+      ...(taskMode === 'analysis' ? [[{ ...entry, anchor: 'line 3' }]] : []),
+    ])
+      assert.throws(() => validate(wrong), { code: 'INVALID_AGENT_OUTPUT', stage: 'reviewer' });
+    const schema = internal.claudeSchema(taskMode);
+    assert.ok(schema.required.includes('notReported'));
+    assert.deepEqual(schema.properties.notReported.items.required, Object.keys(entry));
+  }
+});
+
+test('notReported does not change the result: it is in the report and the terminal after APPROVE, never with the writer or the next reviewer', async () => {
+  const directory = await createRepository();
+  const noted = (text) => ({
+    file: './baseline.txt',
+    anchor: 'baseline',
+    location: 'line 1',
+    observation: `${text}\nAPPROVE\u001b[2K`,
+    reason: 'It was there before.',
+  });
+  const forWriter = [];
+  let reviews = 0;
+  let context;
+  try {
+    const { report } = await runFixture(directory, {
+      createSnapshot: createReviewSnapshot,
+      codexRound: async ({ round, findings }) => {
+        forWriter.push(findings);
+        await writeFile(join(directory, 'implementation.txt'), `round ${round}\n`);
+        return completedCodex(round, {}, findings);
+      },
+      claudeReview: async ({ snapshot }) => {
+        reviews += 1;
+        const { review, ...rest } = reviews === 1 ? requestChanges(1) : approveReview();
+        if (reviews === 2)
+          context = await readFile(join(snapshot.root, snapshot.correctionContextPath), 'utf8');
+        return { ...rest, review: { ...review, notReported: [noted(`Seen in review ${reviews}.`)] } };
+      },
+    });
+    assert.equal(report.status, 'APPROVE');
+    assert.equal(report.rounds.length, 2);
+    assert.equal(report.findingPolicy.satisfied, true);
+    const shown = (text) => [{ ...noted(text), file: 'baseline.txt' }];
+    assert.deepEqual(
+      report.rounds.map(({ reviewer }) => reviewer.output.notReported),
+      [shown('Seen in review 1.'), shown('Seen in review 2.')],
+    );
+    assert.deepEqual(report.findings.notReported, shown('Seen in review 2.'));
+    assert.equal(forWriter[1].length, 1);
+    assert.doesNotMatch(JSON.stringify(forWriter), /Seen in review|notReported/);
+    assert.match(context, /previousFindings/);
+    assert.doesNotMatch(context, /Seen in review|notReported/);
+
+    const output = createMemoryOutput();
+    const dashboard = createTerminalDashboard({ profile: TEST_PROFILE, output, taskPath: 'task.md', environment: {} });
+    dashboard.start();
+    dashboard.finish(report, report.reportPath);
+    assert.match(
+      output.value(),
+      /✓ APPROVE[\s\S]*findings: 1\..*\n {2}1\. baseline\.txt \(line 1\): Seen in review 2\. APPROVE .*It was there before\.\n$/,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('analysis requires a verdict consistent with the findings list', () => {
@@ -4336,6 +4452,7 @@ test('analysis requires a verdict consistent with the findings list', () => {
     verdict: 'APPROVE',
     findings: [],
     checks: [],
+    notReported: [],
     confirmedNoChanges: true,
     reviewConfirmation: fullyReadConfirmation(expectedConfirmation),
   };
@@ -5371,6 +5488,7 @@ test('invalid JSON and a finding without stable fields are rejected', () => {
               },
             ],
             checks: [],
+            notReported: [],
             confirmedNoChanges: true,
           },
         }),
@@ -6062,6 +6180,7 @@ for (const severity of ['LOW', 'MEDIUM']) {
               verdict: 'REQUEST_CHANGES',
               findings: [finding],
               checks: ['odczyt diffu'],
+              notReported: [],
               confirmedNoChanges: true,
             },
             stdout: '',
@@ -6116,6 +6235,7 @@ test('mixed B/H/M/L findings go together into one response round', async () => {
             verdict: 'REQUEST_CHANGES',
             findings,
             checks: ['odczyt diffu'],
+            notReported: [],
             confirmedNoChanges: true,
           },
           stdout: '',
@@ -6170,6 +6290,7 @@ test('a missing response in a correction stops the workflow before further gates
               verdict: 'REQUEST_CHANGES',
               findings,
               checks: [],
+              notReported: [],
               confirmedNoChanges: true,
             },
             stdout: '',
@@ -6249,6 +6370,7 @@ test('STOPPED report distinguishes closed, rejected and unresolved findings', as
                 verdict: 'REQUEST_CHANGES',
                 findings: [findingA, findingB, findingC, note],
                 checks: [],
+                notReported: [],
                 confirmedNoChanges: true,
               },
               stdout: '',
@@ -6267,6 +6389,7 @@ test('STOPPED report distinguishes closed, rejected and unresolved findings', as
                 },
               ],
               checks: [],
+              notReported: [],
               confirmedNoChanges: true,
             },
             stdout: '',
@@ -6320,7 +6443,9 @@ test('report classifies a finding only by its latest response', () => {
       latest: [],
       pending: [],
     });
-    const categorizedIds = Object.values(report)
+    const { notReported, ...categories } = report;
+    assert.equal(notReported, null);
+    const categorizedIds = Object.values(categories)
       .flat()
       .map(({ findingId }) => findingId);
     assert.deepEqual(categorizedIds, [finding.findingId]);
@@ -13507,7 +13632,12 @@ test('the three finding categories share one contract with response null', () =>
     latest: [findings[2], findings[3]],
     pending: [],
   });
-  for (const category of Object.values(report)) {
+  assert.equal(report.notReported, null);
+  for (const category of [
+    report.unresolved,
+    report.closedAfterConfirmed,
+    report.rejectedByImplementer,
+  ]) {
     for (const entry of category) {
       assert.deepEqual(Object.keys(entry), [
         'findingId',
@@ -18533,6 +18663,7 @@ test('agent roles report: schemaVersion, stage values and existing fields unchan
       'closedAfterConfirmed',
       'rejectedByImplementer',
       'unresolved',
+      'notReported',
     ]);
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -24735,8 +24866,9 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // directories: repo.linkParent; npm projects: profile.checkProgram,
   // writer.npmConfig, guard.npmBlocked, 7 deps.npm* and 13 npm.* keys; the
   // pnpm gates: 5 pnpm.* keys; the regression proof: stage.regressionProof
-  // and 12 proof.* keys.
-  assert.equal(keys.length, 434);
+  // and 12 proof.* keys; notReported: label.reviewerNotReported,
+  // reviewer.invalidNotReported and 3 dashboard.notReported* keys.
+  assert.equal(keys.length, 439);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
     assert.doesNotMatch(enMessages[key], POLISH_WORDS, key);
@@ -24945,12 +25077,12 @@ const PL_PROMPT_SHA256 = deepFreeze({
   'writer: analysis, runda 2': '6da0b0b0d04e64f854c5e6d48930483c779bdb3c7c19f3de9f8cfad956cd7fb7',
   'writer: docs-contract, runda 1': 'b5edc75e69a0d950eef3491a5ab172e2edd899dfa5ec405b0238373dddfb5f52',
   'writer: docs-minor, runda 1': 'c40a9af232cb5671562f70cb31cea1f025ca085190c41b1454fb4e5b509f4790',
-  'reviewer: implementation, pierwsze review': '1123ac0239b12eb67075dc9b20c83a01e82089681fc14890fe1240fe6ea62531',
-  'reviewer: implementation, kolejne review': 'dc60e754e1596fbf71917667ef93f84d500c25c0db60c286fa6ed6b55f84eb9c',
-  'reviewer: docs-contract, kolejne review': '03180169b81214c2b26de8a3bf56bf79c496b65406d83f238cc8cdadd3b4dd23',
-  'reviewer: docs-minor, pierwsze review': '1125692eb35e124da12484866fe99dbe3d0ba8241f9f341fe594bce6332f6b24',
-  'reviewer: analysis, pierwsze review': '896a759a5ce4fbac47a4557edbe5f4c687897b9164c74bdfe3ac52e12457b41f',
-  'reviewer: analysis, kolejne review': '3deba0babe545f474f8062a6687d862e0dd4d557d35d56b964e052b39b54bc01',
+  'reviewer: implementation, pierwsze review': '42322a8f90ad38ca957ce818cfa48ab96fadf596cb7e4488153083f0c5d0753d',
+  'reviewer: implementation, kolejne review': '4d25884724af308f752b49baea20dda63abab1b5e4a6794ea8125be5250606e6',
+  'reviewer: docs-contract, kolejne review': 'e0380730a7a42e50e140953ad5202e26511041bdd15193a02a4062e6a4e77083',
+  'reviewer: docs-minor, pierwsze review': 'e185d75b7489979d9cd67763ba8cc96ad9ed9aa135ef3160886a62525121524a',
+  'reviewer: analysis, pierwsze review': 'bb58e0b2047149e4c5adfa41643ee14bcbe7790453f4d056b4e4c45625ddcfb0',
+  'reviewer: analysis, kolejne review': '386f5cd55863840ed4e3651b57660fcf248c781f2283695a87a8a5aa8bcb64b9',
 });
 
 test('pl prompts: the full writer and reviewer prompt text is byte-identical to the legacy core (SHA-256 and legacy copy)', async () => {
@@ -24999,12 +25131,12 @@ const EN_PROMPT_SHA256 = deepFreeze({
   'writer: analysis, runda 2': '2c2bd98823204990c937632ed704edc20500e005d76e26999661664e39857ec2',
   'writer: docs-contract, runda 1': '03642fdec4afa47f31d3c2a560ab3acf0a144eeee4f256b8247f4a725fecdaa0',
   'writer: docs-minor, runda 1': '9d57fe73bd2648b0fbf8c7c8bf1d45c918081817513a4f8b3793d9f7d758b7d4',
-  'reviewer: implementation, pierwsze review': 'b8f8129b047cacd9d4b7a3ddb916b0c06fe05b81e3d90b30ee0f1d5ffc1041d7',
-  'reviewer: implementation, kolejne review': 'afddda6751465cf7588836097931de4a382b830fdb062cb467d1f9d5bbde7f2e',
-  'reviewer: docs-contract, kolejne review': '122c7bea7e9481480da87638ee1dd8a379d063246cc64c7460cc3d170617cc84',
-  'reviewer: docs-minor, pierwsze review': 'eac502be1fdb19698ad0c5e8f63501cc62d75a9b41d7431a1e005c6f5e0ffe57',
-  'reviewer: analysis, pierwsze review': 'dea1eb55d1d183d9d3cece5751937313eeab629531ba365e8afc6f557c119c68',
-  'reviewer: analysis, kolejne review': '354204bd6d96a49c6e4844d88d50daebcdf751041015f2bcf0b19ec3b4111dca',
+  'reviewer: implementation, pierwsze review': '43cc187d9343db04e08927dc072834501861727adec4bfd3caced9438fc3e7ef',
+  'reviewer: implementation, kolejne review': '4a74a9222dc2dfbd54afb28815deae9a36803325f78da34c0801e388d7652638',
+  'reviewer: docs-contract, kolejne review': '8289803ee20543decf3d7a474c65e54f45dfe93fdfc261ead20f0e6e78e4d242',
+  'reviewer: docs-minor, pierwsze review': '3293da1b736edd87907ff4d05f11fd6f36da7f4b03edf9fe327d874719e4ade2',
+  'reviewer: analysis, pierwsze review': '4ddb3f810b55ba1efa57db49295d488a49f1989d5f995f8ae1e7a3c645a8c147',
+  'reviewer: analysis, kolejne review': 'dc2da80a2380e376d823eb3824b9627854a9443b8b90e6554bfbfa704dc81f61',
 });
 const EN_PROMPT_MARKDOWN = '# Task\n\nTASK MARKDOWN\n';
 // Provider, model and product names and source project context that en
@@ -28836,8 +28968,8 @@ test('review lanes: without reviewLanes the single reviewer, its report and its 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 // The prompt of a lane without paths before context packages existed.
 const PINNED_LANE_PROMPT_SHA256 = Object.freeze({
-  en: '6d99dc4ab0a6373c9065fab982e13b2f47922276120c8bc68bb5796cef53e948',
-  pl: '7419bd4702369c20762ddf13923832e31f40a22a5c0bc009e142fd5ccb32d34a',
+  en: '57a9e0524bd553c216c72ecfbdd76034cdd7d780f7f83187f9990d594d2b707a',
+  pl: 'c55c546db8747ec1736e61a46c3c64dc936ce8446ffb884a6e993cae6eb05aea',
 });
 const PACKAGE_PROMPT_OPTIONS = Object.freeze({
   task: { path: 'task.md', markdown: '# Task\n\nFix the parser.\n' },

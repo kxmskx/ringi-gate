@@ -165,7 +165,10 @@ gate that modified a checked file (tracked or untracked, non-ignored files
 outside build and cache directories; see [SECURITY.md](SECURITY.md)). The run
 ends with a stable code in a JSON report instead of a guess or an automatic
 repair. Any review finding sends the work back to the implementer; after 3 rounds,
-a disputed finding or a question for a human, the run stops.
+a disputed finding or a question for a human, the run stops. The reviewer also
+lists what it saw and did not report as a finding; you see that list after
+`APPROVE` too, and it changes no result (see
+[docs/architecture.md](docs/architecture.md#what-the-reviewer-did-not-report)).
 
 | Ringi does | Ringi does not |
 | --- | --- |

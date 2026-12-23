@@ -102,7 +102,7 @@ function run(program, args, cwd, env) {
 // A workspace where the test of packages/api covers packages/core, with an
 // uncommitted change in packages/core. temporary is the TMPDIR of ringi.
 // reviewer: the body of a stand-in claude, which has the prompt, the reviewed
-// source, the effort, the number of earlier calls and answer(findings).
+// source, the effort, the number of earlier calls and answer(findings, notReported).
 async function createWorkspace({ reviewer } = {}) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'ringi-sabotage-')));
   const project = join(base, 'project');
@@ -193,10 +193,11 @@ const source = readFileSync('packages/core/index.mjs', 'utf8');
 const log = ${JSON.stringify(reviews)};
 const calls = readFileSync(log, 'utf8').split('\\n').length - 1;
 appendFileSync(log, JSON.stringify({ prompt, cwd: process.cwd(), source, effort }) + '\\n');
-const answer = (findings) => console.log(JSON.stringify({ type: 'result', is_error: false, total_cost_usd: 0.25,
+const answer = (findings, notReported = []) => console.log(JSON.stringify({ type: 'result', is_error: false, total_cost_usd: 0.25,
   usage: { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 50 },
-  structured_output: { verdict: findings.length ? 'REQUEST_CHANGES' : 'APPROVE', findings, checks: ['read the diff'], confirmedNoChanges: true } }));
+  structured_output: { verdict: findings.length ? 'REQUEST_CHANGES' : 'APPROVE', findings, notReported, checks: ['read the diff'], confirmedNoChanges: true } }));
 const finding = { severity: 'HIGH', file: 'packages/core/index.mjs', anchor: 'vip', category: 'wrong-boundary', location: 'line 7', impact: 'A total of exactly 1000 is refused.', recommendation: 'Compare with >=.' };
+const entry = { file: finding.file, anchor: 'vip', location: 'line 7', observation: 'Exactly 1000 may be refused.', reason: 'Not confirmed.' };
 ${reviewer}
 `,
     );
@@ -328,7 +329,7 @@ test('ringi sabotage --review: the reviewer finds one bug that survived and miss
       ],
     );
     assert.deepEqual(report.review, {
-      found: 1, missed: 1, unclear: 0,
+      found: 1, noticed: 0, missed: 1, unclear: 0,
       calls: 3, callsWithCost: 3, costUsd: 0.75, inputTokens: 3330, outputTokens: 150,
     });
     assert.deepEqual(await contents(project), before);
@@ -344,8 +345,26 @@ test('ringi sabotage --review: the reviewer finds one bug that survived and miss
   }
 });
 
-test('ringi sabotage --review: a finding that is there without the bug is unclear; a reviewer that fails stops the measurement', async () => {
+test('ringi sabotage --review: a bug only in notReported is noticed, never found; a finding or an entry that is there without the bug is unclear; a reviewer that fails stops the measurement', async () => {
   for (const [reviewer, check] of [
+    [
+      "answer([], source.includes('total > 1000') ? [entry] : []);",
+      ({ status, stderr }, report) => {
+        assert.equal(status, 0, stderr);
+        const { found, noticed, missed, unclear } = report.review;
+        assert.deepEqual([found, noticed, missed, unclear], [0, 1, 1, 0]);
+        const { review, finding, notReported } = report.mutations[2];
+        assert.deepEqual([review, finding, notReported.reason], ['noticed', undefined, 'Not confirmed.']);
+      },
+    ],
+    [
+      'answer([], [entry]);',
+      ({ status, stderr }, report) => {
+        assert.equal(status, 0, stderr);
+        const { found, noticed, missed, unclear } = report.review;
+        assert.deepEqual([found, noticed, missed, unclear], [0, 0, 1, 1]);
+      },
+    ],
     [
       'answer([finding]);',
       ({ status, stderr }, report) => {
@@ -401,12 +420,12 @@ answer(effort === 'medium' || planted ? [finding] : []);`,
       report.reviewProfiles.map(({ durationMs, ...entry }) => (assert.ok(durationMs > 0), entry)),
       [
         {
-          profile: 'economy', result: 'completed', found: 0, missed: 1, unclear: 1, unchangedFindings: 1,
+          profile: 'economy', result: 'completed', found: 0, noticed: 0, missed: 1, unclear: 1, unchangedFindings: 1,
           answeredBy: [{ model: 'claude-opus-5', effort: 'medium', fallback: false, answers: 3 }],
           calls: 3, callsWithCost: 3, ...usage,
         },
         {
-          profile: 'critical', result: 'completed', found: 1, missed: 1, unclear: 0, unchangedFindings: 0,
+          profile: 'critical', result: 'completed', found: 1, noticed: 0, missed: 1, unclear: 0, unchangedFindings: 0,
           answeredBy: [{ ...high, answers: 2 }, { ...xhigh, answers: 1 }],
           calls: 4, callsWithCost: 3, ...usage,
         },
@@ -434,8 +453,8 @@ answer(effort === 'medium' || planted ? [finding] : []);`,
 
     const { status, stdout } = terminal('--review', '--review-profiles', 'economy,critical');
     assert.equal(status, 0);
-    assert.match(stdout, /^ {2}economy +0 of 2 +1 +1 +1 .* 3 +0\.75 USD +3,330 in, 150 out$/m);
-    assert.match(stdout, /^ {2}critical +1 of 2 +1 +0 +0 .* 4 +0\.75 USD \(reported for 3 of them\) /m);
+    assert.match(stdout, /^ {2}economy +0 of 2 +0 +1 +1 +1 .* 3 +0\.75 USD +3,330 in, 150 out$/m);
+    assert.match(stdout, /^ {2}critical +1 of 2 +0 +1 +0 +0 .* 4 +0\.75 USD \(reported for 3 of them\) /m);
     assert.match(stdout, /critical: found \(answered by the fallback claude-opus-5 xhigh\), HIGH: /);
     assert.doesNotMatch(stdout, /\bbest\b|false alarm/i);
     assert.deepEqual(await contents(project), before);
@@ -458,7 +477,7 @@ answer(planted ? [finding] : []);`,
     assert.equal(report.status, 'INCOMPLETE');
     const [economy, standard] = report.reviewProfiles;
     assert.deepEqual([economy.result, economy.code, economy.calls], ['no result', 'REVIEWER_PROCESS_FAILED', 3]);
-    for (const field of ['found', 'missed', 'unclear', 'unchangedFindings'])
+    for (const field of ['found', 'noticed', 'missed', 'unclear', 'unchangedFindings'])
       assert.equal(Object.hasOwn(economy, field), false, field);
     assert.deepEqual([standard.result, standard.found, standard.missed], ['completed', 1, 1]);
     assert.deepEqual(

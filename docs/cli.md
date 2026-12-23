@@ -299,6 +299,10 @@ nothing staged.
   run with `HUMAN_DECISION_REQUIRED` (stage `reviewer`); there is no
   correction round, and the findings with their `findingId` and severity
   are in `findings` and `findingPolicy` of the report.
+- What the reviewer saw but did not report as a finding is shown after the
+  summary, also after `APPROVE`, and is in `findings.notReported`. It does not
+  change the result (see
+  [architecture.md](architecture.md#what-the-reviewer-did-not-report)).
 
 Stops before the gates: no uncommitted change other than the task file is
 `INVALID_TASK`; a task class that skips the independent review (for example

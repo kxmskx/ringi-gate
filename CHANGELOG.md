@@ -5,6 +5,26 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## Unreleased
+
+- The reviewer says what it saw and did not report: its answer has the new
+  required list `notReported` (at most 20 entries, each with a reason). It is
+  for an old, unrelated problem or a suspicion that it could not confirm; a
+  defect of the change stays a finding, as the prompt now says. The list changes
+  neither the verdict nor the rounds nor a STOP code, and neither the writer nor
+  a later reviewer gets it. You see it after `APPROVE` too: in the report
+  (`findings.notReported`, `rounds[].reviewer.output.notReported`), at the end
+  of the terminal output and in the message of the hooks. `ringi ci review`
+  gives only the number. The list depends on the honesty of the model: an empty
+  one does not mean that the reviewer saw nothing. See
+  [docs/architecture.md](docs/architecture.md#what-the-reviewer-did-not-report).
+- An answer of the reviewer without `notReported` is invalid
+  (`INVALID_AGENT_OUTPUT`). The built-in provider gets the new schema by itself.
+  A provider module of your own passes `outputSchema` on as before; one that
+  builds the review itself must add the field.
+- `ringi sabotage --review`: the new outcome `noticed` for a bug that the
+  reviewer listed only in `notReported`. It does not count as found.
+
 ## 2.4.0 — 2026-12-23
 
 - `ringi sabotage --review --review-profiles <a,b,...>`: 2 to 4 review profiles

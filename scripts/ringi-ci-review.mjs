@@ -402,6 +402,9 @@ function findingCount(report) {
     : null;
 }
 
+// How many entries the reviewer listed in notReported, or null without a review.
+const notReportedCount = (report) => report?.findings?.notReported?.length ?? null;
+
 // The job summary: verdict, findings, time, attempts and cost. No diff, no
 // finding text, no secret.
 export function reviewSummary(result) {
@@ -415,6 +418,7 @@ export function reviewSummary(result) {
     `| Pull request | #${result.pullRequest ?? '?'} |`,
     `| Lane, review profile | ${result.lane ?? '-'}, ${result.reviewProfile ?? '-'} |`,
     `| Open findings | ${result.findings ?? '-'} |`,
+    `| Seen, not reported as findings | ${result.notReported ?? '-'} |`,
     `| Time | ${minutes} min (limit ${measurement.timeoutMinutes ?? '-'} min) |`,
     `| Job attempt in this run | ${measurement.runAttempt} of ${measurement.maxAttempts ?? '-'} |`,
     `| Review attempts | ${measurement.reviewAttempts ?? '-'} |`,
@@ -501,6 +505,7 @@ export async function runCiReview({
     reviewProfile: plan.reviewProfile ?? null,
     runId: typeof report?.runId === 'string' ? report.runId : null,
     findings: findingCount(report),
+    notReported: notReportedCount(report),
     measurement: {
       durationMs: Math.round(monotonicNow() - started),
       runAttempt: attempt,

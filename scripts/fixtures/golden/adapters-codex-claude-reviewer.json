@@ -126,12 +126,12 @@
           "--output-format",
           "json",
           "--json-schema",
-          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (992 znaków)"
+          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (1476 znaków)"
         ]
       },
       "subtrees": {
         "outputs": {
-          "sha256": "56c49edb28bc00043531cb266393949f63bde9d5d7503d93a336e3b07aeda2d0"
+          "sha256": "7f90ce7a625e1449e20a65da2ce381308c898b55c95422e19018ddc4dccd8bbf"
         }
       }
     },
@@ -165,11 +165,12 @@
               "checks": [
                 "odczyt diffu"
               ],
+              "notReported": [],
               "confirmedNoChanges": true
             }
           },
           {
-            "text": "{\"verdict\":\"APPROVE\",\"findings\":[],\"checks\":[\"odczyt diffu\"],\"confirmedNoChanges\":true}"
+            "text": "{\"verdict\":\"APPROVE\",\"findings\":[],\"checks\":[\"odczyt diffu\"],\"notReported\":[],\"confirmedNoChanges\":true}"
           },
           {
             "value": {
@@ -178,6 +179,7 @@
               "checks": [
                 "odczyt diffu"
               ],
+              "notReported": [],
               "confirmedNoChanges": true
             }
           },
@@ -546,16 +548,16 @@
           "--output-format",
           "json",
           "--json-schema",
-          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (992 znaków)"
+          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (1476 znaków)"
         ],
         "cwd": "<repo>"
       },
       "subtrees": {
         "call": {
-          "sha256": "1337382b287bb9940896f91ff00803e3eb32ccbd06ce1b43732636872275eae6"
+          "sha256": "35db01e663ae8ac7691d4fd289b9f26f56f8561294ef6c56258e7775b65c5df4"
         },
         "outcome": {
-          "sha256": "ae4612615c3e50776ab4e7518ea6866e7057f2e40299e01f3095121be699d080"
+          "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"
         }
       }
     },
@@ -580,16 +582,16 @@
           "--output-format",
           "json",
           "--json-schema",
-          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (992 znaków)"
+          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (1476 znaków)"
         ],
         "cwd": "<repo>"
       },
       "subtrees": {
         "call": {
-          "sha256": "1337382b287bb9940896f91ff00803e3eb32ccbd06ce1b43732636872275eae6"
+          "sha256": "35db01e663ae8ac7691d4fd289b9f26f56f8561294ef6c56258e7775b65c5df4"
         },
         "outcome": {
-          "sha256": "ae4612615c3e50776ab4e7518ea6866e7057f2e40299e01f3095121be699d080"
+          "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"
         }
       }
     },
@@ -614,16 +616,16 @@
           "--output-format",
           "json",
           "--json-schema",
-          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (992 znaków)"
+          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (1476 znaków)"
         ],
         "cwd": "<repo>"
       },
       "subtrees": {
         "call": {
-          "sha256": "d0a6300ef7b682e0561d022dbd12796f1d1004232f148e8b89a36dc55346a1a7"
+          "sha256": "5a0259c07514cc9e40c3dab1d9094f82351de45c6271d872dcdc205c26d21fe4"
         },
         "outcome": {
-          "sha256": "ae4612615c3e50776ab4e7518ea6866e7057f2e40299e01f3095121be699d080"
+          "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"
         }
       }
     },
@@ -648,16 +650,16 @@
           "--output-format",
           "json",
           "--json-schema",
-          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (992 znaków)"
+          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (1476 znaków)"
         ],
         "cwd": "<repo>"
       },
       "subtrees": {
         "call": {
-          "sha256": "d0a6300ef7b682e0561d022dbd12796f1d1004232f148e8b89a36dc55346a1a7"
+          "sha256": "5a0259c07514cc9e40c3dab1d9094f82351de45c6271d872dcdc205c26d21fe4"
         },
         "outcome": {
-          "sha256": "ae4612615c3e50776ab4e7518ea6866e7057f2e40299e01f3095121be699d080"
+          "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"
         }
       }
     },
@@ -682,16 +684,16 @@
           "--output-format",
           "json",
           "--json-schema",
-          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (992 znaków)"
+          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (1476 znaków)"
         ],
         "cwd": "<repo>"
       },
       "subtrees": {
         "call": {
-          "sha256": "93cb40dc6f92ad39077a293c47780fbc6cee8d45982555ca77791ece2686f355"
+          "sha256": "e1f7dd5ed06787475f93c2929d5f4557d325e03b68f701ce2912e46441641239"
         },
         "outcome": {
-          "sha256": "ae4612615c3e50776ab4e7518ea6866e7057f2e40299e01f3095121be699d080"
+          "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"
         }
       }
     },
@@ -716,16 +718,16 @@
           "--output-format",
           "json",
           "--json-schema",
-          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (992 znaków)"
+          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (1476 znaków)"
         ],
         "cwd": "<repo>"
       },
       "subtrees": {
         "call": {
-          "sha256": "9e15e10247a7621b0d9dcda940f0c86a206c1300aafe92d35672faefcadb7246"
+          "sha256": "a56dc17ff54dc13900cd9d885d29c812072459297be9e9c8d8669358824604cb"
         },
         "outcome": {
-          "sha256": "ae4612615c3e50776ab4e7518ea6866e7057f2e40299e01f3095121be699d080"
+          "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"
         }
       }
     }

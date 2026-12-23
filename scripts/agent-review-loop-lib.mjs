@@ -5577,9 +5577,28 @@ function readConfirmationSchema() {
   };
 }
 
+// What the reviewer saw and did not report as a finding, with its reason. For
+// a person only: it never changes the verdict, the rounds or a stop code, and
+// neither the writer nor a later reviewer gets it.
+const MAX_NOT_REPORTED = 20;
+const NOT_REPORTED_FIELDS = Object.freeze([
+  'file',
+  'anchor',
+  'location',
+  'observation',
+  'reason',
+]);
+
 function claudeSchema(taskMode = DEFAULT_TASK_MODE) {
   const selectedTaskMode = resolveTaskMode(taskMode);
-  const required = ['verdict', 'findings', 'checks', 'confirmedNoChanges'];
+  const required = [
+    'verdict',
+    'findings',
+    'notReported',
+    'checks',
+    'confirmedNoChanges',
+  ];
+  const text = (maxLength) => ({ type: 'string', minLength: 1, maxLength });
   const properties = {
     verdict: { type: 'string', enum: ['APPROVE', 'REQUEST_CHANGES'] },
     findings: {
@@ -5619,6 +5638,22 @@ function claudeSchema(taskMode = DEFAULT_TASK_MODE) {
             minLength: 1,
             maxLength: 2_000,
           },
+        },
+      },
+    },
+    notReported: {
+      type: 'array',
+      maxItems: MAX_NOT_REPORTED,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: NOT_REPORTED_FIELDS,
+        properties: {
+          file: text(500),
+          anchor: text(500),
+          location: text(500),
+          observation: text(2_000),
+          reason: text(2_000),
         },
       },
     },
@@ -6143,6 +6178,7 @@ function validateClaudeReview(
     [
       'verdict',
       'findings',
+      'notReported',
       'checks',
       'confirmedNoChanges',
       ...(selectedTaskMode === 'analysis' ? ['reviewConfirmation'] : []),
@@ -6153,9 +6189,11 @@ function validateClaudeReview(
   if (
     !['APPROVE', 'REQUEST_CHANGES'].includes(value.verdict) ||
     !Array.isArray(value.findings) ||
+    !Array.isArray(value.notReported) ||
     !Array.isArray(value.checks) ||
     value.confirmedNoChanges !== true ||
     value.findings.length > 50 ||
+    value.notReported.length > MAX_NOT_REPORTED ||
     value.checks.length > 30 ||
     value.checks.some(
       (check) =>
@@ -6261,7 +6299,43 @@ function validateClaudeReview(
       );
     }
   }
+  for (const entry of value.notReported) {
+    if (isPlainObject(entry))
+      assertExactObjectKeys(
+        entry,
+        NOT_REPORTED_FIELDS,
+        msg('label.reviewerNotReported'),
+        'reviewer',
+      );
+    if (
+      !isPlainObject(entry) ||
+      !NOT_REPORTED_FIELDS.every((field) =>
+        isNonEmptyString(
+          entry[field],
+          ['observation', 'reason'].includes(field) ? 2_000 : 500,
+        ),
+      ) ||
+      (selectedTaskMode === 'analysis' &&
+        (entry.file !== ANALYSIS_FINDING_FILE ||
+          !analysisHeadingSet.has(entry.anchor)))
+    )
+      throw new AgentWorkflowError(msg('reviewer.invalidNotReported'), {
+        code: 'INVALID_AGENT_OUTPUT',
+        stage: 'reviewer',
+      });
+    normalizeFindingPath(entry.file);
+  }
   return value;
+}
+
+// The notReported entries of a valid review for the report, with the paths
+// as in findings and, with review lanes, the id of the lane.
+function notReportedEntries(review, lane) {
+  return review.notReported.map((entry) => ({
+    ...entry,
+    file: normalizeFindingPath(entry.file),
+    ...(lane === undefined ? {} : { lane }),
+  }));
 }
 
 // JSON text of a value, or '' when it has none (undefined, a function) or
@@ -10475,7 +10549,14 @@ function latestResponseByFindingId(responses) {
   return values;
 }
 
-function buildFindingReport({ history, responses, latest, pending }) {
+// notReported: that of the last review of this run, null before the first one.
+function buildFindingReport({
+  history,
+  responses,
+  latest,
+  pending,
+  notReported = null,
+}) {
   const unresolvedById = new Map(
     [...pending, ...latest]
       .filter(({ severity }) => UNRESOLVED_FINDING_SEVERITIES.has(severity))
@@ -10517,6 +10598,7 @@ function buildFindingReport({ history, responses, latest, pending }) {
     closedAfterConfirmed,
     rejectedByImplementer,
     unresolved,
+    notReported,
   };
 }
 
@@ -12042,6 +12124,7 @@ async function runWorkflow(options) {
   const roundLimit = reviewOnly ? 1 : maxRounds;
   let pendingFindings = [];
   let latestFindings = [];
+  let latestNotReported = null;
   const runId = createRunId(now(), randomId);
   const startedAt = now().toISOString();
   const workflowStartedAt = monotonicNow();
@@ -13295,6 +13378,9 @@ async function runWorkflow(options) {
             ? 'APPROVE'
             : 'REQUEST_CHANGES',
           findings: [],
+          notReported: lanes.flatMap(({ lane, review }) =>
+            notReportedEntries(review, lane.id),
+          ),
           checks: lanes.flatMap(({ lane, review }) =>
             review.checks.map((check) => `${lane.id}: ${check}`),
           ),
@@ -14285,8 +14371,12 @@ async function runWorkflow(options) {
       claudeResult.review = {
         ...validatedClaudeReview,
         findings: reviewedFindings,
+        ...(laneStage
+          ? {}
+          : { notReported: notReportedEntries(validatedClaudeReview) }),
       };
       latestFindings = reviewedFindings;
+      latestNotReported = claudeResult.review.notReported;
       for (const finding of reviewedFindings) {
         findingHistory.set(finding.findingId, finding);
       }
@@ -14439,6 +14529,7 @@ async function runWorkflow(options) {
             responses: responseHistory,
             latest: latestFindings,
             pending: pendingFindings,
+            notReported: latestNotReported,
           }),
           publicationApproved: false,
           reportPath,
@@ -14540,6 +14631,7 @@ async function runWorkflow(options) {
             responses: responseHistory,
             latest: latestFindings,
             pending: pendingFindings,
+            notReported: latestNotReported,
           })),
       ...roleAudits(reviewAudit(reportReviewProfile())),
       publicationApproved: false,
@@ -14748,6 +14840,7 @@ async function runWorkflow(options) {
                   responses: responseHistory,
                   latest: latestFindings,
                   pending: pendingFindings,
+                  notReported: latestNotReported,
                 })),
             ...roleAudits(reviewAudit(reportReviewProfile())),
             publicationApproved: false,

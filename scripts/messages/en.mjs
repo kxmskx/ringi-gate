@@ -303,6 +303,7 @@ export default Object.freeze({
   'label.reviewerResult': 'Reviewer result',
   'label.reviewerOutput': 'Reviewer output',
   'label.reviewerFinding': 'Reviewer finding',
+  'label.reviewerNotReported': 'Reviewer notReported entry',
   'label.confirmation': 'Confirmation of {label}',
   'label.analysisConfirmation': 'Analysis review confirmation',
   'label.readTask': 'the original task',
@@ -354,6 +355,7 @@ export default Object.freeze({
   'reviewer.invalidResult': 'The reviewer returned an invalid structured result.',
   'reviewer.verdictConflict': 'The verdict of the reviewer contradicts its list of findings.',
   'reviewer.invalidFinding': 'The reviewer returned an invalid finding.',
+  'reviewer.invalidNotReported': 'The reviewer returned an invalid notReported entry.',
   'reviewer.findingOutside': 'The reviewer returned a finding with a path outside the repository.',
   'reviewer.analysisFindingTarget':
     'An analysis finding must name the logical artifact and the exact heading of its section.',
@@ -536,6 +538,10 @@ export default Object.freeze({
   'dashboard.reviewAttempts': 'Review {profile} · attempts {attempts}',
   'dashboard.fallbackUsed': 'fallback allowed {allowed} · used {used}',
   'dashboard.reportPath': 'Report {path}',
+  'dashboard.notReported':
+    'Seen by the reviewer, not reported as findings: {count}. This does not change the result.',
+  'dashboard.notReportedEntry': '{place}: {observation} Reason: {reason}',
+  'dashboard.notReportedMore': 'And {count} more in {path}',
   'dashboard.reviewPlan': 'Review {profile} · attempts {attempts} · fallback allowed {allowed}',
   'dashboard.recent': 'RECENT TRANSITIONS',
   'dashboard.appendPreflight': 'PREFLIGHT  run {runId} · branch {branch}',

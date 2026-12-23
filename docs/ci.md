@@ -431,14 +431,17 @@ ready for `>> "$GITHUB_OUTPUT"`; standard error the code and the message.
 `ringi verify <run-id>` in a later step. `ci-review.json` (`schemaVersion:
 1`) has `verdict`, `code` and `error` (when not approved), `pullRequest`,
 `base`, `head`, `lane`, `reviewProfile`, `runId`, `findings` (the open
-findings) and `measurement`, the data per commit for routing:
+findings), `notReported` (how many entries the reviewer listed as
+[seen but not reported](architecture.md#what-the-reviewer-did-not-report),
+`null` without a review; their text is only in `report.json`) and
+`measurement`, the data per commit for routing:
 `durationMs`, `runAttempt`, `maxAttempts`, `timeoutMinutes`,
 `reviewAttempts` (attempts of the review profile), `contextBytes` (the
 prompt bytes of the review lanes, `null` without lanes) and `costUsd`,
 always `null`: no provider reports a cost to the core, so the limits are the
 attempts and the time. `--summary` (`$GITHUB_STEP_SUMMARY`) gets a short
-table: verdict, open findings, time, attempts, cost; never the diff, the
-findings' text or a secret. In every text the command writes, each value of
+table: verdict, open findings, the number of `notReported`, time, attempts,
+cost; never the diff, the text of findings or of `notReported`, or a secret. In every text the command writes, each value of
 a credential is replaced by `[REDACTED]`; a report or ledger of the run that
 holds one is not copied and the verdict is `STOPPED` with
 `INTEGRITY_CHECK_FAILED`.

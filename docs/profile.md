@@ -1577,6 +1577,7 @@ plan; a run report has none:
 | `rounds[].implementer` | `provider`, `output` (the writer's validated result) and `execution` (the writer's execution); both `null` with `--review-only` |
 | `rounds[].reviewer` | `provider`, `output` (the review result, `null` when no review ran) and `execution` (`null` with review lanes; for a skipped review, the record of the skipped review) |
 | `findings.rejectedByImplementer` | findings the implementer rejected |
+| `findings.notReported` | what the last review of this run saw and did not report as a finding: `file`, `anchor`, `location`, `observation`, `reason`, with review lanes `lane`; `null` before the first review (see [architecture.md](architecture.md#what-the-reviewer-did-not-report)) |
 | `metadata` event | `implementer` (`provider`, `model`, `effort`), `reviewer` (`provider`, `profile`, `attempts`, `fallbackAllowed`) |
 | writer and reviewer `stage:*` and `activity` events | `actor` (`implementer` or `reviewer`) and `provider`; `badge` `IMPLEMENTER` or `REVIEWER` |
 

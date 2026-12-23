@@ -128,7 +128,7 @@ const { readFileSync, unlinkSync, writeFileSync } = require('node:fs');
 if (process.argv[2] === '--version') { console.log('2.1.348 (Claude Code)'); process.exit(0); }
 const prompt = readFileSync(0, 'utf8');
 const correction = ${JSON.stringify(correction ?? null)};
-let output = { verdict: 'APPROVE', findings: [], checks: ['read the diff'], confirmedNoChanges: true };
+let output = { verdict: 'APPROVE', findings: [], notReported: [], checks: ['read the diff'], confirmedNoChanges: true };
 if (process.argv.includes('Read,Glob,Grep,Edit,Write,Bash')) {
   writeFileSync('value.txt', ${JSON.stringify(`${writes}\n`)});
   const codes = ${JSON.stringify(attempts)}.map(([program, ...args]) => {

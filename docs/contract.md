@@ -97,6 +97,9 @@ the same options and codes and the same report apart from
 - `--review-profiles`: `sabotage` with `--review`, 2 to 4 different review
   profiles, separated by commas, that get the same bugs
   ([cli.md](cli.md#ringi-sabotage)).
+- `--misleading-comments`: `sabotage` with `--review` and without
+  `--review-profiles`, each bug goes to the reviewer a second time with a
+  misleading comment above it ([cli.md](cli.md#ringi-sabotage)).
 - `--base`, `--head`: `ci classify` and `ci review`, the two commits of
   the diff (full SHAs).
 - `--checks`: `ci classify`, also print the lane's checks.
@@ -254,7 +257,12 @@ fields:
 Each agent's output and execution of a round is in
 `rounds[].implementer` and `rounds[].reviewer` (`provider`, `output`,
 `execution`); each output is stored once (the executions are also in
-`implementer.runs` and `reviewer.runs`). The dry-run plan is not a run
+`implementer.runs` and `reviewer.runs`). The reviewer's `output` has
+`notReported`, and `findings` has the list of the last review (`null` before
+the first one): entries with `file`, `anchor`, `location`, `observation`,
+`reason` and, with review lanes, `lane`. The list never changes `status`,
+`code` or `findingPolicy`. What a reviewer lists is outside the contract; an
+empty list does not mean that it saw nothing. The dry-run plan is not a run
 report: it has `schemaVersion` `2` and `status: 'DRY_RUN_OK'`, no
 `publicationApproved`, and it carries `agents`, which a run report does not:
 `agents.implementer` (`provider`, `version`, `model`, `effort`),
@@ -312,7 +320,8 @@ contract.
 lines `verdict=` (`APPROVE` or `STOPPED`), `lane=` and `run-id=`, and
 `ci-review.json` with its own `schemaVersion: 1` and the fields `verdict`,
 `code` and `error` (not approved), `pullRequest`, `base`, `head`, `lane`,
-`reviewProfile`, `runId`, `findings` and `measurement` (`durationMs`,
+`reviewProfile`, `runId`, `findings`, `notReported` (a number or `null`) and
+`measurement` (`durationMs`,
 `runAttempt`, `maxAttempts`, `timeoutMinutes`, `reviewAttempts`,
 `contextBytes`, `costUsd`). Fields are only added in 2.x. The job summary
 is presentation.
@@ -491,7 +500,9 @@ conformance suite (`scripts/providers/conformance.mjs`) are part of the
 contract. Module authors import `defineProvider` from
 `scripts/providers/contract.mjs` and `checkProviderConformance` from
 `scripts/providers/conformance.mjs`; both paths and functions are part of
-the contract. The core may add checks of a module's argv and environment in a
+the contract. The review that a module returns must match the `outputSchema`
+of the call, which can gain required fields in a minor version. The core may
+add checks of a module's argv and environment in a
 minor or patch version: they only refuse more (fail-closed), as the
 forbidden argument lists do today.
 

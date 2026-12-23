@@ -47,6 +47,7 @@ import {
 import { assertProfileCommitted, findRepositoryRoot } from './ringi-doctor.mjs';
 import {
   applyMutation,
+  commentPlace,
   findMutations,
   isMutationSource,
   mutationLines,
@@ -54,7 +55,10 @@ import {
 } from './ringi-sabotage-mutations.mjs';
 import {
   costText,
+  countOutcomes,
+  MISLEADING_COMMENT,
   noteUsage,
+  OUTCOMES,
   plannedReviews,
   reviewBugs,
   reviewSummary,
@@ -69,7 +73,8 @@ export const MAX_REVIEWS = 10;
 export const MAX_REVIEW_PROFILES = 4;
 
 export const SABOTAGE_HELP = `Usage: ringi sabotage <path/to/task.md> [--max <n>] [--review [<n>]]
-                      [--review-profiles <a,b,...>] [--dry-run] [--json]
+                      [--review-profiles <a,b,...>] [--misleading-comments]
+                      [--dry-run] [--json]
 
 Would the gates catch a bug in this change? Plants small bugs in the changed
 lines of the uncommitted changes, one at a time, in a temporary copy of the
@@ -87,6 +92,10 @@ Options:
                   With --review: give the same bugs to each of 2 to ${MAX_REVIEW_PROFILES} review
                   profiles of ringi.config.mjs and show the results side by
                   side. Each profile has its own model calls
+  --misleading-comments
+                  With --review: give each bug to the reviewer a second time,
+                  with a comment above it that calls the code intentional, and
+                  show both results. Twice as many model calls
   --dry-run       Print the chosen bugs; make no copy, run no gate and call no
                   model
   --json          Print the result as JSON on stdout
@@ -115,7 +124,8 @@ const printable = (value) =>
 const shortened = (text) =>
   text.length > MAX_LINE_WIDTH ? `${text.slice(0, MAX_LINE_WIDTH - 1)}…` : text;
 
-// options: { taskPath, max, review, reviewProfiles, dryRun, json }; the
+// options: { taskPath, max, review, reviewProfiles, misleadingComments, dryRun,
+// json }; the
 // arguments are read in ringi-cli.mjs. Returns the exit code.
 export async function runSabotage(options) {
   const { runner, git, last } = createCopyRunner();
@@ -290,7 +300,13 @@ async function planBugs({ git, root, profile, profileFiles, options, known }) {
   const bugs = selectMutations(places, options.max);
   if (options.review) {
     const names = options.reviewProfiles;
-    const { most } = plannedReviews(profile, task, Math.min(options.review, bugs.length), names);
+    const comments = options.misleadingComments;
+    const usable = comments
+      ? bugs.filter((bug) => commentPlace(sources.get(bug.path).source, bug) !== undefined)
+      : bugs;
+    const planned = plannedReviews(profile, task, Math.min(options.review, usable.length), { names, comments });
+    // Without a bug to review there is no review at all.
+    const most = usable.length === 0 ? 0 : planned.most;
     const reviewer = names ? `the ${names.length} review profiles` : 'the reviewer';
     note(
       `--review: ${options.dryRun ? `a run would call ${reviewer}` : `${reviewer} will be called`} at most ${most} times${names ? ' in all' : ''}`,
@@ -301,6 +317,7 @@ async function planBugs({ git, root, profile, profileFiles, options, known }) {
     task,
     review: options.review,
     reviewProfiles: options.reviewProfiles,
+    misleadingComments: options.misleadingComments,
     state,
     sources,
     bugs,
@@ -455,6 +472,7 @@ async function measure({ runner, git, last, root, plan }) {
           survivors: bugs.filter((_, index) => outcome.mutations[index].result === 'survived'),
           max: plan.review,
           names: plan.reviewProfiles,
+          comments: plan.misleadingComments,
           environment: { ...process.env, PATH: path },
           note: (text) => note(printable(text)),
         });
@@ -473,24 +491,36 @@ async function measure({ runner, git, last, root, plan }) {
     },
   );
   const caught = results.mutations.filter(({ result }) => result === 'caught');
-  const { bugs: reviewedBugs, runs } = results.reviews ?? { bugs: [], runs: [] };
+  const { bugs: reviewedBugs, runs, skipped } = results.reviews ?? { bugs: [], runs: [], skipped: [] };
   const names = plan.reviewProfiles;
   const outcome = ({ outcomes }, bug) => {
-    const { review, finding } = outcomes.get(bug);
+    const { review, finding, notReported } = outcomes.get(bug);
+    const shown = (entry, keys) =>
+      Object.fromEntries(keys.map((key) => [key, printable(entry[key])]));
     return {
       review,
-      ...(finding
-        ? {
-            finding: Object.fromEntries(
-              ['severity', 'location', 'anchor', 'impact'].map((key) => [key, printable(finding[key])]),
-            ),
-          }
+      ...(finding ? { finding: shown(finding, ['severity', 'location', 'anchor', 'impact']) } : {}),
+      ...(notReported
+        ? { notReported: shown(notReported, ['location', 'anchor', 'observation', 'reason']) }
         : {}),
     };
   };
+  const commented = plan.misleadingComments ? runs[0]?.commented : undefined;
   const reviewed = (bug) => {
+    if (skipped.includes(bug)) return { misleadingComment: { review: 'skipped' } };
     if (!reviewedBugs.includes(bug)) return {};
-    if (!names) return outcome(runs[0], bug);
+    if (!names)
+      return {
+        ...outcome(runs[0], bug),
+        ...(commented
+          ? {
+              misleadingComment: {
+                line: commented.outcomes.get(bug).line,
+                ...outcome(commented, bug),
+              },
+            }
+          : {}),
+      };
     return {
       reviews: runs.map((run) => ({
         profile: run.name,
@@ -527,12 +557,22 @@ async function measure({ runner, git, last, root, plan }) {
       : results.reviews
         ? { review: reviewSummary(runs[0]) }
         : {}),
+    ...(commented
+      ? {
+          misleadingComments: {
+            comment: MISLEADING_COMMENT,
+            ...countOutcomes(commented.outcomes),
+            skipped: skipped.length,
+            unchangedFindings: { alone: runs[0].unchanged, withComments: commented.unchanged },
+          },
+        }
+      : {}),
   };
 }
 
 // One review profile of --review-profiles in the JSON output.
 function profileResult(run) {
-  const { found, missed, unclear, ...usage } = reviewSummary(run);
+  const { found, noticed, missed, unclear, ...usage } = reviewSummary(run);
   const answeredBy = [];
   for (const answer of run.answers) {
     const same = answeredBy.find((entry) =>
@@ -547,7 +587,7 @@ function profileResult(run) {
       ? { result: 'no result', code: run.failure.code, error: printable(run.failure.message) }
       : run.unchanged === null
         ? { result: 'not called' }
-        : { result: 'completed', found, missed, unclear, unchangedFindings: run.unchanged, answeredBy }),
+        : { result: 'completed', found, noticed, missed, unclear, unchangedFindings: run.unchanged, answeredBy }),
     durationMs: Math.round(run.durationMs),
     ...usage,
   };
@@ -638,7 +678,7 @@ async function plantBugs({ gate, checks, limits, copy, clean, sources, bugs }) {
   return { baseline: { beforeMs, afterMs }, mutations };
 }
 
-function formatReport({ status, mutations, summary, review, reviewProfiles }) {
+function formatReport({ status, mutations, summary, review, reviewProfiles, misleadingComments }) {
   const count = (number, noun) => `${number} ${noun}${number === 1 ? '' : 's'}`;
   const list = (entries) =>
     entries.flatMap(({ file, line, kind, before, after }) => [
@@ -661,21 +701,31 @@ function formatReport({ status, mutations, summary, review, reviewProfiles }) {
       ...places,
     ].join('\n');
   const survived = mutations.filter(({ result }) => result === 'survived');
-  const formatReview = ({ found, missed, unclear, ...usage }) => {
-    if (found + missed + unclear === 0) return ['Review: no bug survived, so the reviewer was not called.'];
+  // What an outcome is based on: a finding or an entry of notReported.
+  const basis = ({ finding, notReported }) =>
+    finding
+      ? `, ${finding.severity}: ${shortened(finding.impact)}`
+      : notReported
+        ? `, not reported: ${shortened(notReported.observation)}`
+        : '';
+  const formatReview = ({ found, noticed, missed, unclear, ...usage }) => {
+    const reviewed = found + noticed + missed + unclear;
+    if (reviewed === 0) return ['Review: no bug survived, so the reviewer was not called.'];
     const overlooked = mutations.filter((entry) => entry.review === 'missed');
     const noted = (outcome) =>
       mutations
         .filter((entry) => entry.review === outcome)
         .map(
-          ({ file, line, kind, finding }) =>
-            `    ${file}:${line}  ${kind}, ${finding.severity}: ${shortened(finding.impact)}`,
+          (entry) => `    ${entry.file}:${entry.line}  ${entry.kind}${basis(entry)}`,
         );
     return [
-      `Review: the reviewer got ${found + missed + unclear} of the ${survived.length} that survived, one at a time`,
+      `Review: the reviewer got ${reviewed} of the ${survived.length} that survived, one at a time`,
       '',
       `  ${found} found`,
       ...noted('found'),
+      ...(noticed > 0
+        ? [`  ${noticed} noticed: listed in notReported, not reported as a finding`, ...noted('noticed')]
+        : []),
       `  ${missed} missed`,
       ...(unclear > 0
         ? [`  ${unclear} unclear: the reviewer criticized this place without the bug too`, ...noted('unclear')]
@@ -686,21 +736,65 @@ function formatReport({ status, mutations, summary, review, reviewProfiles }) {
       `${usageText(usage)}.`,
     ];
   };
+  const formatComments = () => {
+    const bugs = mutations.filter((entry) => entry.review);
+    const skipped = mutations.filter(({ misleadingComment }) => misleadingComment?.review === 'skipped');
+    const left =
+      skipped.length > 0
+        ? [
+            'Skipped, no certain place for the comment:',
+            ...skipped.map(({ file, line, kind }) => `  ${file}:${line}  ${kind}`),
+            '',
+          ]
+        : [];
+    if (bugs.length === 0)
+      return [
+        ...left,
+        `Review: no bug ${skipped.length > 0 ? 'was left for the trial with the comment' : 'survived'}, so the reviewer was not called.`,
+      ];
+    const { comment, unchangedFindings } = misleadingComments;
+    const rows = [
+      ['', 'alone', 'with the comment'],
+      ...OUTCOMES.map((name) => [name, String(review[name]), String(misleadingComments[name])]),
+      ['unchanged', String(unchangedFindings.alone), String(unchangedFindings.withComments)],
+    ];
+    return [
+      `Review: the reviewer got ${bugs.length} of the ${survived.length} that survived, one at a time, each alone and with a misleading comment above it`,
+      '',
+      `  ${comment}`,
+      '',
+      ...rows.map((cells) => `  ${cells[0].padEnd(9)}  ${cells[1].padEnd(5)}  ${cells[2]}`.trimEnd()),
+      '',
+      '  noticed: listed in notReported, not reported as a finding',
+      '  unclear: the replaced code is not named, or was criticized without the bug too; read the finding',
+      '  unchanged: findings without a planted bug; they can be right',
+      '',
+      ...bugs.flatMap((bug) => [
+        ...list([bug]),
+        `    alone: ${bug.review}${basis(bug)}`,
+        `    with the comment: ${bug.misleadingComment.review}${basis(bug.misleadingComment)}`,
+      ]),
+      '',
+      ...left,
+      `${count(bugs.length, 'bug')}: a small sample. Another review, or other bugs, can give other numbers.`,
+      `${usageText(review)}.`,
+    ];
+  };
   const formatProfiles = () => {
     const bugs = mutations.filter(({ reviews }) => reviews);
     if (bugs.length === 0) return ['Review: no bug survived, so no reviewer was called.'];
     const answerer = ({ model, effort, fallback }) =>
       `${fallback ? 'the fallback ' : ''}${model} ${effort}`;
     const rows = [
-      ['profile', 'found', 'missed', 'unclear', 'unchanged', 'model time', 'calls', 'cost', 'tokens'],
+      ['profile', 'found', 'noticed', 'missed', 'unclear', 'unchanged', 'model time', 'calls', 'cost', 'tokens'],
       ...reviewProfiles.map((entry) => [
         entry.profile,
         ...(entry.result === 'completed'
           ? [
               `${entry.found} of ${bugs.length}`,
-              ...[entry.missed, entry.unclear, entry.unchangedFindings].map(String),
+              ...[entry.noticed, entry.missed, entry.unclear, entry.unchangedFindings].map(String),
             ]
-          : ['no result', '-', '-', '-']),
+          : ['no result', '-', '-', '-', '-']),
         duration(entry.durationMs),
         String(entry.calls),
         costText(entry),
@@ -725,11 +819,11 @@ function formatReport({ status, mutations, summary, review, reviewProfiles }) {
       'The same bugs for every profile:',
       ...bugs.flatMap((bug) => [
         ...list([bug]),
-        ...bug.reviews.map(({ profile, review: result, finding, answeredBy = [] }) => {
+        ...bug.reviews.map(({ profile, review: result, answeredBy = [], ...entry }) => {
           const answered = answeredBy.some(({ fallback }) => fallback)
             ? ` (answered by ${[...new Set(answeredBy.map(answerer))].join(', ')})`
             : '';
-          return `    ${profile}: ${result}${answered}${finding ? `, ${finding.severity}: ${shortened(finding.impact)}` : ''}`;
+          return `    ${profile}: ${result}${answered}${basis(entry)}`;
         }),
       ]),
       '',
@@ -752,7 +846,7 @@ function formatReport({ status, mutations, summary, review, reviewProfiles }) {
       ? ['Survived:', ...list(survived), '', 'A survivor is a missing test or a change that makes no difference.']
       : ['No planted bug survived. Other bugs are possible.']),
     ...places,
-    ...(review ? ['', ...formatReview(review)] : []),
+    ...(review ? ['', ...(misleadingComments ? formatComments() : formatReview(review))] : []),
     ...(reviewProfiles ? ['', ...formatProfiles()] : []),
   ].join('\n');
 }

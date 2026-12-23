@@ -87,6 +87,12 @@ next one. A long entry is cut, and says so.
 | Findings or a failed gate again, or no change in that round | `Ringi: NEEDS YOU` with the findings. A person decides. |
 | Everything else: another STOP code, the time limit, no `hosts` in the profile, the branch `main`, a commit or another `HEAD` since the start, a changed stash, an earlier uncommitted change that is gone, a brief that cannot be read | `Ringi: NO VERDICT` with the code and the reason. No correction round. |
 
+When the reviewer saw something that it did not report as a finding, `APPROVE`
+and `NEEDS YOU` list it, shortened, as text of the reviewer on numbered lines.
+It does not change the verdict, and the subagent does not get it with the
+findings. No list does not mean that the reviewer saw nothing (see
+[architecture.md](architecture.md#what-the-reviewer-did-not-report)).
+
 `APPROVE` and `NEEDS YOU` name the fingerprint of the files that were checked.
 When the files are different at the time the main chat gets the verdict, the
 message starts with `Ringi: NO VERDICT for the current files` and says that
@@ -275,6 +281,10 @@ nothing staged, installed dependencies and so on.
 | A subagent that the turn started is still at work | `Ringi: NO VERDICT`, no correction round. The end of the next turn checks these changes, also when that turn changes nothing. |
 | Files changed, but no uncommitted change is left at the end | `Ringi: NOTHING TO CHECK`, without gates and model. It is not an approval. |
 | Everything else: another STOP code, the time limit, no `hosts` in the profile, the branch `main`, a commit or another `HEAD` since the start, a changed stash, an uncommitted change from before the task that is gone, a start or the first message of a turn that was not recorded | `Ringi: NO VERDICT` with the code and the reason. No correction round. |
+
+`APPROVE` and `NEEDS YOU` also list what the reviewer saw and did not report as
+a finding, as [above](#what-the-hooks-do). Only you get this list, not the main
+chat.
 
 With your next message Ringi also says `NO VERDICT` in two cases. An earlier
 turn has no verdict, because you interrupted it or its hook died, and the files

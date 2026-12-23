@@ -48,7 +48,7 @@ export function locationLines(location) {
   // A number at the start or after ": " can also count something: "2 callers".
   const named = new RegExp(
     String.raw`(?:\b(?:lines?|lini\p{L}*|wiersz\p{L}*)\s*(?:(?:from|od|nr|no\.?)\s*)?|\bL|(?<!\d):(?=\d))${list})` +
-      String.raw`|(?:^\s*|(?<!\d):\s+)${list}|\s*[%\p{L}])`,
+      String.raw`|(?:^\s*|(?<!\d):\s+)${list}|\s*%|\s*[-\u2013]\s*L?\d|\s*(?!(?:in|of|at|inside|within|w|we)\s)\p{L})`,
     'giu',
   );
   return [...text.matchAll(named)].flatMap(([, line, bare]) =>
@@ -63,13 +63,16 @@ export function locationLines(location) {
 export function enclosing(source, line) {
   const lines = source.split(/\r?\n/);
   const indentOf = (text) => /^\s*/.exec(text)[0].length;
-  // Does the parenthesis that a line leaves open belong to a function?
-  const opensBody = (index) => {
-    const end = lines.findIndex(
-      (text, other) =>
-        other > index && indentOf(text) === indentOf(lines[index]) && /^\s*\)/.test(text),
-    );
-    return end >= 0 && /\{\s*$|=>/.test(lines[end]);
+  // Is the parenthesis at a column the start of the parameters of a function?
+  const isFunction = (index, column) => {
+    let depth = 0;
+    for (let row = index, at = column; row < lines.length; row += 1, at = 0)
+      for (; at < lines[row].length; at += 1) {
+        if (lines[row][at] === '(') depth += 1;
+        else if (lines[row][at] === ')' && (depth -= 1) === 0)
+          return /^\s*(?:\{|=>|:(?!.*[;?]).*(?:\{|=>|[<|&]$))/.test(lines[row].slice(at + 1, at + 201));
+      }
+    return false;
   };
   let limit = indentOf(lines[line - 1]) + 1;
   for (let index = line - 1; index >= 0; index -= 1) {
@@ -78,12 +81,11 @@ export function enclosing(source, line) {
     limit = indentOf(text);
     const [, name] =
       /\b(?:function\s*\*?|class)\s+([\w$]+)/.exec(text) ??
-      /\b(?:const|let|var)\s+([\w$]+)[^=]*=\s*(?:async\s*)?(?:function\b|\(.*=>|[\w$]+\s*=>)/.exec(text) ??
-      /^\s*(?:(?:static|async|get|set|public|private|protected|override)\s+)*[*#]?([\w$]+)\s*\([^;]*\)\s*(?::[^{]+)?\{/.exec(text) ??
-      (opensBody(index)
-        ? /\b(?:const|let|var)\s+([\w$]+)[^=]*=\s*(?:async\s*)?\([^)]*$/.exec(text) ??
-          /([\w$]+)\s*\([^)]*$/.exec(text)
-        : undefined) ??
+      /\b(?:const|let|var)\s+([\w$]+)[^=]*=\s*(?:async\s*)?(?:function\b|[\w$]+\s*=>)/.exec(text) ??
+      [
+        /\b(?:const|let|var)\s+([\w$]+)[^=]*=\s*(?:async\s*)?\(/.exec(text),
+        /^\s*(?:(?:static|async|get|set|public|private|protected|override)\s+)*[*#]?([\w$]+)\s*\(/.exec(text),
+      ].find((head) => head && isFunction(index, head.index + head[0].length - 1)) ??
       [];
     if (name && !['if', 'for', 'while', 'switch', 'catch', 'with'].includes(name))
       return { name, line: index + 1 };

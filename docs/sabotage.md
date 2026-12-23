@@ -369,17 +369,18 @@ the bug, so there is a stricter rule for the rest, the same in both columns:
   names the code that the bug replaced, for example "Compare with `>=`". It is
   `noticed` only when the observation or the reason of an entry of `notReported`
   does. Otherwise the finding or the entry makes the bug `unclear`.
-- A quote of the line with the bug is not enough. An operator that is still in
-  that line does not count between the same two neighbours, and a word that is
-  still there does not count at all. For `boolean` and `guard` the word must be
+- A quote of the code with the bug is not enough. An operator does not count
+  when it is still between the same two neighbours anywhere in the file, and a
+  word does not count when it is still in the line. For `boolean` and `guard` the word must be
   in backticks; for `guard` one name of the condition is enough.
 - Criticism in the review without a bug makes a bug `unclear` as for `--review`,
   but only when it names this code too. There a quote of the line counts.
 
 This is a heuristic: it looks for code in the text and does not understand it. So
 `unclear` often means "read the finding": "exactly 1000 is refused" is right, but
-does not name `>=`. And a text about the comment that happens to name the
-replaced code counts as `found`. Because the left column has the stricter rule
+does not name `>=`. The other way round, a shortened quote of the line, or for
+`guard` a name of the condition in backticks, can still give `found` for criticism
+of the comment alone. So read the impact there, too. Because the left column has the stricter rule
 too, it can differ from `--review` without this option.
 
 **Skipped bugs.** The comment is written only where the scanner is certain that

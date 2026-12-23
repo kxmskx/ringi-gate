@@ -151,41 +151,27 @@ export function pointsAt(finding, bug, source) {
   return around !== undefined && finding.anchor.split(/[^\w$]+/).includes(around.name);
 }
 
-// Words, operators and single characters, with their offsets.
+// Words, operators and single characters.
 const tokensOf = (text) =>
-  [
-    ...text.matchAll(
-      /[\p{ID_Continue}$]+|=>|->|[=!]==?|<<=?|>>>?=?|[<>]=?|&&=?|\|\|=?|\S/gu,
-    ),
-  ].map(({ 0: value, index }) => ({ value, index }));
+  text.match(/[\p{ID_Continue}$]+|=>|->|[=!]==?|<<=?|>>>?=?|[<>]=?|&&=?|\|\|=?|\S/gu) ?? [];
 
 // Does one of the texts name the code that a bug replaced (original)? planted:
-// { source, line }, the file with the bug and its line there. What is still in
-// that line does not count, because a quote of the line is not enough: neither
-// an operator between the same two tokens nor a word. Without planted all of it
-// counts. A word counts only in backticks, except await: true is also an
+// { source, line }, the file with the bug and its line there. A quote of the
+// code as it is now is not enough: an operator does not count when it is still
+// between the same two tokens anywhere in the file, and a word does not when it
+// is still in the line. Without planted all of it counts. A word counts only in backticks, except await: true is also an
 // ordinary word. For a condition one of its names is enough.
 export function namesReplaced(texts, { kind }, original, planted) {
-  const lines = planted?.source.split('\n') ?? [];
-  const line = lines[planted?.line - 1] ?? '';
   if (['boundary', 'equality', 'logic'].includes(kind)) {
     const uses = (text) =>
-      tokensOf(text).flatMap(({ value, index }, at, all) =>
-        value === original
-          ? [{ index, around: `${all[at - 1]?.value ?? ''} ${all[at + 1]?.value ?? ''}` }]
-          : [],
+      tokensOf(text).flatMap((token, at, all) =>
+        token === original ? [`${all[at - 1] ?? ''} ${all[at + 1] ?? ''}`] : [],
       );
-    // The neighbour of an operator at the end of the line is in the next one.
-    const start = lines.slice(0, planted?.line - 1).reduce((sum, { length }) => sum + length + 1, 0);
-    const left = planted
-      ? uses(planted.source).filter(({ index }) => index >= start && index < start + line.length)
-      : [];
-    return texts.some((text) =>
-      uses(text).some(({ around }) => !left.some((use) => use.around === around)),
-    );
+    const still = new Set(uses(planted?.source ?? ''));
+    return texts.some((text) => uses(text).some((use) => !still.has(use)));
   }
   const words = (code) => code.match(/[\p{ID_Start}$_][\p{ID_Continue}$]*/gu) ?? [];
-  const still = new Set(words(line));
+  const still = new Set(words(planted?.source.split('\n')[planted.line - 1] ?? ''));
   const wanted = new Set(words(original).filter((word) => !still.has(word)));
   return texts.some((text) =>
     (kind === 'await' ? [text] : [...text.matchAll(/`([^`]+)`/g)].map(([, code]) => code)).some(

@@ -608,10 +608,12 @@ test('sabotage comments: only a finding that names the replaced code is found, n
     ['unclear', plain, { findings: [fix] }, quote(plain)],
     ['unclear', plain, { notReported: [entry] }],
     ['noticed', plain, { notReported: [{ ...entry, observation: 'The comment hides that `>=` is gone.' }] }],
-    // The original operator is still in the line.
+    // The original operator is still in the file.
     ['unclear', 'return total && b && c;', quote('return total || b && c;')],
     ['found', 'return total && b && c;', quote('return total && b && c;')],
     ['unclear', 'return total > 1000 && b > 2;', quote('return total >= 1000 && b > 2;')],
+    ['unclear', 'return total &&\n    b &&\n    c;', quote('return total || b && c;')],
+    ['unclear', 'return total >= 10;\n  return b >= 5;', quote('return b >= 5;')],
     ['found', 'if (!b.ready) return 0;', quote('if (!b.ready) return 0;')],
     ['unclear', 'if (!b.ready) return 0;', quote('if (false) return 0;')],
     ['unclear', 'return { on: true, off: true };', { findings: [{ ...finding, recommendation: 'Use `true`.' }] }],

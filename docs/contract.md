@@ -97,6 +97,9 @@ the same options and codes and the same report apart from
 - `--review-profiles`: `sabotage` with `--review`, 2 to 4 different review
   profiles, separated by commas, that get the same bugs
   ([cli.md](cli.md#ringi-sabotage)).
+- `--misleading-comments`: `sabotage` with `--review` and without
+  `--review-profiles`, each bug goes to the reviewer a second time with a
+  misleading comment above it ([cli.md](cli.md#ringi-sabotage)).
 - `--base`, `--head`: `ci classify` and `ci review`, the two commits of
   the diff (full SHAs).
 - `--checks`: `ci classify`, also print the lane's checks.

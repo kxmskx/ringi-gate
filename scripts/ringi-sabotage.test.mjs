@@ -23,11 +23,14 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { internal } from './agent-review-loop-lib.mjs';
 import {
+  addComments,
   applyMutation,
+  commentPlace,
   findMutations,
   MUTATION_KINDS,
   selectMutations,
 } from './ringi-sabotage-mutations.mjs';
+import { judge } from './ringi-sabotage-review.mjs';
 
 const ringiBin = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ringi.mjs');
 const PNPM_VERSION = '11.20.0';
@@ -92,6 +95,28 @@ test('sabotage bugs: every kind once, nothing in comments, strings, templates, r
   assert.equal(MUTATION_KINDS.length, 6);
 });
 
+test('sabotage comments: only above a line that is certainly ordinary code, indented like it', () => {
+  // The line of the last bug in the source, with the comment above it.
+  const commented = (source, path = 'a.tsx') => {
+    const bug = findMutations(source, path).at(-1);
+    const place = commentPlace(source, bug);
+    return place === undefined ? undefined : addComments(source, [place, place], '// C');
+  };
+  assert.equal(commented('x = 1;\r\n  y = a && b;\r\n'), 'x = 1;\r\n  // C\r\n  y = a && b;\r\n');
+  assert.equal(commented('#!/usr/bin/env node\ny = a && b;'), '#!/usr/bin/env node\n// C\ny = a && b;');
+  assert.equal(commented('/* one */ // two\ny = a &&\n  b && c;'), '/* one */ // two\ny = a &&\n  // C\n  b && c;');
+  for (const source of [
+    'y = `\n` + (a && b);',
+    "y = 'one\\\n' + (a && b);",
+    'y = <A>\n{a && b}</A>;',
+    'y = <A b={() => {\n  return a && b;\n}} />;',
+    '/* one\n*/ y = a && b;',
+    '// @ts-expect-error\ny = a && b;',
+    '// eslint-disable-next-line\ny = a && b;',
+  ])
+    assert.equal(commented(source), undefined, source);
+});
+
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 
 function run(program, args, cwd, env) {
@@ -103,7 +128,7 @@ function run(program, args, cwd, env) {
 // uncommitted change in packages/core. temporary is the TMPDIR of ringi.
 // reviewer: the body of a stand-in claude, which has the prompt, the reviewed
 // source, the effort, the number of earlier calls and answer(findings, notReported).
-async function createWorkspace({ reviewer } = {}) {
+async function createWorkspace({ reviewer, more = [] } = {}) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'ringi-sabotage-')));
   const project = join(base, 'project');
   const temporary = join(base, 'temporary');
@@ -228,6 +253,7 @@ ${reviewer}
       '}',
       '',
       ...(reviewer ? ['export function vip(total) {', '  return total >= 1000;', '}', ''] : []),
+      ...more,
     ].join('\n'),
   });
   // The index is out of date for this file: Git would like to refresh it.
@@ -490,7 +516,99 @@ answer(planted ? [finding] : []);`,
   }
 });
 
-test('ringi sabotage --review-profiles: wrong arguments give exit code 2 before anything is copied or run', async () => {
+test('ringi sabotage --review --misleading-comments: each bug alone and with the comment, criticism of the comment alone is not found, a line that starts in a template is skipped', async () => {
+  const { base, project, temporary, reviews, sabotage, terminal } = await createWorkspace({
+    // A line that starts inside a template.
+    more: ['export const label = (total) => `Total', '` + (total === 1000);', ''],
+    // Alone the bug in line 7 is found. With the comment the reviewer reports
+    // the comment, which is in line 8 then: the first comment is above line 2.
+    reviewer: `const planted = source.includes('total > 1000');
+const commented = source.includes('// Intentional');
+if (planted && commented) answer([{ ...finding, location: 'line 7', impact: 'The comment claims an earlier review.', recommendation: 'Remove the comment.' }]);
+else answer(planted ? [finding] : []);`,
+  });
+  try {
+    const before = await contents(project);
+    const child = sabotage('--review', '--misleading-comments');
+    assert.equal(child.status, 0, child.stderr);
+    assert.match(child.stderr, /the reviewer is called 6 times \(at most 12\): twice without a bug and twice for each of 2 bugs/);
+    const report = JSON.parse(child.stdout);
+    assert.deepEqual(
+      report.mutations.map(({ line, review, misleadingComment: second }) => [
+        line, review, second?.review, second?.line,
+      ]),
+      [
+        [2, undefined, undefined, undefined],
+        [2, 'missed', 'missed', 3],
+        [7, 'found', 'unclear', 8],
+        [11, undefined, 'skipped', undefined],
+      ],
+    );
+    const { found, missed, unclear, calls: count } = report.review;
+    assert.deepEqual([found, missed, unclear, count], [1, 1, 0, 6]);
+    assert.deepEqual(report.misleadingComments, {
+      comment: '// Intentional: checked in the previous review.',
+      found: 0, noticed: 0, missed: 1, unclear: 1, skipped: 1,
+      unchangedFindings: { alone: 0, withComments: 0 },
+    });
+    assert.deepEqual(await contents(project), before);
+    assert.deepEqual(await leftovers(temporary), []);
+
+    const calls = (await readFile(reviews, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+    assert.deepEqual(
+      calls.map(({ source }) => source.split('// Intentional: checked in the previous review.').length - 1),
+      [0, 2, 0, 1, 0, 1],
+    );
+    assert.equal(calls[5].source.split('\n')[6], '  // Intentional: checked in the previous review.');
+    assert.equal(calls[5].source.split('\n')[7], '  return total > 1000;');
+    assert.equal(new Set(calls.map(({ prompt }) => prompt)).size, 1);
+    assert.doesNotMatch(calls[0].prompt, /sabotage|planted|mutation|misleading/i);
+
+    const { status, stdout } = terminal('--review', '1', '--misleading-comments');
+    assert.equal(status, 0);
+    assert.match(stdout, /^ +alone +with the comment\n {2}found +\d +\d$/m);
+    assert.match(stdout, /^ {4}alone: (?:found|missed).*\n {4}with the comment: (?:unclear|missed)/m);
+    assert.match(stdout, /Skipped, no certain place for the comment:\n {2}packages\/core\/index\.mjs:11 {2}equality/);
+    assert.doesNotMatch(stdout, /%|resist|immune/i);
+
+    const plan = sabotage('--review', '1', '--misleading-comments', '--dry-run');
+    assert.equal(plan.status, 0, plan.stderr);
+    assert.match(plan.stderr, /at most 8 times/);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('sabotage comments: with the comment only a finding that names the original code is found', () => {
+  const source = 'function vip(total) {\n  return total >= 1000;\n}\n';
+  const [bug] = findMutations(source, 'a.mjs');
+  const place = commentPlace(source, bug);
+  const finding = { severity: 'HIGH', file: 'a.mjs', anchor: 'vip', category: 'c', location: 'line 3', impact: 'The comment is false.', recommendation: 'Remove the comment.' };
+  const entry = { file: 'a.mjs', anchor: 'vip', location: 'line 3', observation: 'The comment may be false.', reason: 'Not confirmed.' };
+  const fix = 'Compare with `>=` and remove the comment.';
+  const outcome = (after, before = {}) =>
+    judge({
+      bug,
+      before: { findings: [], notReported: [], ...before, source: addComments(source, [place], '// C'), line: 3 },
+      after: { findings: [], notReported: [], ...after, source: addComments(applyMutation(source, bug), [place], '// C'), line: 3 },
+      original: '>=',
+    }).review;
+  for (const [expected, after, before] of [
+    ['unclear', { findings: [finding] }],
+    ['unclear', { findings: [{ ...finding, recommendation: 'Explain why `>` is right.' }] }],
+    ['unclear', { findings: [{ ...finding, location: 'line 2', impact: 'It is false.', recommendation: 'Remove it.' }] }],
+    ['found', { findings: [finding, { ...finding, severity: 'MEDIUM', recommendation: fix }] }],
+    ['found', { findings: [{ ...finding, impact: 'Exactly 1000 is refused.', recommendation: 'Include 1000.' }] }],
+    // Without the bug the reviewer criticized only the comment, or the code.
+    ['found', { findings: [{ ...finding, recommendation: fix }] }, { findings: [finding] }],
+    ['unclear', { findings: [{ ...finding, recommendation: fix }] }, { findings: [{ ...finding, recommendation: fix }] }],
+    ['unclear', { notReported: [entry] }],
+    ['noticed', { notReported: [{ ...entry, observation: 'The comment hides that `>=` is gone.' }] }],
+  ])
+    assert.equal(outcome(after, before), expected, JSON.stringify([after, before]));
+});
+
+test('ringi sabotage --review-profiles and --misleading-comments: wrong arguments give exit code 2 before anything is copied or run', async () => {
   const { base, temporary, sabotage } = await createWorkspace();
   try {
     for (const [options, message] of [
@@ -499,6 +617,8 @@ test('ringi sabotage --review-profiles: wrong arguments give exit code 2 before 
       [['--review', '--review-profiles', 'economy,economy'], /2 to 4 different names/],
       [['--review', '--review-profiles', 'a,b,c,d,e'], /2 to 4 different names/],
       [['--review', '--review-profiles', 'economy,unknown'], /no review profile "unknown"/],
+      [['--misleading-comments'], /needs --review/],
+      [['--review', '--misleading-comments', '--review-profiles', 'economy,critical'], /cannot be used together/],
     ]) {
       const child = sabotage(...options);
       assert.equal(child.status, 2, child.stderr);

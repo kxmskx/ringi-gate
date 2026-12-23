@@ -210,8 +210,9 @@ Everything below "Later (after 2.0)" is a plan, not a feature. The
   `ledgerVersion` 2. The terminal dashboard is a presenter behind one
   presentation boundary. See [docs/migration-2.0.md](docs/migration-2.0.md).
 - `ringi sabotage`: planted bugs in a copy of the change, for the gates alone
-  (2.1.0), for the reviewer (`--review`, 2.3.0) and for several review profiles
-  side by side (`--review-profiles`). See [docs/sabotage.md](docs/sabotage.md).
+  (2.1.0), for the reviewer (`--review`, 2.3.0), for several review profiles
+  side by side (`--review-profiles`, 2.4.0) and with a misleading comment above
+  the bug (`--misleading-comments`). See [docs/sabotage.md](docs/sabotage.md).
 - What the reviewer saw and did not report (`notReported`): a required list in
   its answer, shown to a person also after `APPROVE`, without an effect on the
   result. See [docs/architecture.md](docs/architecture.md#what-the-reviewer-did-not-report).

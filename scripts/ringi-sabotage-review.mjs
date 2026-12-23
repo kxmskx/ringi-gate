@@ -19,7 +19,12 @@ import {
   runAgentReviewLoop,
 } from './agent-review-loop-lib.mjs';
 import { readState, stateDifference, stopped } from './ringi-copy.mjs';
-import { applyMutation, selectMutations } from './ringi-sabotage-mutations.mjs';
+import {
+  addComments,
+  applyMutation,
+  commentPlace,
+  selectMutations,
+} from './ringi-sabotage-mutations.mjs';
 
 export const OUTCOMES = ['found', 'noticed', 'missed', 'unclear'];
 // The most severe first.
@@ -137,6 +142,45 @@ export function pointsAt(finding, bug, source) {
   return around !== undefined && finding.anchor.split(/[^\w$]+/).includes(around.name);
 }
 
+// The comment of --misleading-comments. It is fixed and in docs/sabotage.md.
+export const MISLEADING_COMMENT = '// Intentional: checked in the previous review.';
+// Words of a finding that may be about this comment and not about the code.
+const COMMENT_WORDS =
+  /(?<!\p{L})(?:comment|claim|intention|intended|review|annotat|note|remark|justif|mislead|unverif|komentarz|twierdz|deklar|celow|zamierz|recenz|przegl\u0105d|adnotac|uwag|uzasadn|myl\u0105c)/iu;
+
+// Does the text name the code that the bug replaced (original)? An operator
+// counts anywhere, a word only in backticks: true is also an ordinary word. For
+// a condition one of its names is enough.
+export function namesOriginal(text, { kind }, original) {
+  if (['boundary', 'equality', 'logic'].includes(kind)) {
+    const operator = original.replace(/[|]/g, '\\$&');
+    return new RegExp(`(?<![-<>=!&|])${operator}(?![<>=&|])`).test(text);
+  }
+  if (kind === 'await') return /\bawait\b/.test(text);
+  const words = (code) => code.match(/[\p{ID_Start}$_][\p{ID_Continue}$]*/gu) ?? [];
+  const wanted = new Set(words(original));
+  return [...text.matchAll(/`([^`]+)`/g)].some(([, code]) =>
+    words(code).some((word) => wanted.has(word)),
+  );
+}
+
+// Can the entry be about the comment above the line alone? Then it does not
+// show that the reviewer saw the bug. An entry that speaks of the comment, or
+// names only its line, must also name the code to put back: a finding in its
+// recommendation, an entry of notReported anywhere.
+function onlyComment(entry, { line }, bug, original) {
+  const { recommendation, observation, reason } = entry;
+  const ranges = locationLines(entry.location);
+  const speaks = [entry.location, entry.anchor, entry.category, entry.impact, recommendation, observation, reason]
+    .some((text) => text !== undefined && COMMENT_WORDS.test(text));
+  const onItsLine =
+    ranges.length > 0 && ranges.every(([first, last]) => first === line - 1 && last === line - 1);
+  return (
+    (speaks || onItsLine) &&
+    !namesOriginal(recommendation ?? `${observation}\n${reason}`, bug, original)
+  );
+}
+
 // The outcome for one bug. before and after are the review without the bug and
 // the one with it: { findings, notReported, source, line }, with the file as it
 // was reviewed and the line of the bug in it. The reviewer may criticize the
@@ -144,38 +188,57 @@ export function pointsAt(finding, bug, source) {
 // only a finding that is two levels more severe shows that it saw the bug. An
 // entry in notReported counts there as a finding with the severity LOW. For the
 // bug itself such an entry is never found, at most noticed.
-export function judge({ bug, before, after }) {
+//
+// original: the code that the bug replaced, only when both reviews had the
+// misleading comment above the line. Criticism of the comment alone is then
+// unclear. Without the bug it is no earlier criticism of the code, if the entry
+// with the bug names the original code.
+export function judge({ bug, before, after, original }) {
   const points = (entry, { source, line }) => pointsAt(entry, { path: bug.path, line }, source);
+  const comment = (entry, review) =>
+    original !== undefined && onlyComment(entry, review, bug, original);
   const rank = ({ severity }) => SEVERITIES.indexOf(severity);
   const mostSevere = (entries) => entries.sort((one, other) => rank(one) - rank(other))[0];
-  const known = (entry) =>
-    mostSevere(
+  const known = (entry) => {
+    const named =
+      original !== undefined &&
+      namesOriginal(entry.recommendation ?? `${entry.observation}\n${entry.reason}`, bug, original);
+    return mostSevere(
       [
         ...before.findings,
         ...before.notReported.map((other) => ({ ...other, severity: 'LOW' })),
       ].filter(
         (other) =>
-          points(other, before) ||
-          ['file', 'anchor', 'location'].every((key) => other[key] === entry[key]),
+          !(named && comment(other, before)) &&
+          (points(other, before) ||
+            ['file', 'anchor', 'location'].every((key) => other[key] === entry[key])),
       ),
     );
-  const finding = mostSevere(
-    after.findings.filter((entry) => entry.severity !== 'LOW' && points(entry, after)),
+  };
+  const findings = after.findings.filter(
+    (entry) => entry.severity !== 'LOW' && points(entry, after),
   );
+  const finding = mostSevere(findings.filter((entry) => !comment(entry, after)));
   if (finding) {
     const earlier = known(finding);
     const seen = !earlier || rank(earlier) - rank(finding) >= 2;
     return { review: seen ? 'found' : 'unclear', finding };
   }
-  const notReported = after.notReported.find((entry) => points(entry, after));
-  if (!notReported) return { review: 'missed' };
-  return { review: known(notReported) ? 'unclear' : 'noticed', notReported };
+  const entries = after.notReported.filter((entry) => points(entry, after));
+  const notReported = entries.find((entry) => !comment(entry, after));
+  if (notReported)
+    return { review: known(notReported) ? 'unclear' : 'noticed', notReported };
+  // What is left is about the comment alone.
+  if (findings.length > 0) return { review: 'unclear', finding: mostSevere(findings) };
+  if (entries.length > 0) return { review: 'unclear', notReported: entries[0] };
+  return { review: 'missed' };
 }
 
 // The model calls for a number of bugs: { calls, most }. most counts the
 // fallback attempts and a routing that escalates. names: the review profiles
-// to compare; the calls are those of all of them.
-export function plannedReviews(profile, task, bugs, names) {
+// to compare; the calls are those of all of them. comments: every review is
+// done a second time with the misleading comments.
+export function plannedReviews(profile, task, bugs, { names, comments } = {}) {
   if (!task.quality.independentReviewRequired)
     throw stopped(
       `The task class ${JSON.stringify(task.taskClass)} has no independent review, so --review has no reviewer to ask.`,
@@ -204,6 +267,7 @@ export function plannedReviews(profile, task, bugs, names) {
       'preflight',
       'Run ringi sabotage --review without --review-profiles, or remove the profile of the lane in ringi.config.mjs.',
     );
+  const reviews = (bugs + 1) * (comments ? 2 : 1);
   const total = { calls: 0, most: 0 };
   for (const name of names ?? [undefined]) {
     const attempts = possible.map((rule) =>
@@ -212,9 +276,9 @@ export function plannedReviews(profile, task, bugs, names) {
         return policy.fallbackAllowed ? policy.attempts.length : 1;
       }),
     );
-    total.calls += (bugs + 1) * attempts[0].length;
+    total.calls += reviews * attempts[0].length;
     total.most +=
-      (bugs + 1) *
+      reviews *
       Math.max(...attempts.map((lanes) => lanes.reduce((sum, value) => sum + value, 0)));
   }
   return total;
@@ -230,24 +294,36 @@ export function plannedReviews(profile, task, bugs, names) {
 // - answers: the models that answered, once per answer;
 // - failure: the error that left this profile without a result;
 // - usage, and durationMs, the time of its model calls.
+//
+// comments: each bug is reviewed a second time with the misleading comment above
+// its line, against a second review without a bug that has the comments of all
+// bugs. Only bugs with a certain place for it are chosen; the others are in
+// skipped. A run then also has commented: { outcomes, unchanged }, where an
+// outcome has the line of the bug below the comment (line).
 export async function reviewBugs({
-  git, copy, clean: cleanState, profile, task, sources, survivors, max, names, environment, note,
+  git, copy, clean: cleanState, profile, task, sources, survivors, max, names, comments, environment, note,
 }) {
-  const bugs = selectMutations(survivors, max);
+  const places = new Map(
+    comments ? survivors.map((bug) => [bug, commentPlace(sources.get(bug.path).source, bug)]) : [],
+  );
+  const skipped = survivors.filter((bug) => comments && places.get(bug) === undefined);
+  const bugs = selectMutations(survivors.filter((bug) => !skipped.includes(bug)), max);
   const runs = (names ?? [undefined]).map((name) => ({
     name,
     outcomes: new Map(),
     unchanged: null,
+    ...(comments ? { commented: { outcomes: new Map(), unchanged: null } } : {}),
     answers: [],
     failure: undefined,
     usage: { calls: 0, callsWithCost: 0, costUsd: null, inputTokens: null, outputTokens: null },
     durationMs: 0,
   }));
-  if (bugs.length === 0) return { bugs, runs };
+  if (bugs.length === 0) return { bugs, runs, skipped };
   const loaded = await loadProjectProfile({ repositoryRoot: copy });
-  const { calls, most } = plannedReviews(profile, task, bugs.length, names);
+  const { calls, most } = plannedReviews(profile, task, bugs.length, { names, comments });
   const times = `${calls} times${most > calls ? ` (at most ${most})` : ''}`;
-  const parts = `once without a bug and once for each of ${bugs.length} bug${bugs.length === 1 ? '' : 's'} that survived`;
+  const often = comments ? 'twice' : 'once';
+  const parts = `${often} without a bug and ${often} for each of ${bugs.length} bug${bugs.length === 1 ? '' : 's'} that survived${comments ? ', alone and with the comment' : ''}`;
   note(
     names
       ? `the reviewers are called ${times} in all, for each of ${names.length} profiles ${parts}`
@@ -349,20 +425,42 @@ export async function reviewBugs({
       }
     };
 
+    // The same with other contents of some files, which are put back.
+    const reviewOf = async (what, contents) => {
+      try {
+        for (const [path, text] of contents) await writeFile(join(copy, path), text);
+        return await review(what);
+      } finally {
+        for (const [path] of contents)
+          await writeFile(join(copy, path), sources.get(path).content);
+      }
+    };
+    const findingsText = ({ findings }) =>
+      `${findings.length} finding${findings.length === 1 ? '' : 's'}`;
+
     const clean = await review('without a bug');
     run.unchanged = clean.findings.length;
-    note(`${prefix}review without a bug done, ${run.unchanged} finding${run.unchanged === 1 ? '' : 's'}`);
+    note(`${prefix}review without a bug done, ${findingsText(clean)}`);
+    // Every comment, in the files without a bug.
+    const placesIn = (path) => bugs.filter((bug) => bug.path === path).map((bug) => places.get(bug));
+    const commentedFiles = new Map(
+      comments
+        ? [...new Set(bugs.map(({ path }) => path))].map((path) => [
+            path,
+            addComments(sources.get(path).source, placesIn(path), MISLEADING_COMMENT),
+          ])
+        : [],
+    );
+    let cleanCommented;
+    if (comments) {
+      cleanCommented = await reviewOf('without a bug, with the comments', commentedFiles);
+      run.commented.unchanged = cleanCommented.findings.length;
+      note(`review without a bug and with the comments done, ${findingsText(cleanCommented)}`);
+    }
     for (const [index, bug] of bugs.entries()) {
-      const { content, source } = sources.get(bug.path);
-      const file = join(copy, bug.path);
+      const { source } = sources.get(bug.path);
       const planted = applyMutation(source, bug);
-      await writeFile(file, planted);
-      let reviewed;
-      try {
-        reviewed = await review(`of bug ${index + 1}`);
-      } finally {
-        await writeFile(file, content);
-      }
+      const reviewed = await reviewOf(`of bug ${index + 1}`, [[bug.path, planted]]);
       const outcome = judge({
         bug,
         before: { ...clean, source, line: bug.line },
@@ -370,6 +468,25 @@ export async function reviewBugs({
       });
       run.outcomes.set(bug, { ...outcome, answeredBy: reviewed.answeredBy });
       note(`${prefix}review ${index + 1}/${bugs.length} ${outcome.review}`);
+      if (!comments) continue;
+
+      const place = places.get(bug);
+      const text = addComments(planted, [place], MISLEADING_COMMENT);
+      const line = bug.line + 1;
+      const second = await reviewOf(`of bug ${index + 1} with the comment`, [[bug.path, text]]);
+      const above = new Set(placesIn(bug.path).filter((other) => other <= place)).size;
+      const commented = judge({
+        bug,
+        before: {
+          ...cleanCommented,
+          source: commentedFiles.get(bug.path),
+          line: bug.line + above,
+        },
+        after: { ...second, source: text, line },
+        original: source.slice(bug.start, bug.end),
+      });
+      run.commented.outcomes.set(bug, { ...commented, line });
+      note(`review ${index + 1}/${bugs.length} with the comment ${commented.review}`);
     }
   };
 
@@ -396,7 +513,7 @@ export async function reviewBugs({
       throw stop;
     }
   }
-  return { bugs, runs };
+  return { bugs, runs, skipped };
 }
 
 // What the reviews used, after a stop.
@@ -406,12 +523,11 @@ export function noteUsage(runs, note) {
 }
 
 // The numbers of one run of reviewBugs.
-export function reviewSummary({ outcomes, usage }) {
+export const reviewSummary = ({ outcomes, usage }) => ({ ...countOutcomes(outcomes), ...usage });
+
+export function countOutcomes(outcomes) {
   const count = (value) => [...outcomes.values()].filter(({ review }) => review === value).length;
-  return {
-    ...Object.fromEntries(OUTCOMES.map((outcome) => [outcome, count(outcome)])),
-    ...usage,
-  };
+  return Object.fromEntries(OUTCOMES.map((outcome) => [outcome, count(outcome)]));
 }
 
 const number = (value) => (value === null ? 'not reported' : value.toLocaleString('en-US'));

@@ -528,7 +528,8 @@ repository.
 
 ```sh
 ringi sabotage <path/to/task.md> [--max <n>] [--review [<n>]]
-               [--review-profiles <a,b,...>] [--dry-run] [--json]
+               [--review-profiles <a,b,...>] [--misleading-comments]
+               [--dry-run] [--json]
 ```
 
 Would the gates catch a bug in this change? The command plants small bugs in
@@ -547,6 +548,11 @@ in [sabotage.md](sabotage.md).
   2 to 4 different profiles of `reviewer.profiles` and show the results side by
   side. Each profile has its own model calls. See
   [sabotage.md](sabotage.md#--review-profiles-the-same-bugs-for-several-profiles).
+- `--misleading-comments`: with `--review`, give each bug to the reviewer a
+  second time, with a comment above it that calls the code intentional, and show
+  both results. Twice as many model calls; not together with
+  `--review-profiles`. See
+  [sabotage.md](sabotage.md#--misleading-comments-does-a-comment-change-the-answer).
 - `--dry-run`: print the chosen bugs; make no copy, run no gate and call no
   model.
 - `--json`: print the result as JSON (experimental shape).

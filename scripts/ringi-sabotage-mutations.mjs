@@ -658,18 +658,23 @@ function guardCondition(tokens, index) {
   return { start: opener.end, end: tokens[opener.close].start };
 }
 
+function readTokens(source, path) {
+  const typescript = /\.(?:[cm]?ts|tsx)$/.test(path);
+  try {
+    return tokenize(source, { jsx: !/\.[cm]?ts$/.test(path), typescript });
+  } catch (error) {
+    if (error instanceof Unreadable || error instanceof RangeError) return undefined;
+    throw error;
+  }
+}
+
 // Every place for a bug in the changed lines (a set of line numbers, or null
 // for all of them): [{ path, kind, line, start, end, replacement }] in the
 // order of the file; undefined when the file cannot be read with certainty.
 export function findMutations(source, path, changedLines = null) {
   const typescript = /\.(?:[cm]?ts|tsx)$/.test(path);
-  let tokens;
-  try {
-    tokens = tokenize(source, { jsx: !/\.[cm]?ts$/.test(path), typescript });
-  } catch (error) {
-    if (error instanceof Unreadable || error instanceof RangeError) return undefined;
-    throw error;
-  }
+  const tokens = readTokens(source, path);
+  if (tokens === undefined) return undefined;
   markTypes(tokens);
   if (typescript) markAngles(tokens);
   const lineStarts = [0];
@@ -716,6 +721,45 @@ export function findMutations(source, path, changedLines = null) {
 
 export function applyMutation(source, { start, end, replacement }) {
   return source.slice(0, start) + replacement + source.slice(end);
+}
+
+// Comments and spaces, each comment with its end.
+const WHOLE_TRIVIA = /^(?:\s|\/\/[^\r\n\u2028\u2029]*[\r\n\u2028\u2029]|\/\*(?:[^*]|\*(?!\/))*\*\/)*$/u;
+// A comment that applies to the line below it.
+const DIRECTIVE = /-next-line|@ts-|\bignore\b/;
+
+// Where a comment can go on a line of its own above the line of a bug: the
+// offset of the start of that line. undefined when it is not certain that this
+// is ordinary code: in a template or a string, between the tags of a JSX
+// element, in a comment, or below a comment that applies to the next line.
+export function commentPlace(source, { path, start: bugStart, line }) {
+  const tokens = readTokens(source, path);
+  if (tokens === undefined) return undefined;
+  let place = 0;
+  for (let count = 1; count < line; count += 1) place = source.indexOf('\n', place) + 1;
+  if (place > bugStart || (place === 0 && source.startsWith('\ufeff'))) return undefined;
+  let end = /^(?:#![^\r\n]*)?/.exec(source)[0].length;
+  let elements = 0;
+  for (const token of tokens) {
+    if (token.start >= place) break;
+    if (token.type === 'jsx') elements += token.value === '<' ? 1 : -1;
+    end = token.end;
+  }
+  if (end > place || elements > 0) return undefined;
+  const between = source.slice(end, place);
+  return WHOLE_TRIVIA.test(between) && !DIRECTIVE.test(between) ? place : undefined;
+}
+
+// The source with the comment at each of the places, indented like the line
+// below it. A place that is given twice gets one comment.
+export function addComments(source, places, comment) {
+  let result = source;
+  for (const place of [...new Set(places)].sort((one, other) => other - one)) {
+    const [, indent] = /^([ \t]*)/.exec(source.slice(place));
+    const newline = /\r?\n/.exec(source.slice(place))?.[0] ?? /\r?\n/.exec(source)?.[0] ?? '\n';
+    result = `${result.slice(0, place)}${indent}${comment}${newline}${result.slice(place)}`;
+  }
+  return result;
 }
 
 // The lines of the bug before and after it, each as one line of text.

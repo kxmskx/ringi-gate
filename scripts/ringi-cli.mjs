@@ -365,7 +365,8 @@ async function sabotageCommand(args) {
         if (options.review < 1 || options.review > MAX_REVIEWS)
           return wrong(`--review takes a whole number from 1 to ${MAX_REVIEWS}.`);
       }
-    } else if (argument === '--review-profiles') {
+    } else if (argument === '--misleading-comments') options.misleadingComments = true;
+    else if (argument === '--review-profiles') {
       index += 1;
       const names = (args[index] ?? '').split(',');
       if (
@@ -385,6 +386,10 @@ async function sabotageCommand(args) {
   if (operands.length !== 1) return wrong('sabotage takes exactly one task file.');
   if (options.reviewProfiles && !options.review)
     return wrong('--review-profiles needs --review.');
+  if (options.misleadingComments && !options.review)
+    return wrong('--misleading-comments needs --review.');
+  if (options.misleadingComments && options.reviewProfiles)
+    return wrong('--misleading-comments and --review-profiles cannot be used together.');
   return runSabotage({ ...options, taskPath: operands[0] });
 }
 

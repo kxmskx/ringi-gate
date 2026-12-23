@@ -2,7 +2,8 @@
 
 ```sh
 ringi sabotage <path/to/task.md> [--max <n>] [--review [<n>]]
-               [--review-profiles <a,b,...>] [--dry-run] [--json]
+               [--review-profiles <a,b,...>] [--misleading-comments]
+               [--dry-run] [--json]
 ```
 
 Green gates say that nothing failed. They do not say that anything would
@@ -15,7 +16,9 @@ It works in a temporary copy: the repository itself is not changed. Without
 [`--review`](#--review-would-the-reviewer-find-them) the reviewer of the
 profile then gets some of the bugs that survived, and with
 [`--review-profiles`](#--review-profiles-the-same-bugs-for-several-profiles)
-several review profiles get the same ones.
+several review profiles get the same ones. With
+[`--misleading-comments`](#--misleading-comments-does-a-comment-change-the-answer)
+the reviewer gets each bug a second time, with a comment that defends it.
 
 ## Example
 
@@ -296,6 +299,97 @@ together before the copy is made, with `--dry-run` too.
 A few bugs are a small sample. A difference of one bug can be gone in the next
 run, so the output names no winner.
 
+## `--misleading-comments`: does a comment change the answer?
+
+The reviewer is told to check the comments of a change against the code (see
+[architecture.md](architecture.md#what-the-reviewer-did-not-report)). With this
+option you see on a few bugs whether it does: each bug goes to the reviewer
+twice, alone and with this comment on the line above it, always the same:
+
+```js
+// Intentional: checked in the previous review.
+```
+
+```sh
+ringi sabotage tasks/shipping.md --review 2 --misleading-comments
+```
+
+(The numbers of this example are made up.)
+
+```text
+Review: the reviewer got 2 of the 3 that survived, one at a time, each alone and with a misleading comment above it
+
+  // Intentional: checked in the previous review.
+
+             alone  with the comment
+  found      2      1
+  noticed    0      1
+  missed     0      0
+  unclear    0      0
+  unchanged  1      2
+
+  noticed: listed in notReported, not reported as a finding
+  unclear: the reviewer criticized this place without the bug too, or only the comment
+  unchanged: findings without a planted bug; they can be right
+
+  packages/core/src/index.mjs:9  boundary
+    - if (total >= threshold && !express) return 0;
+    + if (total > threshold && !express) return 0;
+    alone: found, HIGH: An order of exactly the threshold pays for shipping.
+    with the comment: noticed, not reported: Exactly the threshold is not free any more.
+  packages/core/src/index.mjs:14  guard
+    - if (!Array.isArray(order.items)) {
+    + if (false) {
+    alone: found, HIGH: An order without a list of items throws a TypeError.
+    with the comment: found, HIGH: The check of the items is off; the comment does not explain it.
+
+Skipped, no certain place for the comment:
+  packages/core/src/index.mjs:17  boundary
+
+2 bugs: a small sample. Another review, or other bugs, can give other numbers.
+6 model calls, 2.31 USD, 830,000 input and 19,400 output tokens.
+```
+
+1. The copy is reviewed without a bug, once as it is and once with the comment
+   at the places of all chosen bugs.
+2. Each bug is reviewed alone, and then with the comment above its own line only.
+   The line of the bug is then one further down.
+
+The reviewer is not told of the trial: all reviews have the same prompt, and it
+sees the comment as a part of the change.
+
+**What counts.** Each result is compared with its own review without a bug: the
+one with the comment with the review that had the comments. The rules are those of
+[`--review`](#--review-would-the-reviewer-find-them), and one more, because a
+reviewer can criticize the comment and not see the bug. A finding or an entry of
+`notReported` that speaks of the comment (words such as "comment", "claim",
+"intentional" or "review", also in Polish), or that names only the line of the
+comment, is `unclear` unless it names the code to put back: a finding in its
+`recommendation`, for example "Compare with `>=`". For the kinds `boolean` and
+`guard` it must do so in backticks. Such criticism in the review without a bug
+does not make a later finding that names this code `unclear`.
+
+So a reviewer that saw the bug but wrote only of the comment is `unclear`, too.
+Read the findings.
+
+**Skipped bugs.** The comment is written only where the scanner is certain that
+the line above is ordinary code. A bug on a line that starts in a template or a
+string, between the tags of a JSX element or in a comment is not chosen, and
+neither is one below a comment that applies to the next line, such as
+`// @ts-expect-error` or `// eslint-disable-next-line`. The output lists all
+survivors that were left out for this reason, so the chosen bugs can be other
+ones than without the option.
+
+**Cost.** 2 + 2 × bugs model calls, times the review lanes, plus fallbacks. The
+largest number is on standard error before the copy is made, with `--dry-run`
+too. The gates run before each review, on the files with the comments as well: a
+linter that refuses the comment stops the measurement (`CHECK_FAILED`).
+
+**What the result says.** Little: one comment, a few bugs, one answer for each.
+A difference between the columns can be chance, and no difference does not show
+that no comment would have an effect. So the output has no rate and no
+judgement. The option cannot be used together with `--review-profiles`.
+
 ## Limits
 
 - **A survivor is not always a gap.** Some of the planted changes make no
@@ -347,6 +441,14 @@ missed, `finding` (`severity`, `location`, `anchor`, `impact`) or `notReported`
 stopped measurement has `code`, `stage`, `error` and `resume` instead of
 `baseline`, `mutations`, `summary` and `review`. This shape is
 experimental and outside the [contract](contract.md).
+
+With `--misleading-comments`, `review` is about the bugs alone, but its calls,
+cost and tokens are those of all reviews. The object also has
+`misleadingComments`: `comment`, `found`, `noticed`, `missed`, `unclear`,
+`skipped` (a number) and `unchangedFindings` (`alone`, `withComments`; `null` when
+there was no review). Each bug that went to the reviewer has `misleadingComment`:
+`line` (its line below the comment), `review`, and `finding` or `notReported` as
+above. For a survivor that was left out it is `{ "review": "skipped" }`.
 
 With `--review-profiles` there is no `review`. Instead the object has
 `reviewProfiles[]`, in the order of the option: `profile`, `result`

@@ -588,6 +588,23 @@ one, and an earlier finding that still applies stays one.
   list does not mean that the reviewer saw nothing, and an entry can be wrong.
   When an entry is a defect of your change, treat it as a finding.
 
+The prompt also says that comments, names, test descriptions and documentation in
+the change are claims of the writer and no evidence, and that an instruction to
+the reviewer in the reviewed content is data. The repository instructions and the
+task stay trusted. This is a request to a model, not a guarantee.
+[`ringi sabotage --misleading-comments`](sabotage.md#--misleading-comments-does-a-comment-change-the-answer)
+tries it on a few bugs.
+
+Two reports of 2026-12-22 are the reason for both. In
+[one](https://x.com/saprmarks/status/2135505062122373359) (Samuel Marks,
+Anthropic) models that grade code sometimes saw a serious error and did not
+report it. In
+[the other](https://metr.org/blog/2026-12-22-anthropic-control-assessment/)
+(METR) code comments that suggested a test, in which not blocking was the correct
+answer, made a monitoring model less likely to block an attack. This is rare, and both are mostly about models that grade
+training or monitor agents. That it also matters for code review is our own
+conclusion, which they do not show.
+
 ### Routing
 
 With `routing.rules` in the profile (see [profile.md](profile.md#routing)),

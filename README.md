@@ -349,7 +349,8 @@ at a time, in a temporary copy of the repository, runs the gates of the task
 there and shows which bugs survived. With `--review` some of these then go to
 the reviewer, to see which of them it finds, and `--review-profiles
 standard,critical` gives the same bugs to several review profiles and shows the
-results side by side. Without `--review` no model is called.
+results side by side. `--misleading-comments` shows whether a comment that calls
+the code intentional changes the answer. Without `--review` no model is called.
 The repository is not changed (see [docs/sabotage.md](docs/sabotage.md)).
 
 The earlier entry point still works:

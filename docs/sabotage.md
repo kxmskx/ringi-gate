@@ -380,7 +380,9 @@ This is a heuristic: it looks for code in the text and does not understand it. S
 `unclear` often means "read the finding": "exactly 1000 is refused" is right, but
 does not name `>=`. The other way round, a shortened quote of the line, or for
 `guard` a name of the condition in backticks, can still give `found` for criticism
-of the comment alone. So read the impact there, too. Because the left column has the stricter rule
+of the comment alone. For `boolean` and `await` a quote that includes a
+neighbouring line with the same word can do so, too. So read the impact there as
+well. Because the left column has the stricter rule
 too, it can differ from `--review` without this option.
 
 **Skipped bugs.** The comment is written only where the scanner is certain that

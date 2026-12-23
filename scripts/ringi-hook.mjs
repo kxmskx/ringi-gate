@@ -74,8 +74,9 @@ const MAX_ANSWER_CHARACTERS = 9_500;
 const MAX_FINDINGS_CHARACTERS = 6_000;
 const MAX_NOT_REPORTED_CHARACTERS = 1_500;
 const MAX_REASON_CHARACTERS = 1_500;
-// Subagents in one message; each entry then has at least 300 characters.
+// Subagents in one message; each entry then has at least this room.
 const MAX_ENTRIES = 30;
+const MIN_ENTRY_CHARACTERS = 300;
 const MAX_NAMED_PATHS = 10;
 // A brief written this long before the recorded start belongs to a subagent
 // that was started before and is resumed now.
@@ -1138,19 +1139,25 @@ function joined(messages, shown) {
       ? [`${messages.length - shown} more follow with the next stop of the main chat.`]
       : []),
   ].join('\n');
-  // From the last entry on: approvals are short, and what they leave goes to
-  // the entries before them.
+  // First the entries that are no approval, so that no list in an approval takes
+  // the room of findings; each approval keeps MIN_ENTRY_CHARACTERS. Approvals
+  // share what is left.
   let left = MAX_ANSWER_CHARACTERS - head.length;
   const entries = [];
-  for (let index = shown - 1; index >= 0; index -= 1) {
+  const approvals = messages.slice(0, shown).filter(({ verdict }) => verdict === 'APPROVE').length;
+  const others = shown - approvals;
+  const order = [...Array(shown).keys()].reverse();
+  for (const [done, index] of [...order.slice(approvals), ...order.slice(0, approvals)].entries()) {
     const entry = `\n\n${index + 1}. ${messages[index].text.replace(/^Ringi: /, '').replaceAll('\n', '\n   ')}`;
-    const room = Math.floor(left / (index + 1));
-    entries.unshift(
+    const room =
+      done < others
+        ? Math.floor((left - approvals * MIN_ENTRY_CHARACTERS) / (others - done))
+        : Math.floor(left / (shown - done));
+    entries[index] =
       entry.length > room
         ? `${entry.slice(0, room - CUT.length).toWellFormed()}${CUT}`
-        : entry,
-    );
-    left -= entries[0].length;
+        : entry;
+    left -= entries[index].length;
   }
   return `${head}${entries.join('')}`;
 }

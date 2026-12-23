@@ -9,9 +9,10 @@ is published by hand, without provenance; later versions are published by
 
 - The reviewer says what it saw and did not report: its answer has the new
   required list `notReported` (at most 20 entries, each with a reason). It is
-  for an old, unrelated problem or a suspicion that it could not confirm; a
-  defect of the change stays a finding, as the prompt now says. The list changes
-  neither the verdict nor the rounds nor a STOP code, and neither the writer nor
+  only for a problem in code that the change neither touches nor affects, and for
+  something that it could not check or confirm. A confirmed problem of the changed
+  code stays a finding, and in doubt it is one, as the prompt now says. The list
+  changes neither the verdict nor the rounds nor a STOP code, and neither the writer nor
   a later reviewer gets it. You see it after `APPROVE` too: in the report
   (`findings.notReported`, `rounds[].reviewer.output.notReported`), at the end
   of the terminal output and in the message of the hooks. `ringi ci review`

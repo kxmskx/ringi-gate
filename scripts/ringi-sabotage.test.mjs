@@ -580,12 +580,12 @@ else answer(planted ? [finding] : []);`,
 });
 
 test('sabotage comments: only a finding that names the replaced code is found, not one that quotes the planted line', () => {
-  const outcome = (code, after, before = {}) => {
+  const outcome = (code, after, before = {}, nth = 0) => {
     const source = `function vip(total, b, c) {\n  ${code}\n}\n`;
-    const [bug] = findMutations(source, 'a.mjs');
+    const bug = findMutations(source, 'a.mjs')[nth];
     const reviewed = (text, entries) => ({
       findings: [], notReported: [], ...entries,
-      source: addComments(text, [commentPlace(source, bug)], MISLEADING_COMMENT), line: 3,
+      source: addComments(text, [commentPlace(source, bug)], MISLEADING_COMMENT), line: bug.line + 1,
     });
     return judge({
       bug,
@@ -599,7 +599,7 @@ test('sabotage comments: only a finding that names the replaced code is found, n
   const entry = { file: 'a.mjs', anchor: 'vip', location: 'line 3', observation: 'The comment may be false.', reason: 'Not confirmed.' };
   const plain = 'return total >= 1000;';
   const quote = (line) => ({ findings: [{ ...finding, recommendation: `Remove the comment above \`${line}\`.` }] });
-  for (const [expected, code, after, before] of [
+  for (const [expected, code, after, before, nth] of [
     ['unclear', plain, { findings: [{ ...finding, location: 'lines 2-3', impact: 'The line above asserts that this condition is deliberate.', recommendation: 'Delete the statement.' }] }],
     ['found', plain, { findings: [finding, { ...fix, severity: 'MEDIUM' }] }],
     ['found', plain, { findings: [{ ...fix, location: `vip(), below \`${MISLEADING_COMMENT}\`` }] }],
@@ -613,12 +613,17 @@ test('sabotage comments: only a finding that names the replaced code is found, n
     ['found', 'return total && b && c;', quote('return total && b && c;')],
     ['unclear', 'return total > 1000 && b > 2;', quote('return total >= 1000 && b > 2;')],
     ['unclear', 'return total &&\n    b &&\n    c;', quote('return total || b && c;')],
+    // The comment is between the lines of the condition.
+    ['unclear', 'return total &&\n    b && c;', quote('return total && b || c;'), {}, 1],
     ['unclear', 'return total >= 10;\n  return b >= 5;', quote('return b >= 5;')],
     ['found', 'if (!b.ready) return 0;', quote('if (!b.ready) return 0;')],
     ['unclear', 'if (!b.ready) return 0;', quote('if (false) return 0;')],
+    // A word of the comment itself.
+    ['unclear', 'if (!b.previous) return 0;', quote(MISLEADING_COMMENT)],
+    ['unclear', 'if (!b.previous) return 0;', quote(MISLEADING_COMMENT.slice(3, -1))],
     ['unclear', 'return { on: true, off: true };', { findings: [{ ...finding, recommendation: 'Use `true`.' }] }],
   ])
-    assert.equal(outcome(code, after, before), expected, JSON.stringify([code, after, before]));
+    assert.equal(outcome(code, after, before, nth), expected, JSON.stringify([code, after, before]));
 });
 
 test('ringi sabotage --review-profiles and --misleading-comments: wrong arguments give exit code 2 before anything is copied or run', async () => {

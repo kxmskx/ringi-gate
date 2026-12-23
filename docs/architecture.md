@@ -571,10 +571,13 @@ entries with `file`, `anchor`, `location`, `observation` and `reason`, with the
 limits and path rules of a finding. A missing list or a wrong entry is
 `INVALID_AGENT_OUTPUT`.
 
-The prompt says what belongs there: an old problem that has nothing to do with
-the change, or a suspicion that the reviewer could not confirm. A defect that
-the change introduces, exposes or makes relevant is a finding, also a subtle
-one, and an earlier finding that still applies stays one.
+The prompt says that only two things belong there: a problem in code that the
+change neither touches nor affects, and something that the reviewer could not
+check or confirm. A confirmed problem of the changed code is a finding, also when
+it is subtle and when the task does not mention it or allows more than one
+reading. In doubt the reviewer is to report a finding, as `LOW` if it is minor:
+the list does not raise the bar for one. An earlier finding that still applies
+stays a finding.
 
 - **It decides nothing.** The verdict, the rounds, the zero findings policy and
   the STOP codes are the same with and without entries. No writer and no later

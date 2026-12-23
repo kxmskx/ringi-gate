@@ -41,7 +41,9 @@ import { HOOK_HELP, hookCommand, HOSTS } from './ringi-hook.mjs';
 import { runHostInit, runInit } from './ringi-init.mjs';
 import {
   DEFAULT_BUGS,
+  DEFAULT_REVIEWS,
   MAX_BUGS,
+  MAX_REVIEWS,
   runSabotage,
   SABOTAGE_HELP,
 } from './ringi-sabotage.mjs';
@@ -353,6 +355,15 @@ async function sabotageCommand(args) {
       if (!/^[1-9]\d?$/.test(value) || Number(value) > MAX_BUGS)
         return wrong(`--max must be a whole number from 1 to ${MAX_BUGS}.`);
       options.max = Number(value);
+    } else if (argument === '--review') {
+      // The number is optional; anything else after it is the next argument.
+      options.review = DEFAULT_REVIEWS;
+      if (/^\d+$/.test(args[index + 1] ?? '')) {
+        index += 1;
+        options.review = Number(args[index]);
+        if (options.review < 1 || options.review > MAX_REVIEWS)
+          return wrong(`--review takes a whole number from 1 to ${MAX_REVIEWS}.`);
+      }
     } else if (argument.startsWith('-'))
       return wrong(`unknown option ${JSON.stringify(argument)} for sabotage.`);
     else operands.push(argument);

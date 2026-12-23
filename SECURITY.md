@@ -177,6 +177,12 @@ on.
   passing fresh gates and, for a task class with review, a fresh review with
   no unresolved findings.
   Without these options a run writes nothing in the state directory.
+  With `regressionProof` in the profile, the checkpoint of a correction round
+  also holds the source of the changed files as they were reviewed. This is
+  the one part of a checkpoint that is **not redacted**: a secret in such a
+  file is in `.agent-review-loop/runs/<runId>/checkpoint.json` (mode `0600`)
+  until the review of the round or a stop that cannot be resumed, and stays
+  there after a stop that can be.
 - `ringi hook` keeps its own state there, in `hosts/` (directories `0700`,
   files `0600`): fingerprints, the paths and content hashes of uncommitted
   files, findings and verdicts, no key, no brief and no file content. For
@@ -364,7 +370,9 @@ CLI's admin-managed settings.
   pnpmfile, whose `updateConfig` hook can change every setting, stay with the
   project: `pnpm-workspace.yaml` and `.pnpmfile.cjs` are dependency inputs, so a
   change during a run stops it, but what they say before the run is trusted like
-  the scripts of `package.json`.
+  the scripts of `package.json`. A pnpmfile of another name (`pnpmfile` in
+  `pnpm-workspace.yaml`), `package.yaml` and `package.json5` are not dependency
+  inputs: a change of them during a run is only part of the diff that is reviewed.
 - In an npm project, npm comes from `PATH` and is trusted like Node.js and
   Git: Ringi compares only its version, not its files. Ringi overrides the npm
   settings that can make a gate exit with 0 without running its script

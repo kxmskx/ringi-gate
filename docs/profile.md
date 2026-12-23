@@ -219,6 +219,7 @@ export const PROFILE = {
   // providerModules: optional list of provider module objects
   // ci: optional { docsPaths, lanes } for ringi ci (the lanes of CI)
   // hosts: optional { checks } for ringi hook (changes under an agent host)
+  // regressionProof: optional { severities }: a corrected finding needs a test that was red before
   // createPresenters: optional function returning presentation hooks
 };
 ```
@@ -292,6 +293,8 @@ or the `pnpm` field of `package.json`:
   outside. When `pnpm-workspace.yaml` sets one of them (not to `false`) and the
   profile has a pnpm check, the run stops with `INVALID_CONFIGURATION`;
   `recursive` only matters for a check without `--filter`.
+- `legacyDirFiltering: true` makes `pnpm -r run` inside a script leave out every
+  package below the root and pass. Ringi does not check it: do not combine the two.
 - The same code stops a run when a check of the profile has a `--filter` that
   matches no package, a `--filter` package without the script `test` (pnpm
   accepts only that missing script), or an empty script.
@@ -1315,6 +1318,95 @@ hosts: { checks: ['pnpm run test'] },
 Any other key of `hosts` is `INVALID_CONFIGURATION`, reserved for later
 options.
 
+### `regressionProof`
+
+Optional. When the reviewer finds a bug that the gates missed, the writer
+corrects it, and nothing asks for a test. With this key the correction must
+bring one that fails on the code before it and passes after it. Ringi checks
+this itself, without a model. A profile without the key behaves exactly as
+before.
+
+```js
+regressionProof: { severities: ['BLOCKER', 'HIGH'] },
+```
+
+- `severities`: the severities of the findings that need a proof, a non-empty
+  list from `BLOCKER`, `HIGH`, `MEDIUM` and `LOW` without duplicates.
+
+After a correction round with such a finding and green gates, Ringi makes a
+temporary copy of the repository (as [`ringi sabotage`](sabotage.md) does),
+puts the changed files back to the version that was reviewed, keeps the
+corrected tests and runs the gates of the task there, except the `git` ones,
+in their order until one fails. Then the same gates, from the first up to the
+one that failed, run with the corrected code, and all must pass. Then they run
+with the reviewed code again, and the same one must fail again. Only this
+sequence is a proof. The run then goes on to the review. Otherwise it stops
+with `REGRESSION_NOT_PROVEN`, which cannot be resumed: no test was added or
+changed, every gate also passed with the old code, the first gate that did not
+pass ran out of time, or the second or third step had another result. A gate that did not start, was killed or was interrupted stops the
+run with its own code and is never a proof. The repository itself is only read.
+
+A test is a file named `*.test.*` or `*.spec.*`, or any file in a directory
+`test`, `tests` or `__tests__`. The writer is told in the correction round
+which findings need a test, and to answer `NEEDS_HUMAN` when none can be
+written. No proof is needed:
+
+- for a finding on a test file or on a `.md` or `.mdx` file, and for one the
+  writer rejected;
+- when the correction changed nothing but tests: there is no other version of
+  the code to compare (`no-code-change` in the report);
+- with `--review-only`, in `ringi ci review`, in the `analysis` mode, in a
+  documentation class and in a class without review.
+
+`ringi hook` ignores the key: it does not keep the reviewed version of the
+files ([agent-hosts.md](agent-hosts.md)).
+
+What a proof does not say:
+
+- There is one proof per round, not one per finding.
+- The test may be red on the old code for another reason than the bug: it
+  imports something, or a file at a new place, that did not exist there. Then a
+  move of a file with a changed import in an existing test is already a proof.
+  A type check or a lint gate that goes red counts too. `detail` in the report
+  shows the output of the gate, and the reviewer still judges the round.
+- A gate that fails now and then can still fail, pass and fail in just this
+  order. One that fails half of the time does so in 1 of 8 runs, one that
+  fails in 1 of 10 in fewer than 1 of 100.
+- Files that Git ignores and files in directories that the review leaves out
+  (`dist`, `coverage`, `tmp` and others) stay as the gates leave them, also a
+  file that only a changed `.gitignore` hides or shows. When the writer itself
+  changed such a file and no gate builds it, for example a generated client,
+  both versions of the code run with the new file: the old code can be red
+  because of it and not because of a test. Let a gate build such files. A
+  database or a
+  container is the same one that the gates of the run use.
+
+What stops a run although the correction may be good:
+
+- tests with other names, such as `foo_test.go` or `e2e/login.ts`;
+- code in a directory named `test`, which counts as a test;
+- a test that needs a helper or a configuration outside the test files that the
+  same correction changed, because that file goes back too;
+- a gate that does not pass in a copy of the repository at another path;
+- tests that read files that Git ignores and that only the writer built: the
+  reviewed code then runs with the corrected build and is green;
+- a correction that writes a file and changes `.gitignore` so that Git no
+  longer ignores the file, also a new one: its earlier content is not known.
+  This stop names the file and adds no entry to `regressionProof`.
+
+A task that has only `git` gates stops in the preflight with
+`INVALID_CONFIGURATION`. The cost is one copy of the repository and at most
+three runs of each gate up to the one that fails (one run of every gate when
+none fails). An interrupt (Ctrl+C, also a second one, `Ctrl+\`, `SIGTERM` or a
+closed terminal) during the proof ends its gate, removes the copy and stops the
+run. With `--checkpoint` the changed files as they were reviewed are stored in
+the checkpoint, not redacted (see
+[cli.md](cli.md#checkpoints-and-resume)); more than 8 MB of them stop the run
+with `SNAPSHOT_TOO_LARGE`.
+
+Any other key of `regressionProof` is `INVALID_CONFIGURATION`, reserved for
+later options.
+
 ### `title`, `tempPrefix`, `createPresenters`
 
 - `title` and `tempPrefix` are non-empty strings without control characters;
@@ -1544,6 +1636,14 @@ the same `promptGuidance`, and [`ringi verify`](cli.md#ringi-verify)
 fails when the report and the ledger differ in it (one has it and the other
 does not, or a hash differs). A run without `prompts` has no such field in
 the report or the ledger.
+
+A run with [`regressionProof`](#regressionproof) in which a correction needed
+a proof adds `regressionProof` to the report, one entry per such round:
+`round`, `findings` (their ids), `tests` (the test files added or changed),
+`result` (`proven`, `not-proven` or `no-code-change`), `gate` and `detail` (the
+gate that failed on the reviewed code and the end of its output, only when
+`proven`) and `reason` (only when `not-proven`: `no-test-change`, `green`,
+`timeout` or `unstable`). A resumed run lists only its own rounds.
 
 A run with [`reviewLanes`](#reviewlanes) adds, once a review stage ran:
 `reviewer.lanes` (one entry per lane and review round: `round`, `id`,

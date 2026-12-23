@@ -5,6 +5,31 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## 2.3.0 — 2026-12-23
+
+- New optional profile key `regressionProof`, for example
+  `{ severities: ['BLOCKER', 'HIGH'] }`: when the writer corrects such a
+  finding, the correction must bring a test that fails on the reviewed code and
+  passes on the corrected one. Ringi checks this with the gates in a temporary
+  copy (reviewed, corrected and reviewed code again) and otherwise stops with
+  the new code `REGRESSION_NOT_PROVEN`. New report field `regressionProof`.
+  With `--checkpoint` the checkpoint then holds the reviewed source of the
+  changed files, not redacted. Nothing changes without the key. The hooks
+  ignore it. See [docs/profile.md](docs/profile.md#regressionproof).
+- `ringi sabotage --review [<n>]`: at most `n` of the planted bugs that
+  survived the gates (default 3) go to the reviewer of the profile, one at a
+  time and without a hint, and the output shows which it found, with the number
+  of model calls and the cost and tokens that the agent CLI reports. Without
+  the option no model is called, as before. See
+  [docs/sabotage.md](docs/sabotage.md#--review-would-the-reviewer-find-them).
+- Fixed: a reviewer that asked for changes (`REQUEST_CHANGES`) without a single
+  finding ended the run with `APPROVE`. Such an answer is now invalid, as in an
+  analysis task: the run stops with `INVALID_AGENT_OUTPUT`.
+- A setting that pnpm cannot read is reported with its code and first line,
+  without the excerpt of the file that pnpm prints.
+- Projects that copy the runner's `scripts/` by a list of files need three
+  more: `ringi-copy.mjs`, `ringi-proof.mjs` and `ringi-sabotage-mutations.mjs`.
+
 ## 2.2.1 — 2026-12-23
 
 - pnpm projects: a gate that ran nothing is no longer green (all versions up

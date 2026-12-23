@@ -35,8 +35,8 @@ import {
 import claude from './hosts/claude.mjs';
 import codex from './hosts/codex.mjs';
 import { generatedTaskMarkdown, quoteData } from './ringi-ci-review.mjs';
+import { readState, repositoryRunner } from './ringi-copy.mjs';
 import { assertProfileCommitted, findRepositoryRoot } from './ringi-doctor.mjs';
-import { readState, repositoryRunner } from './ringi-sabotage.mjs';
 
 export const HOSTS = Object.freeze({ claude, codex });
 

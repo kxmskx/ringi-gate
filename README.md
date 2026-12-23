@@ -326,6 +326,11 @@ starting the writer, for a change written by hand or a second opinion; any
 finding stops the run for a human decision (see
 [docs/cli.md](docs/cli.md#review-only)).
 
+With `regressionProof` in the profile, a correction of a serious finding must
+bring a test that fails on the code before it and passes after it. The runner
+checks this in a temporary copy (see
+[docs/profile.md](docs/profile.md#regressionproof)).
+
 Under Claude Code, hooks can run the same check by themselves when a subagent
 ends with a changed working tree: `ringi init --host claude` writes the hook
 settings, and `ringi hook claude` gives the main chat `APPROVE`, `NEEDS YOU`
@@ -338,8 +343,9 @@ Under another agent host the main chat runs the check itself. See
 `ringi sabotage path/to/task.md` answers another question: would the gates
 catch a bug in this change? It plants small bugs in the changed lines, one
 at a time, in a temporary copy of the repository, runs the gates of the task
-there and shows which bugs survived. No model is called and the repository
-is not changed (see [docs/sabotage.md](docs/sabotage.md)).
+there and shows which bugs survived. With `--review` some of these then go to
+the reviewer, to see which of them it finds. Without it no model is called.
+The repository is not changed (see [docs/sabotage.md](docs/sabotage.md)).
 
 The earlier entry point still works:
 `node scripts/agent-review-loop.mjs path/to/task.md` runs on the repository

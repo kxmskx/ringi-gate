@@ -94,6 +94,12 @@ import {
   t,
   withLocale,
 } from './messages/index.mjs';
+import {
+  correctionDelta,
+  needsProof,
+  proofReason,
+  proveRegression,
+} from './ringi-proof.mjs';
 
 // Moved to the providers module; re-exported for compatibility.
 export { DEFAULT_REVIEW_PROFILE, REVIEW_PROFILES };
@@ -4790,7 +4796,8 @@ async function assertNpmScripts({
 // override says so, when --filter matches no package, when the filtered package
 // has no script test, and for a script of blanks only. Any other missing
 // script stays with pnpm: exit 1. package.json and pnpm-workspace.yaml are
-// dependency inputs, so what holds here holds for the gates.
+// dependency inputs, so what holds here holds for the gates (package.yaml,
+// package.json5 and a pnpmfile of another name are not: SECURITY.md).
 async function assertPnpmGates({ runner, repositoryRoot, environment, profile }) {
   const gates = Object.entries(resolveRunnerProfile(profile).checks)
     .filter(([, { program }]) => program === 'pnpm')
@@ -4816,13 +4823,19 @@ async function assertPnpmGates({ runner, repositoryRoot, environment, profile })
       },
       msg('pnpm.settingsUnreadable'),
     );
+    let answer;
     try {
-      if (result.code === 0) return JSON.parse(result.stdout);
+      answer = JSON.parse(result.stdout);
+      if (result.code === 0) return answer;
     } catch {
       // Refused below.
     }
+    // The message of pnpm goes on with an excerpt of the broken file.
+    const { code, message } = answer?.error ?? {};
     return refuse('pnpm.settingsInvalid', {
-      detail: conciseProcessFailure(result),
+      detail: code
+        ? redactSensitive(`${code}: ${String(message).split('\n')[0]}`)
+        : conciseProcessFailure(result),
     });
   };
   const settings = await readJson(['config', 'list']);
@@ -6158,21 +6171,24 @@ function validateClaudeReview(
       },
     );
   }
-  if (selectedTaskMode === 'analysis') {
+  if (selectedTaskMode === 'analysis')
     validateAnalysisReviewConfirmation(
       value.reviewConfirmation,
       expectedConfirmation,
     );
-    if (
-      (value.verdict === 'APPROVE' && value.findings.length !== 0) ||
-      (value.verdict === 'REQUEST_CHANGES' && value.findings.length === 0)
-    ) {
-      throw new AgentWorkflowError(
-        msg('reviewer.verdictConflict'),
-        { code: 'INVALID_AGENT_OUTPUT', stage: 'reviewer' },
-      );
-    }
-  }
+  // Without a finding there is nothing to correct, and the run would end with
+  // APPROVE. APPROVE with findings is corrected like any other review, but not
+  // in an analysis.
+  if (
+    (value.verdict === 'REQUEST_CHANGES' && value.findings.length === 0) ||
+    (selectedTaskMode === 'analysis' &&
+      value.verdict === 'APPROVE' &&
+      value.findings.length !== 0)
+  )
+    throw new AgentWorkflowError(msg('reviewer.verdictConflict'), {
+      code: 'INVALID_AGENT_OUTPUT',
+      stage: 'reviewer',
+    });
   const analysisHeadingSet = new Set(analysisHeadings);
   for (const finding of value.findings) {
     if (isPlainObject(finding)) {
@@ -6317,6 +6333,8 @@ function codexPrompt({
   // mode only; without it the prompt is exactly the fixed one.
   guidance,
   npm = false,
+  // The ids of the findings whose correction needs a regression proof.
+  proofFindings,
 }) {
   // Order of validation as before the move: model first, then task mode.
   const selectedCodexModel = resolveCodexModel(codexModel);
@@ -6326,6 +6344,7 @@ function codexPrompt({
     locale: currentLocale(),
     ...promptGuidanceOption(guidance, selectedTaskMode, 'implementer'),
     ...(npm ? { npm: true } : {}),
+    ...(proofFindings ? { proofFindings } : {}),
     task,
     round,
     findings,
@@ -6590,6 +6609,7 @@ const RUNNER_PROFILE_KEYS = new Set([
   'hosts',
   'prompts',
   'providerModules',
+  'regressionProof',
   'reviewLanes',
   'routing',
 ]);
@@ -7325,6 +7345,16 @@ function resolveRunnerProfileFields(profile = DEFAULT_RUNNER_PROFILE) {
     );
     if (names.length === 0) invalid();
     resolved.hosts = Object.freeze({ checks: names });
+  }
+  // Regression proof: optional, absent from the default profile; without it
+  // a correction needs no test.
+  if (Object.hasOwn(fields, 'regressionProof')) {
+    const proof = record(resolved.regressionProof, new Set(['severities']));
+    const severities = uniqueList(proof.severities, (severity) =>
+      FINDING_SEVERITIES.includes(severity),
+    );
+    if (severities.length === 0) invalid();
+    resolved.regressionProof = Object.freeze({ severities });
   }
   return Object.freeze(resolved);
 }
@@ -9795,6 +9825,7 @@ async function runCodexRound({
   profile,
   round,
   findings,
+  proofFindings,
   sessionId,
   taskMode = DEFAULT_TASK_MODE,
   codexModel,
@@ -9944,6 +9975,7 @@ async function runCodexRound({
           codexModel: selectedCodexModel,
           guidance,
           npm: npmPath !== undefined,
+          proofFindings,
         }),
         timeoutMs,
         stage: 'implementer',
@@ -11620,6 +11652,42 @@ function checkpointHash(value) {
   }
 }
 
+// The correction of a round in its checkpoint, with the files as they were
+// reviewed: they are no longer in the working tree. Hexadecimal, because
+// redaction would change the text of a file.
+const MAX_CHECKPOINT_CORRECTION_BYTES = 8 * 1024 * 1024;
+function saveCorrection(correction) {
+  if (!correction) return null;
+  const bytes = correction.reviewed.reduce((sum, { size = 0 }) => sum + size, 0);
+  if (bytes > MAX_CHECKPOINT_CORRECTION_BYTES)
+    throw new AgentWorkflowError(msg('proof.tooLarge'), {
+      code: 'SNAPSHOT_TOO_LARGE',
+      stage: 'post-implementer',
+    });
+  return Buffer.from(
+    JSON.stringify({
+      ...correction,
+      reviewed: correction.reviewed.map((entry) =>
+        entry.content ? { ...entry, content: entry.content.toString('base64') } : entry,
+      ),
+    }),
+  ).toString('hex');
+}
+
+// Throws when the checkpoint has no such field: the proof is never skipped.
+function restoreCorrection(saved) {
+  if (saved === null) return undefined;
+  const correction = JSON.parse(Buffer.from(saved, 'hex').toString('utf8'));
+  return {
+    ...correction,
+    reviewed: correction.reviewed.map((entry) =>
+      typeof entry.content === 'string'
+        ? { ...entry, content: Buffer.from(entry.content, 'base64') }
+        : entry,
+    ),
+  };
+}
+
 async function readCheckpointTreeState({ runner, cwd, stage, manifest }) {
   return {
     manifest:
@@ -11876,6 +11944,10 @@ async function runWorkflow(options) {
   let npmProject;
   let npmReport;
   const npmFields = () => (npmReport ? { npm: { ...npmReport } } : {});
+  // One entry per correction round that needed a regression proof.
+  const regressionProofs = [];
+  const regressionProofFields = () =>
+    regressionProofs.length > 0 ? { regressionProof: regressionProofs } : {};
   const runnerViolationFirst = (error, stage) => {
     if (!runnerReport || error?.code === 'RUNNER_MODIFIED') return error;
     try {
@@ -12348,6 +12420,22 @@ async function runWorkflow(options) {
           quality.independentReviewRequired && reviewPolicy.fallbackAllowed,
       },
     });
+    // Does a correction need a test that is red on the reviewed code? A
+    // documentation class and a class without review have none.
+    const proofEnabled =
+      selectedProfile.regressionProof !== undefined &&
+      selectedTaskMode === 'implementation' &&
+      !reviewOnly &&
+      !quality.docs &&
+      quality.independentReviewRequired;
+    if (
+      proofEnabled &&
+      task.checks.every((name) => selectedProfile.checks[name].program === 'git')
+    )
+      throw new AgentWorkflowError(msg('proof.noGate'), {
+        code: 'INVALID_CONFIGURATION',
+        stage: 'preflight',
+      });
     // Review only: the working tree at the start is the candidate, read
     // before the other fingerprints; any later change of it stops the run
     // (WORKING_TREE_CHANGED).
@@ -12486,6 +12574,7 @@ async function runWorkflow(options) {
         // A writer report with a NEEDS_HUMAN response is one too: that
         // response stops the run before its checkpoint is saved.
         let codexReport;
+        let correction;
         try {
           if (!isCheckpointFindings(candidate.findings)) throw new Error();
           if (candidate.phase !== 'review')
@@ -12500,6 +12589,8 @@ async function runWorkflow(options) {
             )
           )
             throw new Error();
+          if (proofEnabled && candidate.phase !== 'review')
+            correction = restoreCorrection(candidate.correction);
         } catch {
           throw checkpointStop('checkpoint.structure', { runId: resume });
         }
@@ -12542,6 +12633,7 @@ async function runWorkflow(options) {
         resumeFrom = {
           ...candidate,
           codexReport,
+          correction,
           ledger: {
             path: ledgerPath(STATE_DIRECTORY, resume),
             events: previousLedger.events,
@@ -12794,6 +12886,11 @@ async function runWorkflow(options) {
       }),
     );
     let sessionId;
+    // What the last correction changed, when it needs a regression proof, and
+    // the manifest hash of the version reviewed last.
+    let correction = resumeFrom?.correction;
+    let reviewedHash =
+      resumeFrom?.phase === 'review' ? resumeFrom.tree.manifest : undefined;
     // A resumed run continues after the last completed phase with the
     // checkpoint's round and findings; the writer's session is not resumed.
     let startRound = 1;
@@ -12835,6 +12932,9 @@ async function runWorkflow(options) {
           identities: [...knownFindingIdentities],
         },
         ...(routing ? { routing: routingCheckpoint() } : {}),
+        ...(proofEnabled && fields.phase !== 'review'
+          ? { correction: saveCorrection(correction) }
+          : {}),
         stop: null,
         ...fields,
       };
@@ -13283,6 +13383,26 @@ async function runWorkflow(options) {
         round === startRound &&
         resumeFrom.phase !== 'review';
       if (resumedWriter) codexResult = { report: resumeFrom.codexReport };
+      else correction = undefined;
+      const proofFindings =
+        proofEnabled && !resumedWriter
+          ? pendingFindings.filter(
+              ({ severity, file }) =>
+                selectedProfile.regressionProof.severities.includes(severity) &&
+                needsProof(file),
+            )
+          : [];
+      // The reviewed version, read before the writer starts.
+      const reviewedAt = Date.now();
+      const reviewedManifest =
+        proofFindings.length > 0
+          ? await readRepositoryManifest({ runner, cwd, stage: 'implementer' })
+          : undefined;
+      if (reviewedManifest && reviewedManifest.hash !== reviewedHash)
+        throw new AgentWorkflowError(msg('snapshot.treeChangedReview'), {
+          code: 'WORKING_TREE_CHANGED',
+          stage: 'implementer',
+        });
       if (!reviewOnly && !resumedWriter) {
         const codexStageId = `round-${round}:implementer`;
         const codexStartedAt = monotonicNow();
@@ -13325,6 +13445,9 @@ async function runWorkflow(options) {
             profile: selectedProfile,
             round,
             findings: pendingFindings,
+            ...(proofFindings.length > 0
+              ? { proofFindings: proofFindings.map(({ findingId }) => findingId) }
+              : {}),
             sessionId,
             taskMode: selectedTaskMode,
             codexModel: selectedCodexModel,
@@ -13511,6 +13634,25 @@ async function runWorkflow(options) {
             : appendIntegrityViolation(humanDecisionError, integrityError);
         }
         if (humanDecisionError) throw humanDecisionError;
+        // A rejected finding has no correction to prove.
+        const corrected = proofFindings
+          .map(({ findingId }) => findingId)
+          .filter((id) =>
+            codexResult.report.findingResponses.some(
+              ({ findingId, status }) => findingId === id && status === 'CONFIRMED',
+            ),
+          );
+        if (corrected.length > 0)
+          correction = {
+            findings: corrected,
+            ...(await correctionDelta({
+              runner,
+              cwd,
+              before: reviewedManifest,
+              after: await readRepositoryManifest({ runner, cwd, stage: 'post-implementer' }),
+              startedAt: reviewedAt,
+            })),
+          };
         await record(
           'writer-round',
           {
@@ -13774,6 +13916,92 @@ async function runWorkflow(options) {
         selectedTaskMode === 'analysis' ? 'analysis' : 'post-checks',
       );
 
+      // The gates are green on the corrected version. With the code as it was
+      // reviewed and the new tests one of them must be red.
+      if (correction) {
+        const { findings, tests } = correction;
+        const proofStage = {
+          id: `round-${round}:regression-proof`,
+          badge: 'INTEGRITY',
+          label: msg('stage.regressionProof'),
+        };
+        const proofStartedAt = monotonicNow();
+        const endProofStage = (status) =>
+          emit({
+            type: 'stage:end',
+            ...proofStage,
+            status,
+            durationMs: monotonicNow() - proofStartedAt,
+          });
+        emit({ type: 'stage:start', ...proofStage });
+        const corrected = await readRepositoryManifest({
+          runner,
+          cwd,
+          stage: 'post-checks',
+        });
+        let outcome;
+        try {
+          outcome = await proveRegression({
+            parent: processRunner,
+            root: cwd,
+            directory: join(tempRoot, `proof-${round}`),
+            checks: task.checks,
+            profile: selectedProfile,
+            environment: checkPreparation.environment,
+            dockerHost: checkPreparation.dockerHost,
+            corrected,
+            delta: correction,
+          });
+        } catch (error) {
+          endProofStage('FAIL');
+          // With the name of the stage: the texts are those of any copy.
+          throw await withImplementerStateViolation(
+            new AgentWorkflowError(
+              msg('proof.failed', {
+                detail: error instanceof Error ? error.message : String(error),
+              }),
+              {
+                code: error instanceof AgentWorkflowError ? error.code : 'PROCESS_FAILED',
+                stage: 'post-checks',
+              },
+            ),
+            'post-checks',
+          );
+        }
+        const { detail, ...result } = outcome;
+        regressionProofs.push({
+          round,
+          findings,
+          tests,
+          ...result,
+          ...(detail ? { detail: boundedUtf8(redactSensitive(detail), 1_000) } : {}),
+        });
+        endProofStage(outcome.result === 'not-proven' ? 'FAIL' : 'PASS');
+        const after = await readRepositoryManifest({
+          runner,
+          cwd,
+          stage: 'post-checks',
+        });
+        if (after.hash !== corrected.hash)
+          throw new AgentWorkflowError(msg('check.treeChangedStop'), {
+            code: 'WORKING_TREE_CHANGED',
+            stage: 'post-checks',
+          });
+        await assertStateStillUnchanged('post-checks');
+        if (outcome.result === 'not-proven')
+          throw new AgentWorkflowError(
+            msg('proof.missing', {
+              findings: findings.join(', '),
+              reason: proofReason(outcome.reason),
+            }),
+            {
+              code: 'REGRESSION_NOT_PROVEN',
+              stage: 'post-checks',
+              resume: msg('proof.resume'),
+            },
+          );
+      }
+
       if (!quality.independentReviewRequired) {
         const review = skippedReviewAudit(quality);
         const roundReport = {
@@ -13824,6 +14052,7 @@ async function runWorkflow(options) {
           ...projectProfileFields(),
           ...runnerFields(),
           ...npmFields(),
+          ...regressionProofFields(),
           ...checkpointFields(),
           ...ledgerFields(),
         };
@@ -13858,6 +14087,7 @@ async function runWorkflow(options) {
         previousFindings: latestFindings,
         findingResponses: codexResult?.report.findingResponses ?? [],
       });
+      reviewedHash = snapshot.sourceHash;
       // The round's snapshot field of the report (round-N.json).
       const snapshotSummary = {
         mode: selectedTaskMode,
@@ -14227,6 +14457,7 @@ async function runWorkflow(options) {
           ...projectProfileFields(),
           ...runnerFields(),
           ...npmFields(),
+          ...regressionProofFields(),
           ...checkpointFields(),
           ...ledgerFields(),
         };
@@ -14322,6 +14553,7 @@ async function runWorkflow(options) {
       ...projectProfileFields(),
       ...runnerFields(),
       ...npmFields(),
+      ...regressionProofFields(),
     };
     // The stop is recorded in the signed checkpoint; after a stop that is
     // not resumable every run of the lineage is revoked in the state
@@ -14337,6 +14569,8 @@ async function runWorkflow(options) {
           key: checkpointContext.key,
           payload: {
             ...checkpointContext.last,
+            // Source text that no later run will need.
+            ...(!resumable && checkpointContext.last.correction ? { correction: null } : {}),
             stop: {
               code: normalized.code,
               stage: normalized.stage ?? null,
@@ -14527,6 +14761,7 @@ async function runWorkflow(options) {
             ...projectProfileFields(),
             ...runnerFields(),
             ...npmFields(),
+            ...regressionProofFields(),
             ...ledgerFields(),
           };
           workflowError = new AgentWorkflowError(warning, {
@@ -14645,6 +14880,7 @@ export const internal = {
   checkNpmProject,
   parsePinnedPnpmSpecification,
   readRepositoryManifest,
+  inspectRepositoryPath,
   copyManifestToSnapshot,
   createReviewContextDirectory,
   writeReviewContextFile,

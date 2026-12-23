@@ -82,13 +82,17 @@ the same options and codes and the same report apart from
 - `--help`, `-h`: help, exit code `0`.
 - `--version`: `ringi (Ringi Gate) <version>`.
 - `--dry-run`: `init` writes nothing; `run` runs the preflight and prints
-  the plan; `sabotage` prints the chosen bugs and runs no gate.
+  the plan; `sabotage` prints the chosen bugs, runs no gate and calls no
+  model.
 - `--json`: machine output of `doctor`, `run`, `verify`, `sabotage` and
   `ci classify`.
 - `--host`: `init`, the agent host whose hook settings are created
   ([cli.md](cli.md#ringi-init)).
 - `--max`: `sabotage`, the largest number of planted bugs
   ([cli.md](cli.md#ringi-sabotage)).
+- `--review`: `sabotage`, the bugs that survived also go to the reviewer; an
+  optional number limits them ([cli.md](cli.md#ringi-sabotage)). Without it
+  `sabotage` calls no model. What counts as found is outside the contract.
 - `--base`, `--head`: `ci classify` and `ci review`, the two commits of
   the diff (full SHAs).
 - `--checks`: `ci classify`, also print the lane's checks.
@@ -147,6 +151,7 @@ starts: an unknown key, at the top level or inside any section, is
 - `providerModules`: [profile.md](profile.md#providermodules).
 - `ci`: [profile.md](profile.md#ci); read only by `ringi ci`.
 - `hosts`: [profile.md](profile.md#hosts); read only by `ringi hook`.
+- `regressionProof`: [profile.md](profile.md#regressionproof).
 <!-- /contract:profile-keys -->
 
 Extension rule: a new optional key, at the top level or in a section, is a
@@ -156,7 +161,7 @@ reserved for later (any key of `routing` other than `rules`, any key of
 or `ci.review.profiles` other than `docs` and `full`, any key of
 `ci.review` other than `profiles`, `maxAttempts`, `timeoutMinutes` and
 `credentials`, a cost limit among them, any key of `hosts` other than
-`checks`, any key of `prompts` other than
+`checks`, any key of `regressionProof` other than `severities`, any key of `prompts` other than
 `implementer` and `reviewer`, any key of a role in `prompts` other than
 `guidance`) stay `INVALID_CONFIGURATION` until a version defines them.
 
@@ -230,6 +235,8 @@ fields:
 - `implementer`, `reviewer`: the roles.
 - `routing`: with `routing` in the profile.
 - `promptGuidance`: with `prompts` in the profile.
+- `regressionProof`: with `regressionProof` in the profile, once a correction
+  needed a proof and the proof had a result.
 - `checkpoint`, `resumedFrom`: with `--checkpoint` or `--resume`.
 - `ledger`: every run with a run directory.
 - `npm`: only in an npm project, once npm was checked: `required` (the
@@ -397,6 +404,7 @@ major change. Messages (`error`) are outside the contract.
 | `PROTECTED_BRANCH` | no | The branch is `main` or `master`. |
 | `PROVIDER_CONTRACT_VIOLATION` | no | A provider module's argv or environment breaks a core check. |
 | `PROVIDER_ROLE_NOT_ALLOWED` | no | A provider module's declaration does not allow the role. |
+| `REGRESSION_NOT_PROVEN` | no | No test proves the correction of a finding (profile key `regressionProof`). |
 | `REVIEWER_FALLBACK_FAILED` | yes | The reviewer's fallback attempt failed. |
 | `REVIEWER_PREFLIGHT_FAILED` | no | The reviewer's host check failed. |
 | `REVIEWER_PROCESS_FAILED` | yes | The reviewer process failed. |

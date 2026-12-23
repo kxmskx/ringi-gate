@@ -211,10 +211,10 @@ Everything below "Later (after 2.0)" is a plan, not a feature. The
   presentation boundary. See [docs/migration-2.0.md](docs/migration-2.0.md).
 
 ## Later (after 2.0, not implemented)
-- `ringi sabotage`, parts 2 and 3: the bugs that survived the gates go to
-  the reviewer, to see which of them the review finds; then a comparison of
-  models and review profiles on the same bugs. Part 1 (the gates alone, no
-  model) is implemented; see [docs/sabotage.md](docs/sabotage.md).
+- `ringi sabotage`, part 3: a comparison of models and review profiles on the
+  same bugs. Parts 1 (the gates alone, no model) and 2 (`--review`: the bugs
+  that survived go to the reviewer) are implemented; see
+  [docs/sabotage.md](docs/sabotage.md).
 - Provider modules for other agent CLIs, each with a checked security
   declaration and conformance fixtures from the real CLI, on the open
   provider interface.

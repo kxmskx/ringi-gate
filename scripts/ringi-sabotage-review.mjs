@@ -43,16 +43,18 @@ export function locationLines(location) {
   const text = location.replace(/`([^`]*)`/g, (_, code) =>
     /^(?:[\w./@-]+:|L|lines?\s+)?\d+(?:[-\u2013:]\d+)*$/i.test(code.trim()) ? code : ' … ',
   );
-  const range = String.raw`\d+(?:\s*[-\u2013]\s*L?\d+)?`;
+  const range = String.raw`\d+(?:\s*(?:[-\u2013]|to|do)\s*L?\d+)?`;
+  const list = String.raw`(${range}(?:\s*(?:,|and|,\s*and|i|oraz)\s*${range})*)(?![\w.]*\w`;
+  // A number at the start or after ": " can also count something: "2 callers".
   const named = new RegExp(
-    String.raw`(?:^\s*|\b(?:lines?|lini\p{L}*|wiersz\p{L}*)\s*|\bL|(?<!\d):\s*)(${range}(?:\s*(?:,|and|,\s*and)\s*${range})*)(?![\w.]*\w)`,
+    String.raw`(?:\b(?:lines?|lini\p{L}*|wiersz\p{L}*)\s*(?:(?:from|od|nr|no\.?)\s*)?|\bL|(?<!\d):(?=\d))${list})` +
+      String.raw`|(?:^\s*|(?<!\d):\s+)${list}|\s*[%\p{L}])`,
     'giu',
   );
-  return [...text.matchAll(named)].flatMap(([, list]) =>
-    [...list.matchAll(/(\d+)(?:\s*[-\u2013]\s*L?(\d+))?/gi)].map(([, first, last]) => [
-      Number(first),
-      Number(last ?? first),
-    ]),
+  return [...text.matchAll(named)].flatMap(([, line, bare]) =>
+    [...(line ?? bare).matchAll(/(\d+)(?:\s*(?:[-\u2013]|to|do)\s*L?(\d+))?/gi)].map(
+      ([, first, last]) => [Number(first), Number(last ?? first)],
+    ),
   );
 }
 
@@ -61,15 +63,27 @@ export function locationLines(location) {
 export function enclosing(source, line) {
   const lines = source.split(/\r?\n/);
   const indentOf = (text) => /^\s*/.exec(text)[0].length;
+  // Does the parenthesis that a line leaves open belong to a function?
+  const opensBody = (index) => {
+    const end = lines.findIndex(
+      (text, other) =>
+        other > index && indentOf(text) === indentOf(lines[index]) && /^\s*\)/.test(text),
+    );
+    return end >= 0 && /\{\s*$|=>/.test(lines[end]);
+  };
   let limit = indentOf(lines[line - 1]) + 1;
   for (let index = line - 1; index >= 0; index -= 1) {
     const text = lines[index];
-    if (!text.trim() || indentOf(text) >= limit) continue;
+    if (!text.trim() || indentOf(text) >= limit || /^\s*[)\]}]/.test(text)) continue;
     limit = indentOf(text);
     const [, name] =
       /\b(?:function\s*\*?|class)\s+([\w$]+)/.exec(text) ??
-      /\b(?:const|let|var)\s+([\w$]+)[^=]*=\s*(?:async\s*)?(?:function\b|\(|[\w$]+\s*=>)/.exec(text) ??
-      /^\s*(?:(?:static|async|get|set|public|private|protected|override)\s+)*[*#]?([\w$]+)\s*\([^)]*\)\s*(?::[^{]+)?\{/.exec(text) ??
+      /\b(?:const|let|var)\s+([\w$]+)[^=]*=\s*(?:async\s*)?(?:function\b|\(.*=>|[\w$]+\s*=>)/.exec(text) ??
+      /^\s*(?:(?:static|async|get|set|public|private|protected|override)\s+)*[*#]?([\w$]+)\s*\([^;]*\)\s*(?::[^{]+)?\{/.exec(text) ??
+      (opensBody(index)
+        ? /\b(?:const|let|var)\s+([\w$]+)[^=]*=\s*(?:async\s*)?\([^)]*$/.exec(text) ??
+          /([\w$]+)\s*\([^)]*$/.exec(text)
+        : undefined) ??
       [];
     if (name && !['if', 'for', 'while', 'switch', 'catch', 'with'].includes(name))
       return { name, line: index + 1 };
@@ -356,12 +370,17 @@ export async function reviewBugs({
           'checks',
         );
       }
-      for (const { name, usage } of runs.slice(0, index + 1))
-        note(`${name === undefined ? '' : `${name}: `}used until the stop: ${usageText(usage)}`);
+      noteUsage(runs.slice(0, index + 1), note);
       throw stop;
     }
   }
   return { bugs, runs };
+}
+
+// What the reviews used, after a stop.
+export function noteUsage(runs, note) {
+  for (const { name, usage } of runs)
+    note(`${name === undefined ? '' : `${name}: `}used until the stop: ${usageText(usage)}`);
 }
 
 // The numbers of one run of reviewBugs.

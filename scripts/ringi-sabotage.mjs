@@ -54,6 +54,7 @@ import {
 } from './ringi-sabotage-mutations.mjs';
 import {
   costText,
+  noteUsage,
   plannedReviews,
   reviewBugs,
   reviewSummary,
@@ -459,13 +460,15 @@ async function measure({ runner, git, last, root, plan }) {
         });
       // The result is valid only for the repository that was measured.
       const changed = stateDifference(original, await readState(git, root, 'checks'));
-      if (changed !== undefined)
+      if (changed !== undefined) {
+        noteUsage(outcome.reviews?.runs ?? [], note);
         throw stopped(
           `The repository changed during the measurement (${changed}), so the result does not describe it.`,
           'WORKING_TREE_CHANGED',
           'checks',
           'Run ringi sabotage again and leave the repository unchanged meanwhile.',
         );
+      }
       return outcome;
     },
   );
@@ -542,7 +545,9 @@ function profileResult(run) {
     profile: run.name,
     ...(run.failure
       ? { result: 'no result', code: run.failure.code, error: printable(run.failure.message) }
-      : { result: 'completed', found, missed, unclear, unchangedFindings: run.unchanged, answeredBy }),
+      : run.unchanged === null
+        ? { result: 'not called' }
+        : { result: 'completed', found, missed, unclear, unchangedFindings: run.unchanged, answeredBy }),
     durationMs: Math.round(run.durationMs),
     ...usage,
   };

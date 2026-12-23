@@ -340,8 +340,8 @@ stopped measurement has `code`, `stage`, `error` and `resume` instead of
 experimental and outside the [contract](contract.md).
 
 With `--review-profiles` there is no `review`. Instead the object has
-`reviewProfiles[]`, in the order of the option: `profile`, `result` (`completed`
-or `no result`), `durationMs` and the usage fields of `review`; when completed
+`reviewProfiles[]`, in the order of the option: `profile`, `result`
+(`completed`, `no result`, or `not called` when no bug survived), `durationMs` and the usage fields of `review`; when completed
 also `found`, `missed`, `unclear`, `unchangedFindings` and `answeredBy[]`
 (`model`, `effort`, `fallback`, `answers`); without a result `code` and `error`.
 Each bug that went to the reviewers has `reviews[]`: `profile`, `review`

@@ -15,6 +15,9 @@ is published by hand, without provenance; later versions are published by
   others go on, and the exit code is `1`. A review lane with its own `profile`
   stops the command. Nothing changes without the option. See
   [docs/sabotage.md](docs/sabotage.md#--review-profiles-the-same-bugs-for-several-profiles).
+- Fixed: `ringi sabotage --review` counted a bug as missed when the reviewer
+  named its function and the declaration was over several lines or had nested
+  parentheses, and it read lists such as "lines 30 to 42" as one line.
 
 ## 2.3.0 — 2026-12-23
 

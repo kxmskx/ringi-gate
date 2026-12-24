@@ -4846,9 +4846,12 @@ test('a new workspace file above the repository is a changed dependency input; i
     ]) {
       const options = { runner, repositoryRoot: directory, npm };
       const baseline = await internal.createDependencyInputFingerprint(options);
+      // Another project above the repository, such as the main checkout of a
+      // worktree, may change.
+      if (npm) await writeFile(join(directory, name), '{ "version": "2.0.0" }\n');
       await internal.assertDependencyInputsUnchanged({ ...options, baseline });
       await mkdir(dirname(join(directory, name)), { recursive: true });
-      await writeFile(join(directory, name), '{}\n');
+      await writeFile(join(directory, name), '{ "workspaces": ["repo"] }\n');
       await assert.rejects(
         internal.assertDependencyInputsUnchanged({ ...options, baseline }),
         (error) =>
@@ -8527,6 +8530,7 @@ test('redaction finds secrets in JSON, between colour codes, in private keys and
     [`before\n${key.join('\n')}\nafter`, 'before\n***\nafter'],
     [key.map((line) => `api test: ${line}`).join('\n'), 'api test: ***'],
     [`got ${key.join(' ')} here`, 'got *** here'],
+    [`got ${key.join('<br>')} here`, 'got *** here'],
     [`one\u0085${['ghp', secret].join('_')}`, 'one\n***'],
     [nested({ pem: `${key.join('\n')}\n` }), nested({ pem: '***\n' })],
     // Without its last or its first line.

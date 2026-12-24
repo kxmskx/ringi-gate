@@ -1587,7 +1587,7 @@ function cleanControlCharacters(value) {
 const KEY_MARKER =
   /-----(BEGIN|END) (?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?-----/g;
 const KEY_RUN =
-  /(?<![A-Za-z0-9+/])(?![0-9a-f]+(?![A-Za-z0-9+/=]))[A-Za-z0-9+/]{32,}={0,2}(?=[ \t]*(?:[\r\n]|$)|[\\"'`]|[ \t]*-----|[ \t]+(?:[A-Za-z0-9+/]{32}|[A-Za-z0-9+/]{1,31}={0,2}[ \t]*(?:-----|[\r\n]|$)))/g;
+  /(?<![A-Za-z0-9+/])(?![0-9a-f]+(?![A-Za-z0-9+/=]))[A-Za-z0-9+/]{32,}={0,2}(?=[ \t]*(?:[\r\n,;<|│]|$)|[\\"'`]|[ \t]*-----|[ \t]+(?:[A-Za-z0-9+/]{32}|[A-Za-z0-9+/]{1,31}={0,2}[ \t]*(?:-----|[\r\n]|$)))/g;
 const KEY_LAST_LINE =
   /(?:\s|\\+[nr])+[A-Za-z0-9+/]{1,31}={0,2}(?=\\|["']|[ \t]*(?:[\r\n]|$))/y;
 const KEY_GAP = 200;
@@ -4617,14 +4617,28 @@ function isDependencyInputPath(path) {
   return DEPENDENCY_INPUT_NAMES.has(name) || name.endsWith('.patch');
 }
 
+// Of a package.json above the root npm uses only the field workspaces.
+const isManifestAbove = (path) =>
+  path.startsWith('..') && basename(path) === 'package.json';
+function workspacesOf(manifest) {
+  try {
+    const { workspaces } = JSON.parse(manifest);
+    return workspaces === undefined ? undefined : Buffer.from(JSON.stringify(workspaces));
+  } catch {
+    // npm passes over a file that it cannot parse.
+    return undefined;
+  }
+}
+
 // A file as pnpm or npm reads it, behind a link and outside the repository too:
 // only whether it exists and its content count.
 async function inspectInputContent(repositoryRoot, path) {
   const file = resolve(repositoryRoot, path);
   const metadata = await stat(file).catch(() => undefined);
-  const content = metadata?.isFile()
+  let content = metadata?.isFile()
     ? await readFile(file).catch(() => undefined)
     : undefined;
+  if (content !== undefined && isManifestAbove(path)) content = workspacesOf(content);
   return content === undefined
     ? { path, type: 'missing', size: 0, hash: null }
     : {
@@ -4722,9 +4736,11 @@ async function createDependencyInputFingerprint({
     .flatMap((path) =>
       /\.[cm]?js$/.test(path) ? [path] : [path, `${path}.js`, join(path, 'index.js')],
     );
-  const others = await Promise.all(
-    [...unlisted, ...named].map((path) => inspectInputContent(repositoryRoot, path)),
-  );
+  const others = (
+    await Promise.all(
+      [...unlisted, ...named].map((path) => inspectInputContent(repositoryRoot, path)),
+    )
+  ).filter(({ path, type }) => type === 'file' || !isManifestAbove(path));
   // In the order of the paths: whether Git lists a file does not count.
   const compared = [...entries, ...others].sort((left, right) =>
     left.path < right.path ? -1 : left.path > right.path ? 1 : 0,

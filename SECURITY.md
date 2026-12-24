@@ -253,8 +253,8 @@ secret, the reviewer CLI's credential. Its threat model is in
   Corepack, and the merge commit must have the base
   and the head of the event as its parents.
 - **Ringi Gate 2.5.0 and earlier did start pnpm in the pull request's tree.**
-  In a project with a pnpmfile a pull request could then run its own code in
-  the job with the secret; see the [changelog](CHANGELOG.md) for who could do
+  In a project with a pnpmfile, or with a Git hook that comes from the repository,
+  a pull request could then run its own code in the job with the secret; see the [changelog](CHANGELOG.md) for who could do
   it and what to do.
 - Git writes the pull request's tree without hooks, but a filter, `textconv`,
   `fsmonitor`, `core.hooksPath` or `include.path` in the Git configuration of that
@@ -388,8 +388,8 @@ CLI's admin-managed settings.
   but only by name (not `*.patch`), and only in the directory of a package whose
   manifest Git does not ignore and in the directories above it, up to the root.
   Not in the excluded directories listed above. Above the root only the file that
-  makes the repository a part of a workspace is compared: `package.json` for npm,
-  and `pnpm-workspace.yaml` for pnpm when the root has none.
+  makes the repository a part of a workspace is compared: the field `workspaces`
+  of a `package.json` for npm, and `pnpm-workspace.yaml` for pnpm when the root has none.
 - A file that one of these files leads to is not a dependency input: one that a
   pnpmfile loads (also the `main` of a directory that `pnpmfile` names), the program of `scriptShell` (in npm `script-shell`), a file
   that `nodeOptions` or `node-options` loads, a plugin of `configDependencies`

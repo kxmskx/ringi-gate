@@ -7,6 +7,9 @@ is published by hand, without provenance; later versions are published by
 
 ## 2.6.0 — 2026-12-24
 
+A run that was stopped under 2.5.0 cannot be continued with `--resume` in 2.6.0, as
+with every new version: start it again.
+
 - **Security fix in `ringi ci review`: a pull request could run its own code in
   the job that holds the reviewer's secret.** In a project with pnpm the command
   started pnpm after it had put the files of the pull request in place, and pnpm
@@ -24,9 +27,10 @@ is published by hand, without provenance; later versions are published by
       by an install script), a filter, `textconv`, `fsmonitor` or an included
       configuration file. The example workflow installs with `--ignore-scripts`
       and has none.
-  - Who could use it: someone who may push to the repository, and only after a
-    person had approved the environment of the review job. A pull request from a
-    fork gets no secret and was stopped before this point.
+  - Who could use it, in a workflow set up as in [docs/ci.md](docs/ci.md): someone
+    who may push to the repository, and only after a person had approved the
+    environment of the review job; a pull request from a fork gets no secret. A
+    workflow of your own without such an environment has no such protection.
   - What to do: update, and install the dependencies in the review job with
     `--ignore-scripts`. If you are affected and cannot rule out that such a
     pull request was reviewed, replace the reviewer's secret and look at the
@@ -51,8 +55,8 @@ is published by hand, without provenance; later versions are published by
     directory of every package and in the directories above it, up to the root.
     Before, this held only for `.npmrc` in an npm project;
   - a file above the repository that makes it a part of a workspace:
-    `package.json` for npm, and `pnpm-workspace.yaml` for pnpm when the root of the
-    repository has none;
+    the field `workspaces` of a `package.json` for npm, and `pnpm-workspace.yaml`
+    for pnpm when the root of the repository has none;
   - the files that `pnpmfile` and `globalPnpmfile` in `pnpm-workspace.yaml` name.
 
   The message of the stop now names the first changed files, since a file that

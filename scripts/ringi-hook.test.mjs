@@ -310,6 +310,17 @@ test('ringi hook: the failure at the end of a long gate output reaches the agent
     await write('RED 2\n');
     const last = hook(events.stop('g1', { active: true }));
     assert.match(last.systemMessage, /^Ringi: NEEDS YOU\n[\s\S]*^\| not ok: the last test$/m);
+
+    // Two of them share one message, and each still shows its failure.
+    hook(await events.start('g2', 'Write it.'));
+    await write('RED 3\n');
+    hook(events.stop('g2'));
+    hook(events.stop('g2', { active: true }));
+    const { reason } = hook(events.idle());
+    assert.match(reason, /^Ringi: .* of 2 subagents$/m);
+    assert.ok(reason.length <= 9_500);
+    assert.equal(reason.match(/^ {3}(?:\| )+not ok: the last test$/gm).length, 2);
+    assert.equal(reason.match(/^ {3}(?:\| )*Log: /gm).length, 2);
     assert.equal((await fixture.reviews()).length, 0);
   } finally {
     await fixture.remove();

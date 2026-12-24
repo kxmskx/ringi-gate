@@ -1213,19 +1213,27 @@ function joined(messages, shown) {
   const others = shown - approvals;
   const order = [...Array(shown).keys()].reverse();
   for (const [done, index] of [...order.slice(approvals), ...order.slice(0, approvals)].entries()) {
-    const entry = `\n\n${index + 1}. ${messages[index].text.replace(/^Ringi: /, '').replaceAll('\n', '\n   ')}`;
+    const { verdict, text: full } = messages[index];
+    const entryOf = (value) =>
+      `\n\n${index + 1}. ${value.replace(/^Ringi: /, '').replaceAll('\n', '\n   ')}`;
     const room =
       done < others
         ? Math.floor((left - approvals * MIN_ENTRY_CHARACTERS) / (others - done))
         : Math.floor(left / (shown - done));
-    entries[index] =
-      entry.length > room
-        ? `${entry.slice(0, room - CUT.length).toWellFormed()}${CUT}`
-        : entry;
+    entries[index] = entryOf(full);
+    if (entries[index].length > room && verdict === 'APPROVE')
+      entries[index] = `${entries[index].slice(0, room - CUT.length).toWellFormed()}${CUT}`;
+    // A failure of a gate is at the end of its output, and what the verdict
+    // means at the end of the message: these keep both ends.
+    for (let size = room; entries[index].length > room; size = Math.floor(size * 0.9))
+      entries[index] = `${entryOf(cutEntry(full, size))}${CUT}`;
     left -= entries[index].length;
   }
   return `${head}${entries.join('')}`;
 }
+// What follows the marker can be the rest of a line that had a mark.
+const cutEntry = (value, size) =>
+  cutMiddle(value, size).replace(/^(…\[.*\]…\n)(?!\| )/m, '$1| ');
 const CUT = '… (cut; the reports are in .agent-review-loop/runs/)';
 
 // The hook that reviews this subagent is still at work.

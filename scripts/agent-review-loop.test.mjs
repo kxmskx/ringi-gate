@@ -8417,6 +8417,7 @@ test('a secret on either side of a cut is redacted, wherever the cut is', () => 
     ['API_TOKEN', secret].join('='),
     `PASSWORD:\n  ${secret}`,
     `Authorization : Basic ${secret}`,
+    `Authorization\n:\nBasic\n${secret}`,
   ])
     // Of 400 bytes the first 100 and the last 300 are kept.
     for (const cut of [100, filler.length - 300])

@@ -821,6 +821,13 @@ function notReportedLines(report, locale = currentLocale()) {
   ];
 }
 
+// The warnings of the report, after the final view for the same reason.
+function warningLines(report, locale) {
+  return (report?.warnings ?? []).map((warning) =>
+    t(locale, 'dashboard.warning', { warning: cleanText(warning, 400) }),
+  );
+}
+
 function appendEventLines(state, event, nowMs) {
   const locale = stateLocale(state);
   if (event.type === 'metadata') {
@@ -1337,7 +1344,7 @@ export function createTerminalDashboard({
     // One stable final summary on the original screen; never erase its history.
     write(
       output,
-      `${[view(mode === 'interactive'), ...notReportedLines(report, stateLocale(state))].join('\n')}\n`,
+      `${[view(mode === 'interactive'), ...warningLines(report, stateLocale(state)), ...notReportedLines(report, stateLocale(state))].join('\n')}\n`,
     );
   }
   function dispose() {

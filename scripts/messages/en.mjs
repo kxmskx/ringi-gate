@@ -40,6 +40,8 @@ export default Object.freeze({
   'config.modelUnsupported': 'Model {model} is not supported by provider {provider}.',
 
   'run.interrupted': 'Workflow interrupted by Ctrl+C.',
+  'run.integrityUnfinished':
+    'Integrity checks not finished because of the interrupt, so not passed: {stages}.',
   'run.maxRounds':
     'The limit of {maxRounds} rounds was reached with open findings. A human decides.',
   'run.reviewOnlyFindings':
@@ -527,6 +529,7 @@ export default Object.freeze({
   'dashboard.agentLine': 'Model {model} · effort {effort} · attempt {attempt}/{limit}{fallback}',
   'dashboard.error': 'Error {error}',
   'dashboard.next': 'Next {resume}',
+  'dashboard.warning': 'Warning {warning}',
   'dashboard.modeLine': 'Mode {mode} · {round} · branch {branch}',
   'dashboard.classLine': 'Class {taskClass} · review {review}',
   'dashboard.reviewNotRequired': 'Review NOT_REQUIRED · no independent review',

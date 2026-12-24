@@ -538,8 +538,8 @@ one reviewer per lane instead of one reviewer:
   valid result stops the run with that lane's own stop code (for example
   `REVIEWER_PROCESS_FAILED`, `TIMEOUT`, `INVALID_AGENT_OUTPUT`,
   `SNAPSHOT_CHANGED`) and the report's `lane` field. When several lanes
-  fail, a stop that is not resumable comes first, then the profile's lane
-  order. No partial result is merged. For `SNAPSHOT_CHANGED` and
+  fail, a stop that is not resumable comes first, then an interrupt, then the
+  profile's lane order. No partial result is merged. For `SNAPSHOT_CHANGED` and
   `WORKING_TREE_CHANGED`, `lane` names the first lane whose check saw the
   change, not necessarily the lane whose process made it. A stop of the
   merge (such as `AMBIGUOUS_FINDING_IDENTITY`) names its lane in `lane`,
@@ -721,7 +721,9 @@ Resumable stops are an allowlist (`RESUMABLE_STOP_CODES`, listed in
 [cli.md](cli.md#checkpoints-and-resume)): a failed or interrupted gate, a
 failed or timed-out process and unusable agent output. Every other code,
 including one added later, is not resumable, and neither is any stop with
-`integrityViolations`.
+`integrityViolations`. An integrity check that Ctrl+C itself interrupted is
+not a violation but is reported as unfinished; what the resume then does not
+see is in [cli.md](cli.md#checkpoints-and-resume).
 
 Limits. The signature detects a checkpoint changed without the key. It is
 not a boundary against code that runs as the user: the writer (sandboxes

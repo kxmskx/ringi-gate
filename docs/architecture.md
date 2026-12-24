@@ -886,7 +886,9 @@ settings. Any option, alias or abbreviation makes another argv and is refused.
   these excluded paths are not detected.
 - Snapshot: content hash of the read-only copy, plus a hash of the diff.
 - Dependencies: fingerprints of dependency input files (`package.json`,
-  lockfiles, workspace and package manager configuration) and of installed
+  `package.yaml`, `package.json5`, lockfiles, workspace and package manager
+  configuration, pnpmfiles, also those that the pnpm settings name; those that
+  Git ignores too, in the directories of the packages and above them) and of installed
   pnpm metadata in `node_modules` (in an npm project
   `node_modules/.package-lock.json`).
 - Secrets: findings are identified by a hash of label and match. In

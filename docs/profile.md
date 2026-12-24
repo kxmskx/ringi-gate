@@ -303,6 +303,11 @@ or the `pnpm` field of `package.json`:
   them, like the scripts themselves. So does what the `updateConfig` hook of a
   pnpmfile changes: Ringi does not check it. With `enablePrePostScripts: false`
   the `pre` and `post` scripts of a gate do not run, as the project asks.
+- The files that `pnpmfile` (also as a list) and `globalPnpmfile` name are
+  dependency inputs, like `.pnpmfile.cjs`: a change during the run stops it
+  with `DEPENDENCY_INPUT_CHANGED`. Ringi reads the settings without running
+  a pnpmfile. What such a file loads is not followed (see
+  [SECURITY.md](../SECURITY.md#what-the-runner-does-not-guarantee)).
 - `pnpm -r` and `pnpm --filter` inside a script follow the rules of pnpm: a
   filter that matches nothing, or a missing `test`, is no error there.
 

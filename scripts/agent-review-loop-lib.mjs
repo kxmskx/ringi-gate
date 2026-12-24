@@ -33,6 +33,7 @@ import {
   rename,
   rm,
   rmdir,
+  stat,
   symlink,
   unlink,
   writeFile,
@@ -47,6 +48,7 @@ import {
   dirname,
   isAbsolute,
   join,
+  normalize,
   posix,
   relative,
   resolve,
@@ -516,8 +518,9 @@ const NPM_DEPENDENCY_FIELDS = [
 ];
 const PNPM_INSTALL_COMMAND = 'pnpm install --frozen-lockfile';
 const NPM_INSTALL_COMMAND = 'npm ci';
+const MANIFEST_NAMES = ['package.json', 'package.yaml', 'package.json5'];
 const DEPENDENCY_INPUT_NAMES = new Set([
-  'package.json',
+  ...MANIFEST_NAMES,
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
   '.npmrc',
@@ -534,6 +537,8 @@ const DEPENDENCY_INPUT_NAMES = new Set([
   'bun.lockb',
   'bunfig.toml',
 ]);
+// How many changed dependency inputs the message of the stop names.
+const MAX_LISTED_INPUTS = 3;
 const ISOLATED_NPMRC = '';
 const WORKING_BRANCHES_BLOCKED = new Set(['main', 'master']);
 const SNAPSHOT_EXCLUDED_SEGMENTS = new Set([
@@ -4612,17 +4617,64 @@ function isDependencyInputPath(path) {
   return DEPENDENCY_INPUT_NAMES.has(name) || name.endsWith('.patch');
 }
 
+// A file as pnpm or npm reads it, behind a link and outside the repository too:
+// only whether it exists and its content count.
+async function inspectInputContent(repositoryRoot, path) {
+  const file = resolve(repositoryRoot, path);
+  const metadata = await stat(file).catch(() => undefined);
+  const content = metadata?.isFile()
+    ? await readFile(file).catch(() => undefined)
+    : undefined;
+  return content === undefined
+    ? { path, type: 'missing', size: 0, hash: null }
+    : {
+        path,
+        type: 'file',
+        size: content.length,
+        hash: createHash('sha256').update(content).digest('hex'),
+      };
+}
+
+// The dependency inputs that the list of Git (known) does not have, because Git
+// ignores them: by name in the directory of every manifest of that list and in
+// the directories above it, up to the root. Package managers look for them there
+// whatever Git says. The names on disk are compared without case, as a
+// case-insensitive file system does.
+async function findUnlistedInputs(repositoryRoot, known) {
+  const directories = new Set(['.']);
+  for (const path of known) {
+    if (!MANIFEST_NAMES.includes(basename(path))) continue;
+    for (let at = dirname(path); !directories.has(at); at = dirname(at))
+      directories.add(at);
+  }
+  const found = await Promise.all(
+    [...directories].map(async (directory) => {
+      const names = await readdir(join(repositoryRoot, directory)).catch((error) => {
+        if (['ENOENT', 'ENOTDIR'].includes(error?.code)) return [];
+        throw error;
+      });
+      return names
+        .filter((name) => DEPENDENCY_INPUT_NAMES.has(asciiLowerCase(name)))
+        .map((name) => join(directory, name));
+    }),
+  );
+  return found.flat().filter((path) => !known.has(path));
+}
+
+// pnpmfiles: the files that the settings pnpmfile and globalPnpmfile name,
+// relative to the root.
 async function createDependencyInputFingerprint({
   runner,
   repositoryRoot,
   stage = 'preflight',
   npm = false,
+  pnpmfiles = [],
 }) {
   let paths = (await listRepositoryPaths(runner, repositoryRoot, stage))
     .filter(isDependencyInputPath)
     .sort();
-  // npm reads the .npmrc next to a package.json also when Git ignores it, and
-  // one with script-shell decides what a gate runs.
+  // An .npmrc that Git ignores is compared below like every other input. In an
+  // npm project it is also one that the validation of the lockfile needs.
   if (npm) {
     const known = new Set(paths);
     for (const path of ['package.json', ...paths]) {
@@ -4653,11 +4705,28 @@ async function createDependencyInputFingerprint({
     }
     entries.push(entry);
   }
+  const unlisted = await findUnlistedInputs(repositoryRoot, new Set(paths));
+  // Without an extension Node.js looks for more than the name itself.
+  const named = pnpmfiles
+    .map((path) => normalize(path))
+    .flatMap((path) =>
+      /\.[cm]?js$/.test(path) ? [path] : [path, `${path}.js`, join(path, 'index.js')],
+    );
+  const others = await Promise.all(
+    [...unlisted, ...named].map((path) => inspectInputContent(repositoryRoot, path)),
+  );
+  // In the order of the paths: whether Git lists a file does not count.
+  const compared = [...entries, ...others].sort((left, right) =>
+    left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
+  );
   return {
     paths,
     entries,
     totalBytes,
-    hash: manifestHash(entries),
+    hash: manifestHash(compared),
+    // Path and hash of every file, for the message of a change.
+    compared: compared.map((entry) => ({ path: entry.path, hash: manifestHash([entry]) })),
+    pnpmfiles,
     ...(npm ? { npm: true } : {}),
   };
 }
@@ -4673,10 +4742,23 @@ async function assertDependencyInputsUnchanged({
     repositoryRoot,
     stage,
     npm: baseline.npm,
+    pnpmfiles: baseline.pnpmfiles,
   });
   if (current.hash !== baseline.hash) {
+    const differences = (from, to) => {
+      const same = new Set(to.compared.map(({ hash }) => hash));
+      return from.compared.filter(({ hash }) => !same.has(hash)).map(({ path }) => path);
+    };
+    const changed = [
+      ...new Set([...differences(baseline, current), ...differences(current, baseline)]),
+    ].sort();
+    const more = changed.length - MAX_LISTED_INPUTS;
     throw new AgentWorkflowError(
       msg('deps.inputsChanged', {
+        files: `${changed
+          .slice(0, MAX_LISTED_INPUTS)
+          .map((path) => redactSensitive(JSON.stringify(path)))
+          .join(', ')}${more > 0 ? ` (+${more})` : ''}`,
         install: baseline.npm ? NPM_INSTALL_COMMAND : PNPM_INSTALL_COMMAND,
       }),
       { code: 'DEPENDENCY_INPUT_CHANGED', stage },
@@ -4689,8 +4771,8 @@ function dependencyStateRepairMessage(reason, install = PNPM_INSTALL_COMMAND) {
 }
 
 const isPnpmValidationInput = (path) =>
-  basename(path) === 'package.json' ||
   [
+    ...MANIFEST_NAMES,
     'pnpm-lock.yaml',
     'pnpm-workspace.yaml',
     '.npmrc',
@@ -4789,6 +4871,7 @@ async function verifyInstalledNpmState({
   dependencyInputs,
   environment,
   tempRoot,
+  gitGatesOnly,
 }) {
   const stop = (code, reason) =>
     new AgentWorkflowError(
@@ -4887,6 +4970,7 @@ async function verifyInstalledNpmState({
         msg('deps.npmManifestMismatch', { path: JSON.stringify(manifestPath) }),
       );
   }
+  if (gitGatesOnly) return;
   const listed = await runNpm(
     NPM_LS_ARGS,
     repositoryRoot,
@@ -4923,6 +5007,7 @@ async function verifyInstalledNpmState({
   }
 }
 
+// gitGatesOnly: only the comparisons of files, without pnpm or npm.
 async function verifyInstalledDependencyState({
   runner,
   repositoryRoot,
@@ -4930,6 +5015,7 @@ async function verifyInstalledDependencyState({
   dependencyInputs,
   environment,
   tempRoot,
+  gitGatesOnly = false,
 }) {
   if (dependencyMetadata.npm)
     return verifyInstalledNpmState({
@@ -4939,6 +5025,7 @@ async function verifyInstalledDependencyState({
       dependencyInputs,
       environment,
       tempRoot,
+      gitGatesOnly,
     });
   const repositoryLock = dependencyInputs.entries.find(
     (entry) => entry.path === 'pnpm-lock.yaml',
@@ -4959,6 +5046,7 @@ async function verifyInstalledDependencyState({
       { code: 'DEPENDENCY_STATE_STALE', stage: 'preflight' },
     );
   }
+  if (gitGatesOnly) return;
 
   const validationRoot = join(tempRoot, 'dependency-validation');
   const storeDirectory = join(validationRoot, '.pnpm-store');
@@ -5220,28 +5308,28 @@ async function assertNpmScripts({
 // pnpm run exits 0 without running anything when a setting that Ringi cannot
 // override says so, when --filter matches no package, when the filtered package
 // has no script test, and for a script of blanks only. Any other missing
-// script stays with pnpm: exit 1. package.json and pnpm-workspace.yaml are
-// dependency inputs, so what holds here holds for the gates (package.yaml,
-// package.json5 and a pnpmfile of another name are not: SECURITY.md).
+// script stays with pnpm: exit 1. The manifests and pnpm-workspace.yaml are
+// dependency inputs, so what holds here holds for the gates. Returns the
+// pnpmfiles that the settings name, which become dependency inputs too.
 async function assertPnpmGates({ runner, repositoryRoot, environment, profile }) {
   const gates = Object.entries(resolveRunnerProfile(profile).checks)
     .filter(([, { program }]) => program === 'pnpm')
     .map(([check, { args }]) => ({ check, ...parsePnpmScriptArgv(args) }));
-  if (gates.length === 0) return;
+  if (gates.length === 0) return [];
   const refuse = (key, values) => {
     throw new AgentWorkflowError(msg(key, values), {
       code: 'INVALID_CONFIGURATION',
       stage: 'preflight',
     });
   };
-  const readJson = async (args) => {
+  const readJson = async (args, settings) => {
     const result = await safeRun(
       runner,
       'pnpm',
       [...args, '--json'],
       {
         cwd: repositoryRoot,
-        env: environment,
+        env: { ...environment, ...settings },
         stage: 'preflight',
         timeoutMs: 30_000,
         exactStdoutLimitBytes: MAX_FILE_BYTES,
@@ -5263,7 +5351,10 @@ async function assertPnpmGates({ runner, repositoryRoot, environment, profile })
         : conciseProcessFailure(result),
     });
   };
-  const settings = await readJson(['config', 'list']);
+  // Without the variable pnpm runs every pnpmfile before it answers.
+  const settings = await readJson(['config', 'list'], {
+    PNPM_CONFIG_IGNORE_PNPMFILE: 'true',
+  });
   const refused = PNPM_REFUSED_SETTINGS.find(
     (name) =>
       settings[name] &&
@@ -5305,6 +5396,9 @@ async function assertPnpmGates({ runner, repositoryRoot, environment, profile })
     )
       refuse('pnpm.emptyScript', { check });
   }
+  return [settings.pnpmfile, settings.globalPnpmfile]
+    .flat()
+    .filter((path) => typeof path === 'string' && path !== '');
 }
 
 // The preflight of an npm project outside a run (doctor): the npm of PATH,
@@ -5779,6 +5873,7 @@ async function assertPackageManagerUnchanged({
   prepared,
   stage,
 }) {
+  if (prepared.gitGatesOnly) return;
   if (prepared.npm)
     await verifyNpmVersion({
       runner,
@@ -5792,18 +5887,33 @@ async function assertPackageManagerUnchanged({
 }
 
 // profile: with it, every gate must fit the package manager of the project.
+// gitGatesOnly: the gates are git commands alone, which need no package manager,
+// so none is started. The working tree may be a pull request, and every pnpm
+// command, pnpm --version too, first runs the pnpmfiles of the project.
 async function createCheckEnvironment({
   runner,
   repositoryRoot,
   tempRoot,
   source = process.env,
   profile,
+  gitGatesOnly = false,
   maxEntries,
   maxBytes,
 }) {
   const dockerHost = readOptionalLocalDockerHost(source);
   const { manager, ...pinned } = await readPackageManager(repositoryRoot);
   if (profile !== undefined) assertCheckPrograms(profile, manager);
+  if (gitGatesOnly)
+    return {
+      environment: await createIsolatedCheckEnvironment({
+        tempRoot,
+        source,
+        corepackHome: join(tempRoot, 'check-environment', 'corepack'),
+        npm: manager === 'npm',
+      }),
+      dockerHost,
+      gitGatesOnly: true,
+    };
   if (manager === 'npm')
     return createNpmCheckEnvironment({
       runner,
@@ -5879,12 +5989,15 @@ async function createCheckEnvironment({
     version: pinned.version,
     label: msg('corepack.labelChecks'),
   });
-  if (profile !== undefined)
-    await assertPnpmGates({ runner, repositoryRoot, environment, profile });
+  const pnpmfiles =
+    profile === undefined
+      ? []
+      : await assertPnpmGates({ runner, repositoryRoot, environment, profile });
   return {
     environment,
     codexEnvironment,
     dockerHost,
+    pnpmfiles,
     packageManager: pinned.specification,
     pnpmVersion: pinned.version,
     cache: checkCache,
@@ -12315,8 +12428,9 @@ async function runWorkflow(options) {
     // the start are the candidate of a single review round.
     reviewOnly = false,
     // ringi ci review only (see docs/ci.md#threat-model): the gates are the
-    // git checks of the task alone, since the candidate is a pull request
-    // whose scripts must not run next to the reviewer's secret; and the
+    // git checks of the task alone and no package manager is started, since
+    // the candidate is a pull request whose code must not run next to the
+    // reviewer's secret; and the
     // reviewer's credentials, { NAME: value }, added to the reviewer's
     // environment and to no other process. Without them nothing changes.
     gitGatesOnly = false,
@@ -13057,7 +13171,7 @@ async function runWorkflow(options) {
       repositoryRoot: cwd,
       npm: Boolean(npmProject),
     });
-    const dependencyInputs = await createDependencyInputFingerprint({
+    let dependencyInputs = await createDependencyInputFingerprint({
       runner,
       repositoryRoot: cwd,
       npm: Boolean(npmProject),
@@ -13111,8 +13225,23 @@ async function runWorkflow(options) {
       tempRoot,
       source: sourceEnvironment,
       profile: selectedProfile,
+      gitGatesOnly,
     });
     npmReport = checkPreparation.npm;
+    // The pnpmfiles that the settings name are known only now.
+    if (checkPreparation.pnpmfiles?.length > 0) {
+      await assertDependencyInputsUnchanged({
+        runner,
+        repositoryRoot: cwd,
+        baseline: dependencyInputs,
+        stage: 'preflight',
+      });
+      dependencyInputs = await createDependencyInputFingerprint({
+        runner,
+        repositoryRoot: cwd,
+        pnpmfiles: checkPreparation.pnpmfiles,
+      });
+    }
     await verifyInstalledDependencyState({
       runner,
       repositoryRoot: cwd,
@@ -13120,6 +13249,7 @@ async function runWorkflow(options) {
       dependencyInputs,
       environment: checkPreparation.environment,
       tempRoot,
+      gitGatesOnly,
     });
     await assertFingerprintsUnchanged('preflight');
 
@@ -13182,7 +13312,7 @@ async function runWorkflow(options) {
           ['maxRounds', candidate.maxRounds === roundLimit],
           // A run that was interrupted, or killed before it could record its
           // stop, may not have finished this check, and the working tree below
-          // leaves out an .npmrc that Git ignores. The record of the installed
+          // leaves out the inputs that Git ignores. The record of the installed
           // packages is not compared: it differs after every new installation,
           // and the preflight has checked it against the lockfile.
           [

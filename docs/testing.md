@@ -114,7 +114,9 @@ time:
   with stand-in agent CLIs that only answer `--version`; its `run --dry-run`
   test uses the real pnpm offline from the local Corepack cache;
 - `scripts/ringi-ci.test.mjs` and `scripts/ringi-ci-review.test.mjs`, the
-  tests of `ringi ci`, with a stand-in review;
+  tests of `ringi ci`, with a stand-in review; one test does the real
+  review-only run with a stand-in reviewer CLI and records the programs it
+  starts;
 - `scripts/ringi-package.test.mjs`, the tests of the npm package (see
   [Package tests](#package-tests));
 - `scripts/ringi-sabotage.test.mjs`, the tests of `ringi sabotage`, which use

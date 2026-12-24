@@ -39,19 +39,19 @@ const MAX_LISTED_PATHS = 20;
 export const REVIEW_TASK_PATH = '.agent-review-loop/ci-review/task.md';
 // Paths of the pull request that the review never takes as data, at any
 // depth and in any ASCII letter case: the instructions and settings of agent
-// CLIs, the dependency inputs the core's preflight reads with pnpm or npm
-// (internal.DEPENDENCY_INPUT_NAMES, package.json among them) and patches of
-// dependencies, installed dependencies and the run state. A pull request
-// that changes one is stopped before the review, so the package manager only
-// ever reads the base's version of them.
+// CLIs, the dependency inputs of the core (internal.DEPENDENCY_INPUT_NAMES,
+// package.json among them) and patches of dependencies, installed dependencies
+// and the run state. A pull request that changes one is stopped before the
+// review: a person reviews it. This list is not what keeps the code of the pull
+// request from running: the review starts no package manager at all
+// (gitGatesOnly), whatever files a pnpmfile or a setting leads to.
 const TRUSTED_FILE_NAMES = new Set(
   [
     'AGENTS.md',
     'CLAUDE.md',
     'CLAUDE.local.md',
     '.mcp.json',
-    // Read by Corepack, which the core's preflight runs (pnpm --version)
-    // in the reviewed checkout: it could change where pnpm comes from.
+    // Read by Corepack: it can change where pnpm comes from.
     '.corepack.env',
     ...internal.DEPENDENCY_INPUT_NAMES,
   ].map(internal.asciiLowerCase),
@@ -371,10 +371,11 @@ async function stageCandidate({ runner, root, head, markdown }) {
       'The checkout has uncommitted or untracked files; ringi ci review needs a clean checkout of the base.',
       { code: 'INVALID_CONFIGURATION' },
     );
+  // Without hooks: a local core.hooksPath may name a directory of the tree.
   await ciGit(
     runner,
     root,
-    ['restore', `--source=${head}`, '--worktree', '--', ':/'],
+    ['-c', 'core.hooksPath=/dev/null', 'restore', `--source=${head}`, '--worktree', '--', ':/'],
     1024 * 1024,
     `git restore --source=${head}`,
   );

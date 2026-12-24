@@ -248,11 +248,17 @@ secret, the reviewer CLI's credential. Its threat model is in
   Corepack's `.corepack.env`, a dependency input (`package.json`, lockfiles, `.npmrc`, `.pnpmfile.cjs`
   and the core's other dependency input names, at any depth), a `.patch`
   file or `node_modules`, or that adds a symbolic link, is refused before
-  any model (`HUMAN_DECISION_REQUIRED`). The core's preflight runs pnpm or npm,
-  which reads the dependency inputs, but only in the base's version, since
-  a pull request that changes them never gets that far. The gates of the
-  review are only `git` checks, and the merge commit must have the base
+  any model (`HUMAN_DECISION_REQUIRED`). The gates of the
+  review are only `git` checks, so `ringi ci review` starts no pnpm, npm or
+  Corepack, and the merge commit must have the base
   and the head of the event as its parents.
+- **Ringi Gate 2.5.0 and earlier did start pnpm in the pull request's tree.**
+  In a project with a pnpmfile a pull request could then run its own code in
+  the job with the secret; see the [changelog](CHANGELOG.md) for who could do
+  it and what to do.
+- Git writes the pull request's tree without hooks, but a filter, `textconv`,
+  `fsmonitor` or `core.hooksPath` in the Git configuration of that job must not
+  lead to a file of the repository: Git would run the pull request's version.
 - The secret is only in the `env` of the review step. `ringi ci review`
   removes every variable whose name ends in `_KEY` or `_TOKEN` from its
   environment before its first process and hands the configured ones only
@@ -260,8 +266,8 @@ secret, the reviewer CLI's credential. Its threat model is in
   `[REDACTED]`, and evidence that would hold one is not copied. A
   configured credential shorter than 8 characters is refused. Removing a
   variable only stops its inheritance: a process of the same user could
-  read `/proc/<pid>/environ`, which is why no input of the pull request
-  reaches a program that runs in the job.
+  read `/proc/<pid>/environ`, which is why nothing of the pull request may
+  run in the job.
 - The cost: `ci.review.maxAttempts` bounds the attempts in one workflow
   run; across runs the limit is the approval of the environment.
 - No `pull_request_target` with a checkout of the pull request, no
@@ -371,11 +377,26 @@ CLI's admin-managed settings.
   script runs (`scriptShell`, `shellEmulator`, `nodeOptions`) or whether its
   `pre` and `post` scripts run (`enablePrePostScripts`), and the code of a
   pnpmfile, whose `updateConfig` hook can change every setting, stay with the
-  project: `pnpm-workspace.yaml` and `.pnpmfile.cjs` are dependency inputs, so a
+  project: the manifests (`package.json`, `package.yaml`, `package.json5`),
+  `pnpm-workspace.yaml` and the pnpmfiles are dependency inputs, so a
   change during a run stops it, but what they say before the run is trusted like
-  the scripts of `package.json`. A pnpmfile of another name (`pnpmfile` in
-  `pnpm-workspace.yaml`), `package.yaml` and `package.json5` are not dependency
-  inputs: a change of them during a run is only part of the diff that is reviewed.
+  the scripts of `package.json`. The pnpmfiles are `.pnpmfile.cjs` and
+  `.pnpmfile.mjs` in the root and, when the profile has a pnpm check, the files
+  that `pnpmfile` and `globalPnpmfile` in `pnpm-workspace.yaml` name.
+- Dependency inputs that Git ignores are compared too, in pnpm and npm projects,
+  but only by name (not `*.patch`), and only in the directory of a package whose
+  manifest Git does not ignore and in the directories above it, up to the root.
+  Not in the excluded directories listed above, and not above the root of the
+  repository. Without a `pnpm-workspace.yaml` in the root, pnpm also uses one
+  from a directory above the repository: keep that file in the root, even with
+  only `packages: []`.
+- A file that one of these files leads to is not a dependency input: one that a
+  pnpmfile loads, the program of `scriptShell` (in npm `script-shell`), a file
+  that `nodeOptions` or `node-options` loads, a plugin of `configDependencies`
+  in `node_modules`. A writer can change it like the code of a test, and with it
+  what a gate does. When Git tracks the file, or does not ignore it, the reviewer
+  sees the change in the diff; otherwise nobody does. Keep such files in the
+  repository, or outside of it where the writer cannot write.
 - In an npm project, npm comes from `PATH` and is trusted like Node.js and
   Git: Ringi compares only its version, not its files. Ringi overrides the npm
   settings that can make a gate exit with 0 without running its script
@@ -385,9 +406,7 @@ CLI's admin-managed settings.
   `pre` or `post` script is then refused, but npm leaves out those of nested
   scripts without a message. Settings that choose how a script runs,
   such as `script-shell` and `node-options`, stay with the project: `.npmrc`
-  is a dependency input, also one that Git ignores next to a `package.json`, so
-  a change during a run stops it (not in the excluded directories listed
-  above), but what it says before the run is trusted like the scripts of
+  is a dependency input, so a change during a run stops it, but what it says before the run is trusted like the scripts of
   `package.json`. The user's `~/.npmrc` is not read: an
   `ignore-scripts` that is set only there does not hold in the gates.
 - Changes to files ignored by Git, and to paths inside the excluded build and

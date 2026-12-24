@@ -206,7 +206,7 @@ export default Object.freeze({
   'deps.inputSymlink': 'Wejście zależności {path} nie może być dowiązaniem symbolicznym.',
   'deps.inputTotalLimit': 'Wejścia zależności przekraczają łączny limit {limit} B.',
   'deps.inputsChanged':
-    'Wejścia zależności zmieniły się podczas workflow. Sprawdź diff, wykonaj świadomie {install} poza pętlą, ponownie zatwierdź zakres i uruchom workflow od początku. Zmiany nie zostały cofnięte.',
+    'Wejścia zależności zmieniły się podczas workflow: {files}. Sprawdź te pliki (pliku ignorowanego przez Git nie ma w diffie), wykonaj świadomie {install} poza pętlą, ponownie zatwierdź zakres i uruchom workflow od początku. Zmiany nie zostały cofnięte.',
   'deps.repair':
     '{reason} Wykonaj ręcznie poza workflow: {install}. Workflow nie naprawia ani nie kopiuje lockfile.',
   'deps.validationEscape': 'Wejście walidacji zależności wychodzi poza katalog tymczasowy.',

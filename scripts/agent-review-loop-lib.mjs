@@ -7822,7 +7822,16 @@ async function readCommittedInstructions({ runner, cwd, head, name }) {
     { input: `${head}:${name}\n` },
   );
   const [first, type] = stdout.split(/\s/);
-  if (first === 'dangling' || type === 'missing') return undefined;
+  if (first === 'dangling') return undefined;
+  if (type === 'missing') {
+    // Git says the same when the object of a file that HEAD has is gone.
+    const { stdout: entry } = await git(['ls-tree', '-z', '--name-only', head, '--', name]);
+    if (entry === '') return undefined;
+    throw new AgentWorkflowError(msg('instructions.unreadable', { name }), {
+      code: 'PROCESS_FAILED',
+      stage: 'preflight',
+    });
+  }
   if (['symlink', 'loop', 'notdir'].includes(first))
     throw new AgentWorkflowError(
       msg('repo.linkEscape', { path: JSON.stringify(name) }),

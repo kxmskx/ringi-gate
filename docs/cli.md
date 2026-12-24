@@ -297,8 +297,8 @@ nothing staged.
 - The reviewer gets `AGENTS.md` and `CLAUDE.md` as they are in `HEAD`, because the
   author of the change may have changed them. A change of these files is part of
   the diff to review, not an instruction, and so is the new text of a file that
-  they name. A file that is not in `HEAD` gives no instructions; the reviewer is
-  told so. It must still exist in the working tree. A link such as
+  they name. A file that is not in `HEAD` under exactly this name (also in letter
+  case) gives no instructions; the reviewer is told so. It must still exist in the working tree. A link such as
   `CLAUDE.md -> AGENTS.md` is followed in `HEAD`; one that leaves the repository
   stops the run with `SYMLINK_ESCAPE`.
 - One round: the gates of the task, the read-only snapshot and the review.

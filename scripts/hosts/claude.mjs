@@ -59,7 +59,10 @@ export default Object.freeze({
   // time. A value that is not a positive number counts as the default: what the
   // host does with it is not documented. Like the host, it reads 1_860_000.
   stopLimit(environment) {
-    const value = Number(String(environment[STALL_VARIABLE] ?? '').replaceAll('_', ''));
+    const given = environment[STALL_VARIABLE];
+    const value = ['string', 'number'].includes(typeof given)
+      ? Number(String(given).replaceAll('_', ''))
+      : 0;
     return {
       ms: value > 0 ? value : DEFAULT_STALL_MS,
       advice: `set ${STALL_VARIABLE} to "${STALL_MS}" under "env" in .claude/settings.json (docs/agent-hosts.md of Ringi)`,

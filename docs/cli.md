@@ -403,8 +403,8 @@ the agents' CLIs); then the run continues only when the signature is valid
 and the task, the profile, the runner, the branch, `HEAD`, the round limit
 and the working tree (manifest and diff) match the checkpoint. After
 `INTERRUPTED`, and when the checkpoint has no recorded stop because the run was
-killed (a second Ctrl+C, `SIGKILL`), the dependency files must match too; in an
-npm project they include an `.npmrc` that Git ignores. `node_modules` may have
+killed (a second Ctrl+C, `SIGKILL`), the dependency files must match too, also
+those that Git ignores. `node_modules` may have
 been installed again: the preflight checks it against the lockfile, as in every
 run, but does not compare it with the stopped run. That check covers which
 versions are installed, not the content of the packages: a changed file in

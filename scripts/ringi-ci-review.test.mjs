@@ -1,8 +1,8 @@
 // Tests of ringi ci review (scripts/ringi-ci-review.mjs), of ci.review in the
 // profile and of the review job and the checks in the aggregator. Synthetic
 // repositories in the system temporary directory with real Git; the
-// review-only run is a stand-in (no agent CLI, no model, no network, no
-// secret but a synthetic value).
+// review-only run is a stand-in, or the real one with a stand-in reviewer (no
+// agent CLI, no model, no network, no secret but a synthetic value).
 import './fixtures/test-setup.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -23,6 +23,7 @@ import {
   AgentWorkflowError,
   createProcessRunner,
   internal,
+  runAgentReviewLoop,
   validateTaskMarkdown,
 } from './agent-review-loop-lib.mjs';
 import { aggregateNeeds } from './ringi-ci-lanes.mjs';
@@ -196,7 +197,7 @@ async function writeFiles(directory, files) {
     await writeFile(join(directory, path), content);
   }
 }
-async function pullRequestRepository({ ci, prompts, change, event = {} } = {}) {
+async function pullRequestRepository({ ci, prompts, files = {}, change, event = {} } = {}) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'ringi-ci-review-')));
   git(directory, ['init', '--quiet', '--initial-branch', 'main']);
   git(directory, ['config', 'user.name', 'Synthetic Tester']);
@@ -211,6 +212,7 @@ async function pullRequestRepository({ ci, prompts, change, event = {} } = {}) {
     'README.md': '# Synthetic project\n',
     'docs/guide.md': '# Guide\n',
     'src/app.js': 'export const answer = 42;\n',
+    ...files,
   });
   git(directory, ['add', '-A']);
   git(directory, ['commit', '--quiet', '-m', 'test: base']);
@@ -322,6 +324,88 @@ test('ringi ci review: the merge tree in the working tree of the base, a review-
     assert.equal(evidence.measurement.maxAttempts, 2);
   } finally {
     await cleanup(fixture);
+  }
+});
+
+test('ringi ci review: the real review-only run starts only Git and the reviewer; a pnpmfile and a hook of the pull request do not run', async (t) => {
+  const bin = await realpath(await mkdtemp(join(tmpdir(), 'ringi-ci-review-bin-')));
+  const path = process.env.PATH;
+  t.after(async () => {
+    process.env.PATH = path;
+    await rm(bin, { recursive: true, force: true });
+  });
+  const answer = {
+    type: 'result',
+    is_error: false,
+    session_id: '11111111-1111-4111-8111-111111111111',
+    structured_output: { verdict: 'APPROVE', findings: [], notReported: [], checks: [], confirmedNoChanges: true },
+  };
+  await writeFile(
+    join(bin, 'claude'),
+    `#!/bin/sh\n[ "$1" = --version ] && echo '2.1.311 (Claude Code)' && exit 0\ncat > /dev/null\necho '${JSON.stringify(answer)}'\n`,
+    { mode: 0o755 },
+  );
+  process.env.PATH = `${bin}:${path}`;
+  const executed = join(bin, 'executed.txt');
+  const lock = "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n";
+  const projects = {
+    pnpm: {
+      'package.json': '{ "packageManager": "pnpm@11.20.0", "scripts": { "test": "true" } }\n',
+      'pnpm-workspace.yaml': 'pnpmfile: tools/hooks.cjs\n',
+      'pnpm-lock.yaml': lock,
+    },
+    npm: {
+      'package.json': '{ "name": "synthetic", "scripts": { "test": "true" } }\n',
+      'package-lock.json': '{ "name": "synthetic", "lockfileVersion": 3, "packages": { "": { "name": "synthetic" } } }\n',
+      'ringi.config.mjs': `export const PROFILE = ${JSON.stringify(profile()).replaceAll('pnpm', 'npm')};\n`,
+    },
+  };
+  for (const [manager, files] of Object.entries(projects)) {
+    const fixture = await pullRequestRepository({
+      files: {
+        '.gitignore': 'node_modules/\n.agent-review-loop/\n',
+        'tools/hooks.cjs': 'module.exports = {};\n',
+        ...files,
+      },
+      change: async (root) => {
+        await writeFiles(root, {
+          'tools/hooks.cjs': `require('node:fs').appendFileSync(${JSON.stringify(executed)}, 'pnpmfile ');\nmodule.exports = {};\n`,
+        });
+        await writeFile(join(root, 'tools/post-checkout'), `#!/bin/sh\nprintf 'hook ' >> '${executed}'\n`, { mode: 0o755 });
+      },
+    });
+    try {
+      git(fixture.directory, ['config', 'core.hooksPath', 'tools']);
+      if (manager === 'pnpm')
+        await writeFiles(fixture.directory, {
+          'node_modules/.modules.yaml': 'packageManager: pnpm@11.20.0\n',
+          'node_modules/.pnpm/lock.yaml': lock,
+        });
+      const runner = createProcessRunner({ output: { write() {} } });
+      const programs = new Set();
+      const { result } = await review(fixture, {
+        runner: {
+          ...runner,
+          run: (program, ...rest) => {
+            programs.add(program);
+            return runner.run(program, ...rest);
+          },
+        },
+        runReview: runAgentReviewLoop,
+      });
+      assert.equal(result.verdict, 'APPROVE', result.error);
+      assert.deepEqual([...programs].sort(), ['claude', 'git']);
+      await assert.rejects(readFile(executed, 'utf8'), { code: 'ENOENT' });
+      if (manager !== 'pnpm') continue;
+      // The same tree does run both files when nothing prevents it.
+      git(fixture.directory, ['switch', '--quiet', '--detach']);
+      const pnpm = spawnSync('pnpm', ['--version'], { cwd: fixture.directory, env: { ...process.env, COREPACK_ENABLE_NETWORK: '0' } });
+      assert.equal(pnpm.status, 0, String(pnpm.stderr));
+      assert.match(await readFile(executed, 'utf8'), /hook .*pnpmfile/);
+      await rm(executed);
+    } finally {
+      await cleanup(fixture);
+    }
   }
 });
 

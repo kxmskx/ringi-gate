@@ -63,16 +63,29 @@ the profile section and the example workflow follow them.
     `CLAUDE.local.md`, `.mcp.json`, a `.claude` segment, at any depth and
     in any ASCII letter case), Corepack's `.corepack.env` (at any depth), a
     dependency input (`package.json`, the lockfiles, `.npmrc`,
-    `.pnpmfile.cjs` and the other names the core's preflight treats as
-    dependency inputs, at any depth), a `.patch` file,
+    `.pnpmfile.cjs` and the other names the core treats as dependency inputs,
+    at any depth), a `.patch` file,
     anything under `node_modules`, or that adds a symbolic link, is refused
     before any model starts (`HUMAN_DECISION_REQUIRED`): a person reviews
     such a change;
   - the dependencies of the reviewed checkout are installed from the base's
-    lockfile before the pull request's tree is put in place. The core's
-    preflight runs pnpm or npm, which reads the dependency inputs of the working
-    tree, but only ever in the base's version: a pull request that changes
-    one is stopped before the review (above);
+    lockfile before the pull request's tree is put in place;
+  - once that tree is in place, `ringi ci review` starts no pnpm, npm or
+    Corepack in this job. Even `pnpm --version` runs the project's pnpmfile,
+    and that file can load any other file of the repository, so no list of file
+    names would be enough. The gates below do not need a package manager.
+    (Ringi Gate 2.5.0 and earlier did start it: see the
+    [changelog](../CHANGELOG.md).) The only programs that start there are Git,
+    the reviewer CLI with `--version`, and the reviewer, which works in the
+    snapshot;
+  - Git writes the pull request's tree without hooks. But the core's Git
+    commands follow the Git configuration of the checkout, of the user and of
+    the system. **In this job do not configure a filter, a `textconv`, an
+    `fsmonitor`, a `core.hooksPath` or an `include.path` that leads to a file of
+    the repository:** Git would run or read the pull request's version of that
+    file. A
+    fresh `actions/checkout` has none; the install scripts of a project can add
+    one, which is why the example installs with `--ignore-scripts`;
   - the gates of the review run are only the profile's `git` checks
     (`git diff --check`); checks that run the project's scripts (`pnpm …`,
     `npm …`)
@@ -95,9 +108,10 @@ the profile section and the example workflow follow them.
   characters is refused, since its value could not be redacted reliably).
   Removing it from the environment only stops inheritance: a process of the
   same user on the runner could still read `/proc/<pid>/environ` of
-  `ringi ci review` or of the reviewer. That is why no input of the pull
-  request reaches a program that runs in the job: its scripts, dependency
-  inputs, hooks and settings are never executed or read as configuration.
+  `ringi ci review` or of the reviewer. That is why nothing of the pull
+  request may run in the job: its scripts, pnpmfiles, hooks and settings are
+  not executed or read as configuration, under the condition for the Git
+  configuration above.
 
 What this does not cover: a person who approves the environment without
 looking at the change, a reviewer CLI that leaks its own credentials, and
@@ -391,8 +405,8 @@ In this order, each step fail-closed:
    both ends of a rename or copy) of the profile or a module it imports;
    `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json`,
    `.corepack.env` or a name of the core's dependency inputs
-   (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`,
-   `.pnpmfile.cjs` and the others) at any
+   (`package.json`, `package.yaml`, `package.json5`, `pnpm-lock.yaml`,
+   `pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs` and the others) at any
    depth, in any ASCII letter case; a name ending in `.patch`; a path with
    a `node_modules`, `.claude` or `.agent-review-loop` segment; or a
    symbolic link on the head side (mode `120000`, added or type-changed)
@@ -409,16 +423,22 @@ In this order, each step fail-closed:
    format and bidirectional characters escaped, under a sentence that says
    they are data, not instructions. No heading, check name, HTML comment or
    line break of theirs reaches the Markdown of the task.
-9. `git restore --source=<head> --worktree` makes the working tree the
-   merge commit's tree (`HEAD` and the index stay the base), and the task is
+9. `git restore --source=<head> --worktree`, without hooks, makes the working
+   tree the merge commit's tree (`HEAD` and the index stay the base), and the task is
    written to `.agent-review-loop/ci-review/task.md` (never over an existing
    file).
 10. The run is `ringi run <task> --review-only --review-profile <profile>`
     of the profile, in the same process, with two differences that only
     `ringi ci review` sets: the gates are only the task's `git` checks (a
-    routing rule's added checks included), and the credentials of
+    routing rule's added checks included), so no package manager is started;
+    and the credentials of
     `ci.review.credentials` are added to the reviewer's environment and to
-    no other process. A run longer than `ci.review.timeoutMinutes` is
+    no other process. The preflight still compares the lockfile with the
+    installed dependencies, but it does not check the version of pnpm or npm,
+    whether a `pnpm` or `npm` check could pass without running its script, or
+    whether the manifests fit the lockfile. These protect only checks that run
+    with the package manager, which this command does not run; `ringi run`
+    still checks them. A run longer than `ci.review.timeoutMinutes` is
     cancelled (`TIMEOUT`). Every other rule of review-only applies: a
     finding is `HUMAN_DECISION_REQUIRED`, secret-like content in the change
     is `SECRET_DETECTED`, changed dependencies stop the preflight.

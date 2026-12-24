@@ -5,8 +5,72 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
-## Unreleased
+## 2.6.0 — 2026-12-24
 
+A run that was stopped under 2.5.0 cannot be continued with `--resume` in 2.6.0, as
+with every new version: start it again.
+
+- **Security fix in `ringi ci review`: a pull request could run its own code in
+  the job that holds the reviewer's secret.** In a project with pnpm the command
+  started pnpm after it had put the files of the pull request in place, and pnpm
+  runs the project's pnpmfile. A changed `.pnpmfile.cjs` was refused, but a
+  pnpmfile of another name, or a file that a pnpmfile loads, was not. Git could
+  also run a hook from those files. Such code could read the secret or falsify the
+  review.
+  - Affected: versions 1.1.0 to 2.5.0, when the profile has `ci.review` and one
+    of these holds:
+    - the base branch has a pnpmfile of another name (`pnpmfile` or
+      `globalPnpmfile` in the settings of pnpm) or one that loads another file of
+      the repository;
+    - in a pnpm or npm project, the Git configuration of the review job leads to
+      files of the repository: hooks (`core.hooksPath`, for example of husky, set
+      by an install script), a filter, `textconv`, `fsmonitor` or an included
+      configuration file. The example workflow installs with `--ignore-scripts`
+      and has none.
+  - Who could use it, in a workflow set up as in [docs/ci.md](docs/ci.md): someone
+    who may push to the repository, and only after a person had approved the
+    environment of the review job; a pull request from a fork gets no secret. A
+    workflow of your own without such an environment has no such protection.
+  - What to do: update, and install the dependencies in the review job with
+    `--ignore-scripts`. If you are affected and cannot rule out that such a
+    pull request was reviewed, replace the reviewer's secret and look at the
+    changes of the files named above. Until you update, do not approve the
+    environment for a pull request that changes them, or turn the review job off.
+  - Now the command starts no pnpm, npm or Corepack at all, whatever the files
+    are called, and Git puts the files of the pull request in place without hooks.
+    The review job therefore no longer notices a wrong version of pnpm or npm, or
+    settings of the base branch with which a check passes without running;
+    `ringi run` still does. The Git
+    configuration of the job must still not lead to files of the repository; see
+    [docs/ci.md](docs/ci.md#threat-model).
+- Security: in a pnpm project a writer could change what a gate runs without a
+  stop, through files that Ringi did not count as dependency inputs. The worst
+  case was a new pnpmfile that the writer also added to `.gitignore`: the gate
+  passed without a check, and the reviewer saw only the line in `.gitignore`. Now
+  these are dependency inputs too, and a change during a run stops it with
+  `DEPENDENCY_INPUT_CHANGED`:
+  - `package.yaml` and `package.json5`, in every directory;
+  - every dependency input that Git ignores, by name (for example
+    `pnpm-workspace.yaml`, `.pnpmfile.cjs`, `.pnp.cjs`, a lockfile), in the
+    directory of every package and in the directories above it, up to the root.
+    Before, this held only for `.npmrc` in an npm project;
+  - a file above the repository that makes it a part of a workspace:
+    the field `workspaces` of a `package.json` for npm, and `pnpm-workspace.yaml`
+    for pnpm when the root of the repository has none;
+  - the files that `pnpmfile` and `globalPnpmfile` in `pnpm-workspace.yaml` name.
+
+  The message of the stop now names the first changed files, since a file that
+  Git ignores is not in the diff.
+
+  **A task that changes such a file on purpose now stops**, as it does for
+  `package.json`: make that change yourself, before the run. An ignored file
+  that is there before the run and does not change stops nothing. A gate that
+  writes one does, for example a test that runs `npm install` in a fixture and
+  leaves an ignored `package-lock.json` there: let it work in a temporary
+  directory. `ringi ci review` refuses a pull
+  request that changes a `package.yaml` or `package.json5`. Files that these
+  files lead to are still not followed; see
+  [SECURITY.md](SECURITY.md#what-the-runner-does-not-guarantee).
 - Fixed: a run with `--checkpoint` that was stopped with Ctrl+C during a gate or
   the review could not be resumed. The integrity checks after it were
   interrupted too, and that counted as a violation. Now it does not when the
@@ -15,7 +79,7 @@ is published by hand, without provenance; later versions are published by
   field `integrityUnfinished`) name the checks that did not finish; for a check
   that is itself the reason of the stop, its `stage` can stand alone. After such a
   stop, and after a run that was killed, `--resume` also compares the dependency
-  files, in an npm project with an `.npmrc` that Git ignores. It does not see
+  files, also those that Git ignores. It does not see
   every change of the Git directory at that moment; see
   [docs/cli.md](docs/cli.md#checkpoints-and-resume).
 - Fixed: Ctrl+C between two stages, such as in the checks after the last gate,

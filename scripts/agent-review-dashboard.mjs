@@ -868,11 +868,16 @@ export function usageAmounts(usage, locale) {
 }
 
 // What the run cost, in one line, or undefined when neither a gate nor an agent
-// ran. A run that continues another one counts only itself. lost: reviews that
+// ran, or nothing at all is known. A run that continues another one counts only itself. lost: reviews that
 // left no report (ringi hook), so the time is not all of it either.
 export function usageLine({ durationMs, usage, resumedFrom, lost } = {}, locale) {
   if (!usage) return undefined;
   const { implementer, reviewer, total } = usage;
+  if (
+    [durationMs, usage.gates.durationMs, usage.review.durationMs, total.costUsd, total.inputTokens]
+      .every((value) => value === null)
+  )
+    return undefined;
   const who =
     implementer.attempts === 0
       ? 'usage.reviewer'

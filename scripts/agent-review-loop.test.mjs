@@ -12,6 +12,7 @@ import { EventEmitter } from 'node:events';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
+  appendFile,
   chmod,
   copyFile,
   link,
@@ -4830,6 +4831,42 @@ test('real offline pnpm detects a manifest out of sync with the lockfile in temp
   }
 });
 
+test('a new workspace file above the repository is a changed dependency input; its name in the message is redacted', async () => {
+  const base = realpathSync(await mkdtemp(join(tmpdir(), 'ringi-above-')));
+  const secret = ['ghp', 'E'.repeat(24)].join('_');
+  const directory = join(base, 'repo');
+  const runner = createProcessRunner({ output: { write() {} } });
+  try {
+    await rename(await createRepository(), directory);
+    command(directory, 'git', ['rm', '--quiet', 'pnpm-workspace.yaml']);
+    for (const [npm, name, shown, start = ''] of [
+      [false, '../pnpm-workspace.yaml', '../pnpm-workspace.yaml'],
+      [true, '../package.json', '../package.json'],
+      [true, '../package.json', '../package.json', '\ufeff'],
+      [false, `${secret}/package.json`, '***/package.json'],
+    ]) {
+      const options = { runner, repositoryRoot: directory, npm };
+      await rm(join(directory, name), { force: true });
+      const baseline = await internal.createDependencyInputFingerprint(options);
+      // Another project above the repository, such as the main checkout of a
+      // worktree, may change.
+      if (npm) await writeFile(join(directory, name), '{ "version": "2.0.0" }\n');
+      await internal.assertDependencyInputsUnchanged({ ...options, baseline });
+      await mkdir(dirname(join(directory, name)), { recursive: true });
+      await writeFile(join(directory, name), `${start}{ "workspaces": ["repo"] }\n`);
+      await assert.rejects(
+        internal.assertDependencyInputsUnchanged({ ...options, baseline }),
+        (error) =>
+          error.code === 'DEPENDENCY_INPUT_CHANGED' &&
+          error.message.includes(JSON.stringify(shown)) &&
+          !error.message.includes(secret),
+      );
+    }
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
 test('a dependency input change after Codex stops the workflow before QA and Claude', async (t) => {
   const cases = [
     [
@@ -4870,19 +4907,67 @@ test('a dependency input change after Codex stops the workflow before QA and Cla
     ['bun.lock', 'bun.lock', '{"synthetic":true}\n'],
     ['bun.lockb', 'bun.lockb', 'synthetic bun lock\n'],
     ['bunfig.toml', 'bunfig.toml', 'synthetic = true\n'],
+    ['workspace package.yaml', 'apps/new/package.yaml', 'name: new\n'],
+    ['workspace package.json5', 'apps/new/package.json5', "{ name: 'new' }\n"],
+    // The writer also adds the file to .gitignore.
+    ...[
+      '.pnpmfile.cjs',
+      '.pnpmfile.mjs',
+      '.pnp.cjs',
+      'pnpm-workspace.yaml',
+      'apps/pnpm-workspace.yaml',
+      'apps/api/.pnp.cjs',
+    ].map((path) => [
+      `${path} that Git ignores`,
+      path,
+      '# synthetic\n',
+      { ignored: true },
+    ]),
+    // Files that a setting of pnpm-workspace.yaml names, read with the real pnpm.
+    ...[
+      ['pnpmfile', 'pnpmfile: tools/hooks.cjs', 'tools/hooks.cjs'],
+      ['pnpmfile as a list', 'pnpmfile: [tools/one.cjs, ./tools/hooks.cjs]', 'tools/hooks.cjs'],
+      ['pnpmfile without an extension', 'pnpmfile: tools/hooks', 'tools/hooks.js'],
+      ['globalPnpmfile', 'globalPnpmfile: tools/hooks.cjs', 'tools/hooks.cjs'],
+    ].map(([label, setting, path]) => [label, path, '// synthetic\n', { setting }]),
   ];
-  for (const [label, path, content] of cases) {
+  for (const [label, path, content, { ignored, setting } = {}] of cases) {
     await t.test(label, async () => {
       const directory = await createRepository();
       const runner = createMockRunner();
+      if (ignored && path === 'pnpm-workspace.yaml') {
+        command(directory, 'git', ['rm', '--quiet', path]);
+        command(directory, 'git', ['commit', '--quiet', '-m', 'test: no workspace file']);
+      }
+      const executed = join(directory, 'node_modules', 'executed.txt');
+      if (setting) {
+        await mkdir(join(directory, 'tools'));
+        for (const file of ['tools/one.cjs', path])
+          await writeFile(
+            join(directory, file),
+            `require('node:fs').appendFileSync(${JSON.stringify(executed)}, process.argv[2] + ' ');\nmodule.exports = {};\n`,
+          );
+        await appendFile(join(directory, 'pnpm-workspace.yaml'), `${setting}\n`);
+      }
       let claudeCalls = 0;
       try {
         await assert.rejects(
           runFixture(directory, {
             runner,
+            workflow: setting
+              ? {
+                  prepareCheckEnvironment: (options) =>
+                    internal.createCheckEnvironment({
+                      ...options,
+                      runner: createProcessRunner({ output: { write() {} } }),
+                    }),
+                }
+              : {},
             codexRound: async ({ round }) => {
               await mkdir(dirname(join(directory, path)), { recursive: true });
               await writeFile(join(directory, path), content);
+              if (ignored)
+                await appendFile(join(directory, '.gitignore'), `${path}\n`);
               await writeFile(
                 join(directory, 'implementation.txt'),
                 `${round}\n`,
@@ -4897,6 +4982,7 @@ test('a dependency input change after Codex stops the workflow before QA and Cla
           (error) =>
             error.code === 'DEPENDENCY_INPUT_CHANGED' &&
             error.stage === 'post-implementer' &&
+            error.message.includes(JSON.stringify(path)) &&
             /pnpm install --frozen-lockfile/.test(error.message),
         );
         assert.equal(
@@ -4904,6 +4990,9 @@ test('a dependency input change after Codex stops the workflow before QA and Cla
           false,
         );
         assert.equal(claudeCalls, 0);
+        // Reading the settings runs no pnpmfile.
+        if (setting)
+          assert.doesNotMatch(await readFile(executed, 'utf8'), /config/);
       } finally {
         await rm(directory, { recursive: true, force: true });
       }
@@ -8443,6 +8532,7 @@ test('redaction finds secrets in JSON, between colour codes, in private keys and
     [`before\n${key.join('\n')}\nafter`, 'before\n***\nafter'],
     [key.map((line) => `api test: ${line}`).join('\n'), 'api test: ***'],
     [`got ${key.join(' ')} here`, 'got *** here'],
+    [`got ${key.join('<br>')} here`, 'got *** here'],
     [`one\u0085${['ghp', secret].join('_')}`, 'one\n***'],
     [nested({ pem: `${key.join('\n')}\n` }), nested({ pem: '***\n' })],
     // Without its last or its first line.

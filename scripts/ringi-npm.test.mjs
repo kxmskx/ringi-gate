@@ -356,6 +356,15 @@ if (!fs.existsSync('../signalled')) {
     assert.equal(resumed.status, 'APPROVE', resumed.error);
   });
 
+test('npm: an .npmrc that the writer adds and that Git ignores stops the run and is named', async (t) => {
+  const { report } = await createProject(t, undefined, {
+    attempts: [['sh', '-c', 'echo .npmrc >> .gitignore; echo script-shell=/usr/bin/true > .npmrc']],
+  });
+  const { code, error } = await report();
+  assert.equal(code, 'DEPENDENCY_INPUT_CHANGED', error);
+  assert.match(error, /"\.npmrc".*npm ci/);
+});
+
 test('npm: settings in .npmrc and empty scripts never make a gate green that checked nothing', async (t) => {
   const npmrc = 'if-present=true\nworkspaces=true\nusage=true\n';
   const workspace = (parts) => {

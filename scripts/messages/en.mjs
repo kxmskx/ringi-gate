@@ -202,7 +202,7 @@ export default Object.freeze({
   'deps.inputSymlink': 'Dependency input {path} must not be a symbolic link.',
   'deps.inputTotalLimit': 'Dependency inputs exceed the total limit of {limit} B.',
   'deps.inputsChanged':
-    'Dependency inputs changed during the workflow. Check the diff, run {install} deliberately outside the loop, approve the scope again and run the workflow from the start. The changes were not reverted.',
+    'Dependency inputs changed during the workflow: {files}. Check these files (a file that Git ignores is not in the diff), run {install} deliberately outside the loop, approve the scope again and run the workflow from the start. The changes were not reverted.',
   'deps.repair':
     '{reason} Run manually outside the workflow: {install}. The workflow does not repair or copy the lockfile.',
   'deps.validationEscape': 'A dependency validation input is outside the temporary directory.',

@@ -61,7 +61,7 @@ function usage(stdout) {
     models.length === 0
       ? undefined
       : models.flatMap((model) => keys.map((key) => model?.[key]))
-          .reduce((total, value) => (value >= 0 ? total + value : NaN), 0);
+          .reduce((total, value) => (typeof value === 'number' && value >= 0 ? total + value : NaN), 0);
   return {
     costUsd: envelope?.total_cost_usd,
     inputTokens: sum('inputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens'),

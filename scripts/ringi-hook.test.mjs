@@ -441,6 +441,100 @@ test('ringi hook: NO VERDICT for invalid JSON, a commit of the subagent, the tim
   }
 });
 
+test('ringi hook: a review that left no figures makes the cost and the time "at least", for both hosts', async () => {
+  for (const host of ['claude', 'codex']) {
+    const fixture = await createFixture();
+    const { events, codex, write } = fixture;
+    const handle = (event, options) => fixture.handle(event, { host: HOSTS[host], ...options });
+    const start = async (id) =>
+      host === 'claude' ? events.start(id, 'Write it.') : codex.prompt(id, 'Write it.');
+    const stop = (id) =>
+      host === 'claude' ? events.stop(id) : codex.stop(id);
+    // The files of the state directory that hold a record in a correction round.
+    const records = async () => {
+      const found = [];
+      for (const entry of await readdir(fixture.env.XDG_STATE_HOME, { recursive: true, withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const path = join(entry.parentPath, entry.name);
+        const text = await readFile(path, 'utf8');
+        if (text.includes('"rounds":1')) found.push({ path, text });
+      }
+      return found;
+    };
+    const amounts = { attempts: 1, attemptsWithCost: 1, costUsd: 1.25, attemptsWithTokens: 1, inputTokens: 81_000, outputTokens: 2_300 };
+    const usage = {
+      gates: { durationMs: 1_000 },
+      review: { durationMs: 2_000 },
+      implementer: { attempts: 0, attemptsWithCost: 0, costUsd: null, attemptsWithTokens: 0, inputTokens: null, outputTokens: null },
+      reviewer: amounts,
+      total: amounts,
+    };
+    const red = async () => {
+      const failure = new AgentWorkflowError('red', { code: 'CHECK_FAILED', stage: 'checks' });
+      failure.report = { code: 'CHECK_FAILED', error: 'red', durationMs: 3_000, usage };
+      throw failure;
+    };
+    const LINE =
+      /^Took at least 3\.0s \(gates 1\.0s, review 2\.0s\); reviewer: at least 1\.25 USD, at least 81,000 input and 2,300 output tokens by the CLI's own figures\.$/m;
+    const firstReview = async (id) => {
+      await handle(await start(id));
+      await write(`${id} 1\n`);
+      assert.equal((await handle(stop(id), { runReview: red })).decision, 'block');
+      await write(`${id} 2\n`);
+    };
+    try {
+      // The first review was one of 2.5.0, which recorded no figures.
+      await firstReview('c1');
+      for (const { path, text } of await records()) {
+        const { spent, ...record } = JSON.parse(text);
+        assert.equal(spent.usage.reviewer.costUsd, 1.25);
+        await writeFile(path, JSON.stringify(record));
+      }
+      const upgraded = (await handle(stop('c1'), { runReview: red })).systemMessage;
+      assert.match(upgraded, /^Ringi: NEEDS YOU\n/);
+      assert.match(upgraded, LINE);
+      await handle(events.idle());
+
+      // The second review does not end in time.
+      await firstReview('c2');
+      const late = (
+        await handle(stop('c2'), {
+          limits: { reviewMs: 60_000, answerMs: 3_000, shortMs: 60_000, cancelMs: 50 },
+          runReview: () => new Promise(() => {}),
+        })
+      ).systemMessage;
+      assert.match(late, /^Ringi: NO VERDICT \(TIMEOUT\)/);
+      assert.match(late, LINE);
+      await handle(events.idle());
+
+      // The host ends the hook during the second review: the state stays as it
+      // is, with the process ID of a hook that no longer runs.
+      const { pid } = spawnSync(process.execPath, ['--version']);
+      await firstReview('c3');
+      let left;
+      await handle(stop('c3'), {
+        runReview: async () => {
+          left = await records();
+          return red();
+        },
+      });
+      for (const { path, text } of left) {
+        const record = JSON.parse(text);
+        if (record.phase === 'reviewing') record.review.pid = pid;
+        await writeFile(path, JSON.stringify(record));
+      }
+      const next =
+        host === 'claude'
+          ? (await handle(events.idle())).reason
+          : (await handle(codex.prompt('c4', 'And now?'))).systemMessage;
+      assert.match(next, /^Ringi: NO VERDICT \(INTERRUPTED\)/);
+      assert.match(next, LINE);
+    } finally {
+      await fixture.remove();
+    }
+  }
+});
+
 test('ringi hook claude: a check ends before the time limit of the host for a subagent and says how to raise it', async () => {
   const fixture = await createFixture();
   const { events, write } = fixture;

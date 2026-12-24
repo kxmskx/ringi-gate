@@ -39,7 +39,7 @@ import {
 } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, types } from 'node:util';
 import { inflateSync } from 'node:zlib';
 import {
   basename,
@@ -1116,8 +1116,7 @@ const ROUTING_ALL_LANES = 'all';
 // CI (ci, read by ringi ci): docsPaths, lanes and the optional review are
 // its only keys; others are reserved for later options. lanes and
 // review.profiles have exactly the docs and the full lane. review has no
-// cost limit: no provider reports a cost to the core, so the key stays
-// reserved until one does.
+// cost limit: the cost is only shown (usage), and the key stays reserved.
 const CI_KEYS = new Set(['docsPaths', 'lanes', 'review']);
 const CI_LANE_KEYS = new Set(['docs', 'full']);
 const CI_REVIEW_KEYS = new Set([
@@ -2653,7 +2652,11 @@ function readUsage(definition, stdout) {
       ? value
       : undefined;
   try {
-    const { costUsd, inputTokens, outputTokens } = definition.usage(stdout) ?? {};
+    const value = definition.usage(stdout) ?? {};
+    const { costUsd, inputTokens, outputTokens } = value;
+    // A promise is no figure, and a rejected one must not end the process.
+    for (const item of [value, costUsd, inputTokens, outputTokens])
+      if (types.isPromise(item)) Promise.resolve(item).catch(() => {});
     const cost = amount(costUsd);
     const [input, output] = [amount(inputTokens), amount(outputTokens)];
     const found = {

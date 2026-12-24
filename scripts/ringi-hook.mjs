@@ -634,11 +634,9 @@ async function onStop(context) {
   const refuse = (code, reason) =>
     finish(noVerdict({ code, reason, event, findings: record.findings, spent: record.spent }));
   if (start.error) return refuse(start.error.code, start.error.message);
-  await save(context, {
-    ...record,
-    phase: 'reviewing',
-    review: { pid: process.pid, until: Date.now() + limits.answerMs },
-  });
+  const claim = { phase: 'reviewing', review: { pid: process.pid, until: Date.now() + limits.answerMs } };
+  const begun = () => save(context, { ...record, ...claim });
+  await begun();
   const root = await findRepositoryRoot(git, event.cwd, environment);
   if (root !== start.root)
     return refuse(
@@ -669,7 +667,7 @@ async function onStop(context) {
     return needsYou('The subagent ended its correction round without a change.', record.findings);
   const task = await briefTask(context, record);
   if (task.reason) return refuse('INVALID_TASK', task.reason);
-  const result = await review(context, { root, tree, start, task });
+  const result = await review(context, { root, tree, start, task, begun });
   if (result.verdict === 'NO VERDICT') return refuse(result.code, result.reason);
   if (result.verdict === 'APPROVE')
     return finish(approveOutcome({ event, start, tree, changed, ...result, spent: record.spent }));
@@ -708,11 +706,27 @@ async function briefTask({ event, host }, { startedAt, resumed = false }) {
   };
 }
 
+// A review that has started and left no figures: one attempt without data.
+const NO_ATTEMPT = { attempts: 0, attemptsWithCost: 0, costUsd: null, attemptsWithTokens: 0, inputTokens: null, outputTokens: null };
+const LOST_ATTEMPT = { ...NO_ATTEMPT, attempts: 1 };
+const LOST_REVIEW = {
+  lost: 1,
+  durationMs: null,
+  usage: {
+    gates: { durationMs: null },
+    review: { durationMs: null },
+    implementer: NO_ATTEMPT,
+    reviewer: LOST_ATTEMPT,
+    total: LOST_ATTEMPT,
+  },
+};
+
 // The gates and the review of the working tree against the task, as
 // ringi run --review-only. NO VERDICT, FINDINGS or APPROVE; only a report
 // that approves exactly this task, HEAD and files is APPROVE.
-async function review(context, { root, tree, start, task }) {
-  const { git, limits, runReview, signals } = context;
+// begun records that the review starts.
+async function review(context, { root, tree, start, task, begun }) {
+  const { git, limits, record, runReview, signals } = context;
   const none = (code, reason) => ({ verdict: 'NO VERDICT', code, reason });
   const runner = context.newRunner();
   await assertProfileCommitted({ runner, root });
@@ -738,6 +752,9 @@ async function review(context, { root, tree, start, task }) {
   let timedOut = false;
   let report;
   let failure;
+  // What the reviews of this subagent or turn cost so far, for its verdict. A
+  // first review by version 2.5.0 left no figures.
+  const before = (record.spent ??= record.rounds > 0 ? LOST_REVIEW : undefined);
   const cancel = () => runner.cancel();
   const timer = setTimeout(() => {
     timedOut = true;
@@ -757,6 +774,9 @@ async function review(context, { root, tree, start, task }) {
     // Of reviews that were killed; one that still runs is younger.
     await removeOld(dirname(directory), /^[0-9a-f]{16}$/, 2 * LIMITS.answerMs);
     await writeFile(join(directory, 'task.md'), markdown, { flag: 'wx', mode: 0o600 });
+    // Lost until its report is here: the host can end this process at any time.
+    record.spent = internal.addUsage(before, LOST_REVIEW);
+    await begun();
     report = await runReview({
       profile,
       projectProfile,
@@ -776,12 +796,10 @@ async function review(context, { root, tree, start, task }) {
     await rm(directory, { recursive: true, force: true }).catch(() => {});
     await rmdir(dirname(directory)).catch(() => {});
   }
-  // Of every review of this subagent or turn, for its verdict.
   if (report?.usage)
-    context.record.spent = internal.addUsage(context.record.spent, {
-      durationMs: report.durationMs,
-      usage: report.usage,
-    });
+    record.spent = internal.addUsage({ durationMs: report.durationMs, usage: report.usage }, before);
+  // It stopped before its first gate.
+  else if (report || failure instanceof AgentWorkflowError) record.spent = before;
   if (timedOut)
     return none(
       'TIMEOUT',
@@ -1470,10 +1488,9 @@ async function onTurnEnd(context) {
     noVerdict({ code, reason, event, findings: record.findings, spent: record.spent });
   const refuse = (code, reason, unchecked) => finish(none(code, reason), unchecked);
   if (start.error) return refuse(start.error.code, start.error.message);
-  await update({
-    phase: 'reviewing',
-    review: { pid: process.pid, until: Date.now() + limits.answerMs },
-  });
+  const claim = { phase: 'reviewing', review: { pid: process.pid, until: Date.now() + limits.answerMs } };
+  const begun = () => update(claim);
+  await begun();
   const atWork = agents.filter(({ startedAt }) => startedAt >= record.startedAt);
   if (atWork.length > 0)
     // Still unchecked: the next turn that ends is checked from this start on.
@@ -1556,7 +1573,7 @@ async function onTurnEnd(context) {
     return refuse('INTEGRITY_CHECK_FAILED', 'A record of this chat is damaged, so Ringi cannot tell what the user asked for.');
   const task = turnTask(covered, messages);
   if (task.reason) return refuse('INVALID_TASK', task.reason);
-  const result = await review(context, { root, tree, start, task });
+  const result = await review(context, { root, tree, start, task, begun });
   // The host may have given up on this hook: the record stays without a
   // verdict, so that the next message reports the turn.
   if (context.signalled)

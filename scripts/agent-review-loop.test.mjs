@@ -11569,15 +11569,49 @@ test('usage: the report adds up every attempt, a resumed session counts once, an
         assert.deepEqual(total, expected.total);
         assert.deepEqual([gateTime, review], [{ durationMs: 240_000 }, { durationMs: 360_000 }]);
         assert.equal(usageLine(report, 'en'), expected.en);
+        for (const locale of ['en', 'pl'])
+          assert.equal(redactSensitive(usageLine(report, locale)), usageLine(report, locale));
         assert.match(
           usageLine({ ...report, resumedFrom: 'run-1' }, 'pl'),
-          /^Czas 10m 0s \(bramki 4m 0s, review 6m 0s\); wykonawca i reviewer: co najmniej \d,75 USD, .*; bez przebiegu run-1, który ten kontynuuje$/,
+          /^Czas 10m 0s \(bramki 4m 0s, review 6m 0s\); wykonawca i reviewer: co najmniej \d,75 USD, co najmniej [\d\s]+ tokenów wejściowych i \d+ wyjściowych według samego CLI; bez przebiegu run-1, który ten kontynuuje$/,
         );
       } finally {
         await rm(directory, { recursive: true, force: true });
       }
     });
   }
+  await t.test('every lane, a failed attempt and one that ran out of time', async () => {
+    const directory = await createRepository();
+    await writeFile(join(directory, 'implementation.txt'), 'written by hand\n');
+    let failed = false;
+    const runner = createMockRunner({
+      onRun: (program, args, options) => {
+        if (args[0] === '--version' || options.stage !== 'reviewer' || program !== 'claude') return undefined;
+        const answer = (cost) =>
+          claudeEnvelope({ structured_output: approveReview().review, ...claudeUsage(cost, 1_000, 100) });
+        const lane = REVIEW_LANES.find(({ focus }) => options.input.includes(focus)).id;
+        if (lane === 'tests') return { ...result(answer(4), 143), timedOut: true };
+        if (lane === 'security' || failed) return result(answer(2));
+        failed = true;
+        return result(answer(1), 1, 'overloaded_error');
+      },
+    });
+    try {
+      const { code, report } = await stopOf(
+        runReviewOnlyFixture(directory, {
+          runner,
+          claudeReview: internal.runClaudeReview,
+          workflow: { profile: LANE_PROFILE },
+        }),
+      );
+      assert.equal(code, 'TIMEOUT');
+      assert.deepEqual(report.usage.reviewer, {
+        attempts: 4, attemptsWithCost: 4, costUsd: 9, attemptsWithTokens: 4, inputTokens: 4_000, outputTokens: 400,
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 });
 
 test('usage: a value that is not a finite, non-negative number is unknown, never 0, a stop or text', async (t) => {
@@ -11585,17 +11619,31 @@ test('usage: a value that is not a finite, non-negative number is unknown, never
   const cases = {
     'a text and a negative number': claudeEnvelope({ ...review, ...claudeUsage('9 USD\u001b[2J', 100, -1) }),
     'a number out of range': claudeEnvelope({ ...review, total_cost_usd: 0 }).replace('"total_cost_usd":0', '"total_cost_usd":1e999'),
+    'null and true': claudeEnvelope({
+      ...review,
+      total_cost_usd: null,
+      modelUsage: {
+        'claude-opus-5': { inputTokens: null, cacheReadInputTokens: null, cacheCreationInputTokens: null, outputTokens: true },
+      },
+    }),
     'no figures': claudeEnvelope(review),
-    'usage() that throws': undefined,
+    'usage() that throws': () => {
+      throw new Error('no figures');
+    },
+    // An unhandled rejection fails the test, and ends the process of a run.
+    'usage() that rejects': async () => {
+      throw new Error('no figures');
+    },
+    'a promise': async () => ({ costUsd: 1, inputTokens: 1, outputTokens: 1 }),
+    'figures that reject': () => ({ costUsd: Promise.reject(new Error('no figures')) }),
   };
-  for (const [name, stdout] of Object.entries(cases)) {
+  for (const [name, source] of Object.entries(cases)) {
+    const stdout = typeof source === 'string' ? source : undefined;
     await t.test(name, async () => {
       const directory = await createRepository();
       await writeFile(join(directory, 'implementation.txt'), 'written by hand\n');
       const definition = exampleProviderDefinition();
-      definition.reviewer.usage = () => {
-        throw new Error('no figures');
-      };
+      if (stdout === undefined) definition.reviewer.usage = source;
       try {
         const { report } = await runReviewOnlyFixture(directory, {
           runner: createMockRunner({

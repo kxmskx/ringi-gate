@@ -548,7 +548,7 @@ export default Object.freeze({
   'usage.reviewer': 'reviewer',
   'usage.both': 'wykonawca i reviewer',
   'usage.cost': '{cost} USD',
-  'usage.tokens': 'tokeny: {input} wejściowych i {output} wyjściowych',
+  'usage.tokens': '{input} tokenów wejściowych i {output} wyjściowych',
   'usage.atLeast': 'co najmniej {amount}',
   'usage.costUnknown': 'koszt nieznany',
   'usage.tokensUnknown': 'tokeny nieznane',

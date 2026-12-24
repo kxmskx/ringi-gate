@@ -948,7 +948,9 @@ Took 14m 3s (gates 6m 1s, review 7m 20s); reviewer: at least 3.82 USD, at least 
   the whole session. Ringi subtracts the earlier rounds.
 - A run with `--resume` counts only itself; the report of the run that it
   continues has the rest. `ringi hook` adds up all reviews of a subagent or a
-  turn. The model calls of the main chat and of the subagent are not in it.
+  turn; a review that left no report, for example because the host ended the
+  hook, makes the amounts and the time "at least". The model calls of the main
+  chat and of the subagent are not in it.
 - Each attempt has its own figures in `usage` of `implementer.runs[]` and
   `reviewer.runs[].attempts[]`, when the CLI gave any.
 - It is only information: it never changes the verdict, and there is no limit.

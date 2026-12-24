@@ -868,8 +868,9 @@ export function usageAmounts(usage, locale) {
 }
 
 // What the run cost, in one line, or undefined when neither a gate nor an agent
-// ran. A run that continues another one counts only itself.
-export function usageLine({ durationMs, usage, resumedFrom } = {}, locale) {
+// ran. A run that continues another one counts only itself. lost: reviews that
+// left no report (ringi hook), so the time is not all of it either.
+export function usageLine({ durationMs, usage, resumedFrom, lost } = {}, locale) {
   if (!usage) return undefined;
   const { implementer, reviewer, total } = usage;
   const who =
@@ -879,7 +880,10 @@ export function usageLine({ durationMs, usage, resumedFrom } = {}, locale) {
         ? 'usage.writer'
         : 'usage.both';
   return t(locale, 'usage.line', {
-    total: formatDuration(durationMs),
+    total:
+      lost && durationMs !== null
+        ? t(locale, 'usage.atLeast', { amount: formatDuration(durationMs) })
+        : formatDuration(durationMs),
     gates: formatDuration(usage.gates.durationMs),
     review: formatDuration(usage.review.durationMs),
     agents:

@@ -26,6 +26,30 @@ is published by hand, without provenance; later versions are published by
   the code of that lane. Now it is `INTERRUPTED`, unless the failure of the lane
   cannot be resumed.
 - The terminal shows the `warnings` of the report after the final view.
+- Fixed: a check by the Claude Code hooks that took more than 10 minutes never
+  gave a verdict. Claude Code ends a subagent after 10 minutes without progress,
+  also while its `SubagentStop` hook runs. `ringi init --host claude` now also
+  writes a limit of 31 minutes. **When you have the hooks already, add this to
+  `.claude/settings.json` of the project, next to `"hooks"`** (into `"env"` if the
+  file has one):
+
+  ```json
+  "env": { "CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS": "1860000" }
+  ```
+
+  Without it Ringi now stops the review after 9.5 minutes and says what to add:
+  in `NO VERDICT (TIMEOUT)`, in a message at the start of the first subagent of a
+  session, and in `ringi doctor` (`host-limit`). The variable is for every
+  subagent of the project. See
+  [docs/agent-hosts.md](docs/agent-hosts.md#the-time-limit-of-claude-code).
+- Fixed: a check that the host stopped was reported as "Workflow interrupted by
+  Ctrl+C". Now the message says that the host or the user stopped it.
+- In `ringi run --review-only` and in the hooks the reviewer gets `AGENTS.md` and
+  `CLAUDE.md` as they are in `HEAD`, not as the reviewed change left them. A change
+  of these files is part of the diff to review. A file that is not in `HEAD`, also
+  one that Git ignores, gives the reviewer no instructions: commit it if they
+  should count. Runs with a writer read both files before it starts, as before.
+  See [docs/cli.md](docs/cli.md#review-only).
 
 ## 2.5.0 — 2026-12-23
 

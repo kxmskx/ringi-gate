@@ -237,7 +237,7 @@ async function onPath(name, environment = process.env) {
 }
 
 // ringi init --host: the project settings that make an agent host call
-// ringi hook. A file that exists is never changed, its settings are printed.
+// ringi hook. A file that exists is never changed, the settings are printed.
 export async function runHostInit({ root, dryRun, host }) {
   const { settingsPath } = host;
   const content = `${JSON.stringify(host.settings(), null, 2)}\n`;
@@ -245,7 +245,7 @@ export async function runHostInit({ root, dryRun, host }) {
   const directory = dirname(absolute);
   const lines = dryRun ? ['ringi init --dry-run: nothing is written.'] : [];
   const byHand = (reason) =>
-    lines.push(`skip     ${settingsPath}: ${reason}. Add these hooks by hand:`, '', content);
+    lines.push(`skip     ${settingsPath}: ${reason}. Add this by hand:`, '', content);
   const isDirectory = async () => {
     const metadata = await present(directory);
     return metadata === undefined ? undefined : metadata.isDirectory();

@@ -44,8 +44,9 @@ not on `PATH`), the host may show nothing.
    ```
 
 2. Run `ringi init --host claude` in the root of the repository. It creates
-   `.claude/settings.json` with the hooks below. It never changes a file that
-   exists: then it prints the hooks, and you add them yourself. It writes
+   `.claude/settings.json` with the hooks below and the
+   [time limit for subagents](#the-time-limit-of-claude-code). It never changes
+   a file that exists: then it prints both, and you add them yourself. It writes
    nothing in `~/.claude`.
 3. Make sure that `ringi` is on the `PATH` of Claude Code and that the
    reviewer's CLI is signed in outside the desktop app too: `claude` started
@@ -98,11 +99,53 @@ When the files are different at the time the main chat gets the verdict, the
 message starts with `Ringi: NO VERDICT for the current files` and says that
 the verdict does not cover them.
 
-Ringi stops a review after 28 minutes and answers after 29 at the latest, so
-that it can still say `NO VERDICT` before the host ends the hook. Keep the
-time limits of the settings at these values or higher. At its own time limit
-it also stops the gates and the reviewer. A `Stop` that runs out of time gives
-the messages that are ready and keeps the others for the next one.
+With the settings of `ringi init`, Ringi stops a review after 28 minutes and
+answers after 29 at the latest, so that it can still say `NO VERDICT` before the
+host ends the hook. Keep the time limits of the settings at these values or
+higher. At its own time limit it also stops the gates and the reviewer. A `Stop`
+that runs out of time gives the messages that are ready and keeps the others for
+the next one.
+
+### The time limit of Claude Code
+
+Claude Code ends a subagent after 10 minutes without progress, together with
+the `SubagentStop` hook that still runs, whatever `timeout` the hook has. Output
+of the hook does not count as progress. So `ringi init --host claude` also writes
+31 minutes, a little more than the limit of the hook:
+
+```json
+"env": { "CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS": "1860000" }
+```
+
+**When your `.claude/settings.json` is from Ringi 2.5.0 or older, add this entry
+yourself**, at the top level next to `"hooks"`. If the file has an `"env"` already,
+add only the variable to it. The variable is for every subagent of the project:
+one that really hangs is then ended after 31 minutes, not after 10.
+
+Without the variable, or with a lower value, Ringi stops the review 30 seconds
+before that limit (after 9.5 minutes when the variable is not set) and answers
+`NO VERDICT (TIMEOUT)` with the entry to add. It also returns this as a message at
+the start of the first subagent of a session, and `ringi doctor` shows it
+(`host-limit`). A value that is not a positive number counts as 10 minutes.
+
+Ringi uses the value that Claude Code gives to its hooks, so one from your own
+settings counts too. In a session of the desktop app, a value that the app
+started with wins over the one in the settings.
+
+When the host or you stop the check, the verdict is `NO VERDICT (INTERRUPTED)`.
+Ringi cannot tell the two apart. It names the variable when the time is close to
+the limit.
+
+`claude -p` has one more limit: 10 minutes after the last turn of the main chat
+it stops the subagents that still work in the background, and their checks. Set
+`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` higher for such a run, or to `0` for no
+limit (see the
+[documentation](https://code.claude.com/docs/en/headless#background-tasks-at-exit)).
+
+Measured with `claude -p` 2.1.355: a limit of 30 seconds ended a hook of 75
+seconds, one of 200 seconds did not, and the hooks get the variable from the
+settings of the project. A check of more than 10 minutes with the value above and
+the message at the start of a subagent were not tried in the host.
 
 ### What to know before you use it
 
@@ -123,6 +166,9 @@ the messages that are ready and keeps the others for the next one.
   only as they are now. When one is gone (the file was removed, reset to
   `HEAD` or is ignored now), the verdict is `NO VERDICT`, because the diff
   does not show it.
+- **`AGENTS.md` and `CLAUDE.md` count as they are in `HEAD`.** A change of them
+  is part of what is reviewed and gives the reviewer no instructions. When a file
+  is not in `HEAD`, the reviewer gets no instructions from it.
 - **Work outside the diff** gives `NO VERDICT` also when `HEAD` and the files
   are as before: `HEAD` was at another commit in between (for example a commit
   on another branch and a switch back), the reflog of `HEAD` was rewritten or
@@ -299,9 +345,10 @@ and the next message reports `NO VERDICT`. The reviewer that the hook had
 started goes on until it ends by itself. Esc while the main chat waits for a
 subagent does not stop the subagent: it goes on and can change files.
 
-The time limits are those of [Claude Code](#what-the-hooks-do): a review is
-stopped after 28 minutes, and the hook answers after 29 at the latest. The turn
-ends only after the answer.
+A review is stopped after 28 minutes, and the hook answers after 29 at the
+latest. The turn ends only after the answer. It was not tried whether Codex has a
+limit of its own that ends a hook earlier, as
+[Claude Code](#the-time-limit-of-claude-code) does.
 
 ### The task for the reviewer
 
@@ -364,7 +411,8 @@ ends only after the answer.
   the same directory, for example to suggest your next message. Their text is
   never a task and they get no correction round. Without a change Ringi is
   silent; with one the verdict is `NO VERDICT`.
-- **Files that Git ignores and changed files that the review leaves out**: as
+- **Files that Git ignores, changed files that the review leaves out, and
+  changes of `AGENTS.md` and `CLAUDE.md`**: as
   [above](#what-to-know-before-you-use-it).
 - The hook commits, reverts and publishes nothing. `APPROVE` is not an approval
   to commit, push, merge or publish.
@@ -481,9 +529,9 @@ is at the start of the run, and the reviewer gets that text as the task. A
 subagent that edits its task file changes all three. A committed brief
 shows such an edit in the diff, an untracked brief only as a new file, and
 in neither case does the run stop on it; so always compare the report's
-`task.sha256` (the SHA-256 of the file's text) with the brief you wrote. Uncommitted changes to `AGENTS.md` and
-`CLAUDE.md` likewise reach the reviewer as the repository's instructions;
-they show in the diff.
+`task.sha256` (the SHA-256 of the file's text) with the brief you wrote.
+`AGENTS.md` and `CLAUDE.md` are different: the reviewer gets them as they are in
+`HEAD`, and an uncommitted change of them only shows in the diff.
 
 ### Instructions for the host
 

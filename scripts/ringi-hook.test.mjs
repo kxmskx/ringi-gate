@@ -19,9 +19,10 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { AgentWorkflowError, internal } from './agent-review-loop-lib.mjs';
-import { handleHook, HOSTS } from './ringi-hook.mjs';
+import { handleHook, hostLimits, HOSTS, LIMITS } from './ringi-hook.mjs';
 
 const ringiBin = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ringi.mjs');
 const PNPM_VERSION = '11.20.0';
@@ -65,6 +66,7 @@ async function createFixture({ install = false } = {}) {
   };
   delete env.RINGI_HOOK;
   delete env.CLAUDE_CONFIG_DIR;
+  delete env.CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS;
   const files = {
     '.gitignore': 'node_modules/\n',
     'AGENTS.md': '# Agents\n',
@@ -377,6 +379,65 @@ test('ringi hook: NO VERDICT for invalid JSON, a commit of the subagent, the tim
     await handle(await events.start('b9', 'Write it.'));
     await write('b9\n');
     assert.match((await handle(fetched('b9'))).systemMessage, /^Ringi: NO VERDICT \(INTERRUPTED\)/);
+  } finally {
+    await fixture.remove();
+  }
+});
+
+test('ringi hook claude: a check ends before the time limit of the host for a subagent and says how to raise it', async () => {
+  const fixture = await createFixture();
+  const { events, write } = fixture;
+  const VARIABLE = 'CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS';
+  const handle = (event, value, options) =>
+    fixture.handle(event, {
+      environment: { ...fixture.env, ...(value === undefined ? {} : { [VARIABLE]: value }) },
+      ...options,
+    });
+  const limitOf = (value) => HOSTS.claude.stopLimit({ [VARIABLE]: value }).ms;
+  // Ends when it is cancelled, as the core does.
+  const runReview = ({ runner }) =>
+    new Promise((resolve, reject) => {
+      runner.signal.addEventListener('abort', () =>
+        reject(new AgentWorkflowError('Workflow interrupted by Ctrl+C.', { code: 'INTERRUPTED' })),
+      );
+    });
+  try {
+    // What the host does with a value that is no positive number is unknown.
+    for (const value of [undefined, '', 'ten', '0', '-5', '1860000ms']) assert.equal(limitOf(value), 600_000, value);
+    assert.equal(limitOf('1_860_000'), 1_860_000);
+    assert.deepEqual(hostLimits({ ms: 600_000 }), { reviewMs: 570_000, answerMs: 585_000, cancelMs: 5_000 });
+    const { env } = HOSTS.claude.settings();
+    const { shortMs, ...full } = LIMITS;
+    assert.deepEqual(hostLimits(HOSTS.claude.stopLimit(env)), full);
+
+    // Said with the first subagent of a session, and not when there is enough time.
+    assert.deepEqual(await handle({ ...(await events.start('e0', 'Write it.')), session_id: 'other' }, env[VARIABLE]), {});
+    const first = await handle(await events.start('e1', 'Write it.'));
+    assert.match(first.systemMessage, /^Ringi: Claude Code ends a subagent after 10 minutes .* 9\.5 minutes instead of 28 minutes.*CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS to "1860000"/);
+    assert.deepEqual(await handle(await events.start('e2', 'Write it.')), {});
+
+    // The check stops by itself before a low limit.
+    await write('e1\n');
+    const startedAt = Date.now();
+    const late = await handle(events.stop('e1'), '8000', { runReview });
+    assert.ok(Date.now() - startedAt < 8_000);
+    assert.match(late.systemMessage, /^Ringi: NO VERDICT \(TIMEOUT\)\n.*CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS to "1860000"/);
+
+    // A signal: near the limit of the host with the variable, else without.
+    for (const [value, near] of [['1000', true], [undefined, false]]) {
+      const signals = new EventEmitter();
+      const answer = await handle(events.stop('e2'), value, {
+        signals,
+        limits: { reviewMs: 60_000, answerMs: 60_000 },
+        runReview: (options) => {
+          setTimeout(() => signals.emit('SIGTERM'), near ? 1_000 : 0);
+          return runReview(options);
+        },
+      });
+      assert.match(answer.systemMessage, /^Ringi: NO VERDICT \(INTERRUPTED\)\n.*The host or the user stopped the check/);
+      assert.doesNotMatch(answer.systemMessage, /Ctrl/);
+      assert.equal(answer.systemMessage.includes(VARIABLE), near);
+    }
   } finally {
     await fixture.remove();
   }

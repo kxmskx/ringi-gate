@@ -55,7 +55,8 @@ once, when the CLI starts: a change the writer makes there is not used by
 the running process; it is part of the diff the reviewer reads, and it is
 outside the docs candidate rule (`.md` files under `README.md`/`docs/` by
 default). `AGENTS.md` and `CLAUDE.md` are read once in the preflight (the
-reviewer gets that copy), and the core excludes them from any docs
+reviewer gets that copy; in a `--review-only` run and in the hooks it gets the
+files as they are in `HEAD`), and the core excludes them from any docs
 candidate, whatever the profile says. `ringi.config.mjs` gets at least this,
 and a fingerprint check on top:
 

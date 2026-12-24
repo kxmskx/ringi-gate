@@ -157,7 +157,10 @@ on.
   file, so no write follows a link out of the snapshot. Untracked paths
   come from Git, which does not list paths beyond a symbolic link.
   `AGENTS.md` and `CLAUDE.md` pass the same check before they are read
-  (an in-repository link such as `CLAUDE.md -> AGENTS.md` still works).
+  (an in-repository link such as `CLAUDE.md -> AGENTS.md` still works). In a
+  `--review-only` run and in the hooks the change is already there, so the
+  reviewer gets both files as they are in `HEAD`; there too a link must not
+  leave the repository.
   The checks inspect a path and then read or copy it; a process that swaps
   a path between the two steps is outside this model, which is why the
   writer has finished before every snapshot and the snapshot and working

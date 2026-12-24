@@ -1292,8 +1292,7 @@ ci: {
   The review runs the full-track class (`implementation`) with only the
   `git` checks of its check set as gates, so that set must have one (the
   profile is `INVALID_CONFIGURATION` otherwise). There is no cost limit:
-  no provider reports a cost, so the key stays reserved and the limits are
-  the attempts and the time.
+  the key stays reserved and the limits are the attempts and the time.
 
 Any other key of `ci`, of `ci.lanes`, of `ci.review` or of
 `ci.review.profiles` is `INVALID_CONFIGURATION`, reserved for later
@@ -1660,8 +1659,9 @@ lane starts from: every changed file of the full diff for a lane without
 `paths`, the files of its lane file for a lane with `paths`, `null`
 without a diff, as in
 the `analysis` mode)); the ledger's `review-lane` event carries the same
-entry. The reviewer's provider does not report tokens or cost to the
-runner, so the entry has no token or cost fields. In each review round,
+entry. The entry has no cost or tokens; those of each attempt are in
+`reviewer.runs[].attempts[].usage`, and their sum in
+[`usage`](architecture.md#what-a-run-cost). In each review round,
 `reviewer.output` is the merged result, `reviewLanes` lists each lane's
 entry with its `execution` (the lane's review execution) and
 `reviewer.execution` is `null`; every finding has `lanes` (the ids of the

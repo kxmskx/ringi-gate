@@ -104,6 +104,7 @@ import {
   TASK_MODE_USAGE,
   stringWidth,
   stripAnsi,
+  usageLine,
 } from './agent-review-dashboard.mjs';
 
 const nodeTest = inParts(allTests);
@@ -1061,6 +1062,7 @@ test('runner surface contract: internal keys', () => {
       'SOL_PHASE_OWNERSHIP_CONTRACT',
       'STATE_DIRECTORY',
       'WORKING_BRANCHES_BLOCKED',
+      'addUsage',
       'allowedPnpmInvocations',
       'appendIntegrityViolation',
       // ringi ci: the classifier of a diff uses the path matching of review
@@ -1242,6 +1244,9 @@ test('runner surface contract: dashboard named exports', () => {
       'stripAnsi',
       'terminalOutcome',
       'truncateToWidth',
+      // What a run took and cost (also ringi hook and ringi ci review).
+      'usageAmounts',
+      'usageLine',
     ],
     'dashboard named exports',
   );
@@ -1825,6 +1830,7 @@ const CONTRACT_REPORT_FIELDS = [
   'task',
   'taskMode',
   'taskSchemaVersion',
+  'usage',
   'warnings',
 ];
 // Fields the runs of the test below do not produce (other options or
@@ -11452,6 +11458,231 @@ test('every allowed Fable error class starts exactly one Opus xhigh fallback', a
         model: 'claude-opus-5',
         effort: 'xhigh',
       });
+    });
+  }
+});
+
+// The CLI answers in these tests have the shape of recorded ones.
+const claudeUsage = (cost, input, output) => ({
+  total_cost_usd: cost,
+  modelUsage: {
+    'claude-opus-5': {
+      inputTokens: 1,
+      cacheReadInputTokens: input - 3,
+      cacheCreationInputTokens: 2,
+      outputTokens: output,
+      costUSD: cost,
+    },
+  },
+});
+
+test('usage: the report adds up every attempt, a resumed session counts once, an attempt without figures makes the sum "at least"', async (t) => {
+  const finding = requestChanges(1).review.findings[0];
+  const correction = [{ ...finding, findingId: internal.findingIdFor(finding) }];
+  // The second answer of a writer has the figures of the whole session.
+  const writers = {
+    codex: {
+      profile: TEST_PROFILE,
+      answer: async (round, args) => {
+        await writeFile(
+          args[args.indexOf('-o') + 1],
+          JSON.stringify(completedCodex(round, {}, round === 1 ? [] : correction).report),
+        );
+        const [input, output] = round === 1 ? [32_258, 345] : [65_901, 693];
+        return [
+          { type: 'thread.started', thread_id: TEST_SESSION_ID },
+          { type: 'turn.completed', usage: { input_tokens: input, cached_input_tokens: 9, output_tokens: output } },
+        ].map((event) => JSON.stringify(event)).join('\n');
+      },
+      runs: [
+        { inputTokens: 32_258, outputTokens: 345 },
+        { inputTokens: 33_643, outputTokens: 348 },
+      ],
+      sum: { attempts: 2, attemptsWithCost: 0, costUsd: null, attemptsWithTokens: 2, inputTokens: 65_901, outputTokens: 693 },
+      total: { attempts: 5, attemptsWithCost: 2, costUsd: 3.75, attemptsWithTokens: 4, inputTokens: 68_901, outputTokens: 993 },
+      en: "Took 10m 0s (gates 4m 0s, review 6m 0s); writer and reviewer: at least 3.75 USD, at least 68,901 input and 993 output tokens by the CLI's own figures",
+    },
+    claude: {
+      profile: CLAUDE_IMPLEMENTER_PROFILE,
+      answer: async (round) =>
+        claudeEnvelope({
+          structured_output: completedCodex(round, {}, round === 1 ? [] : correction).report,
+          ...(round === 1 ? claudeUsage(1.5, 100, 10) : claudeUsage(2, 250, 30)),
+        }),
+      runs: [
+        { costUsd: 1.5, inputTokens: 100, outputTokens: 10 },
+        { costUsd: 0.5, inputTokens: 150, outputTokens: 20 },
+      ],
+      sum: { attempts: 2, attemptsWithCost: 2, costUsd: 2, attemptsWithTokens: 2, inputTokens: 250, outputTokens: 30 },
+      total: { attempts: 5, attemptsWithCost: 4, costUsd: 5.75, attemptsWithTokens: 4, inputTokens: 3_250, outputTokens: 330 },
+      en: "Took 10m 0s (gates 4m 0s, review 6m 0s); writer and reviewer: at least 5.75 USD, at least 3,250 input and 330 output tokens by the CLI's own figures",
+    },
+  };
+  for (const [name, expected] of Object.entries(writers)) {
+    await t.test(`writer ${name}`, async () => {
+      const directory = await createRepository();
+      let clock = 0;
+      let round = 0;
+      let reviews = 0;
+      const gates = TEST_GATES.checkSets.base.map(executedCheck);
+      const runner = createMockRunner({
+        onRun: async (program, args, options) => {
+          if (args[0] === '--version') return undefined;
+          if (options.stage === 'checks' && gates.includes(`${program} ${args.join(' ')}`))
+            clock += 120_000 / gates.length;
+          if (options.stage === 'implementer' && program === name) {
+            round += 1;
+            await writeFile(join(directory, 'implementation.txt'), `runda ${round}\n`);
+            return result(await expected.answer(round, args));
+          }
+          if (options.stage !== 'reviewer' || program !== 'claude') return undefined;
+          clock += 120_000;
+          reviews += 1;
+          // The first model is overloaded and says nothing about its cost.
+          if (reviews === 1) return result('', 1, 'overloaded_error');
+          return result(
+            claudeEnvelope({
+              structured_output: (reviews === 2 ? requestChanges(1) : approveReview()).review,
+              ...(reviews === 2 ? claudeUsage(2.5, 1_000, 100) : claudeUsage(1.25, 2_000, 200)),
+            }),
+          );
+        },
+      });
+      try {
+        const { report } = await runFixture(directory, {
+          runner,
+          codexRound: internal.runCodexRound,
+          claudeReview: internal.runClaudeReview,
+          workflow: { profile: expected.profile, monotonicNow: () => clock },
+        });
+        assert.equal(report.status, 'APPROVE', report.error);
+        assert.deepEqual(report.implementer.runs.map(({ usage }) => usage), expected.runs);
+        assert.deepEqual(
+          report.reviewer.runs.flatMap(({ attempts }) => attempts.map(({ usage }) => usage?.costUsd)),
+          [undefined, 2.5, 1.25],
+        );
+        const { gates: gateTime, review, implementer, reviewer, total } = report.usage;
+        assert.deepEqual(implementer, expected.sum);
+        assert.deepEqual(reviewer, {
+          attempts: 3, attemptsWithCost: 2, costUsd: 3.75, attemptsWithTokens: 2, inputTokens: 3_000, outputTokens: 300,
+        });
+        assert.deepEqual(total, expected.total);
+        assert.deepEqual([gateTime, review], [{ durationMs: 240_000 }, { durationMs: 360_000 }]);
+        assert.equal(usageLine(report, 'en'), expected.en);
+        for (const locale of ['en', 'pl'])
+          assert.equal(redactSensitive(usageLine(report, locale)), usageLine(report, locale));
+        assert.match(
+          usageLine({ ...report, resumedFrom: 'run-1' }, 'pl'),
+          /^Czas 10m 0s \(bramki 4m 0s, review 6m 0s\); wykonawca i reviewer: co najmniej \d,75 USD, co najmniej [\d\s]+ tokenów wejściowych i \d+ wyjściowych według samego CLI; bez przebiegu run-1, który ten kontynuuje$/,
+        );
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
+  }
+  await t.test('every lane, a failed attempt and one that ran out of time', async () => {
+    const directory = await createRepository();
+    await writeFile(join(directory, 'implementation.txt'), 'written by hand\n');
+    let failed = false;
+    const runner = createMockRunner({
+      onRun: (program, args, options) => {
+        if (args[0] === '--version' || options.stage !== 'reviewer' || program !== 'claude') return undefined;
+        const answer = (cost) =>
+          claudeEnvelope({ structured_output: approveReview().review, ...claudeUsage(cost, 1_000, 100) });
+        const lane = REVIEW_LANES.find(({ focus }) => options.input.includes(focus)).id;
+        if (lane === 'tests') return { ...result(answer(4), 143), timedOut: true };
+        if (lane === 'security' || failed) return result(answer(2));
+        failed = true;
+        return result(answer(1), 1, 'overloaded_error');
+      },
+    });
+    try {
+      const { code, report } = await stopOf(
+        runReviewOnlyFixture(directory, {
+          runner,
+          claudeReview: internal.runClaudeReview,
+          workflow: { profile: LANE_PROFILE },
+        }),
+      );
+      assert.equal(code, 'TIMEOUT');
+      assert.deepEqual(report.usage.reviewer, {
+        attempts: 4, attemptsWithCost: 4, costUsd: 9, attemptsWithTokens: 4, inputTokens: 4_000, outputTokens: 400,
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+test('usage: a value that is not a finite, non-negative number is unknown, never 0, a stop or text', async (t) => {
+  const review = { structured_output: approveReview().review };
+  const cases = {
+    'a text and a negative number': claudeEnvelope({ ...review, ...claudeUsage('9 USD\u001b[2J', 100, -1) }),
+    'a number out of range': claudeEnvelope({ ...review, total_cost_usd: 0 }).replace('"total_cost_usd":0', '"total_cost_usd":1e999'),
+    'null and true': claudeEnvelope({
+      ...review,
+      total_cost_usd: null,
+      modelUsage: {
+        'claude-opus-5': { inputTokens: null, cacheReadInputTokens: null, cacheCreationInputTokens: null, outputTokens: true },
+      },
+    }),
+    'no figures': claudeEnvelope(review),
+    'usage() that throws': () => {
+      throw new Error('no figures');
+    },
+    // An unhandled rejection fails the test, and ends the process of a run.
+    'usage() that rejects': async () => {
+      throw new Error('no figures');
+    },
+    'a promise': async () => ({ costUsd: 1, inputTokens: 1, outputTokens: 1 }),
+    'figures that reject': () => ({ costUsd: Promise.reject(new Error('no figures')) }),
+  };
+  for (const [name, source] of Object.entries(cases)) {
+    const stdout = typeof source === 'string' ? source : undefined;
+    await t.test(name, async () => {
+      const directory = await createRepository();
+      await writeFile(join(directory, 'implementation.txt'), 'written by hand\n');
+      const definition = exampleProviderDefinition();
+      if (stdout === undefined) definition.reviewer.usage = source;
+      try {
+        const { report } = await runReviewOnlyFixture(directory, {
+          runner: createMockRunner({
+            onRun: (program, args, options) =>
+              args[0] === '--version'
+                ? program === exampleProvider.program ? result('1.4.0\n') : undefined
+                : options.stage === 'reviewer' && ['claude', exampleProvider.program].includes(program)
+                  ? result(stdout ?? JSON.stringify({ type: 'review', ok: true, review: approveReview().review }))
+                  : undefined,
+          }),
+          claudeReview: internal.runClaudeReview,
+          ...(stdout === undefined
+            ? {
+                workflow: {
+                  profile: {
+                    ...TEST_PROFILE,
+                    providerModules: [definition],
+                    reviewer: {
+                      provider: definition.id,
+                      profiles: { only: [{ model: 'example-large-1', effort: definition.efforts[0] }] },
+                      defaultProfile: 'only',
+                      fallbackProfile: null,
+                    },
+                  },
+                },
+              }
+            : {}),
+        });
+        assert.equal(report.status, 'APPROVE');
+        assert.deepEqual(report.usage.reviewer, {
+          attempts: 1, attemptsWithCost: 0, costUsd: null, attemptsWithTokens: 0, inputTokens: null, outputTokens: null,
+        });
+        assert.equal(
+          usageLine(report, 'en'),
+          'Took 0.0s (gates 0.0s, review 0.0s); reviewer: cost unknown, tokens unknown',
+        );
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
     });
   }
 });
@@ -25056,8 +25287,8 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // reviewer.invalidNotReported and 3 dashboard.notReported* keys; an
   // interrupted integrity check: run.integrityUnfinished, dashboard.warning;
   // the instructions of a review-only run: 3 instructions.* keys; the output
-  // of a failed gate: dashboard.gateOutput.
-  assert.equal(keys.length, 444);
+  // of a failed gate: dashboard.gateOutput; what a run cost: 12 usage.* keys.
+  assert.equal(keys.length, 456);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
     assert.doesNotMatch(enMessages[key], POLISH_WORDS, key);

@@ -248,6 +248,9 @@ fields:
 - `ledger`: every run with a run directory.
 - `npm`: only in an npm project, once npm was checked: `required` (the
   `packageManager` text or `null`) and `version` (of the npm the run uses).
+- `usage`: once a gate or an agent ran, its time and cost: `gates` and `review`
+  (`durationMs`, or `null`), `implementer`, `reviewer` and `total`
+  ([architecture.md](architecture.md#what-a-run-cost)).
 - `runner`, `projectProfile`: fingerprints; `projectProfile` only with
   `ringi` (absent with `scripts/agent-review-loop.mjs`).
 - `diagnostics`, `diagnosticLog`: the redacted diagnostic logs (their
@@ -323,7 +326,7 @@ lines `verdict=` (`APPROVE` or `STOPPED`), `lane=` and `run-id=`, and
 `reviewProfile`, `runId`, `findings`, `notReported` (a number or `null`) and
 `measurement` (`durationMs`,
 `runAttempt`, `maxAttempts`, `timeoutMinutes`, `reviewAttempts`,
-`contextBytes`, `costUsd`). Fields are only added in 2.x. The job summary
+`contextBytes`, `costUsd`, `usage`). Fields are only added in 2.x. The job summary
 is presentation.
 
 ## STOP codes
@@ -491,7 +494,7 @@ The interface of `providerModules` is described in
 [providers.md](providers.md#contract): the module fields `id`, `program`,
 `versionArgs`, `roles`, `efforts`, `isValidModel` and one role object per
 role, with `modes`, `stability`, `limitations`, `security`, optional
-`probedVersions` and the role's functions. `efforts` must be listed from
+`probedVersions` and the role's functions, among them the optional `usage`. `efforts` must be listed from
 the lowest to the highest effort: [routing](profile.md#routing) compares
 review efforts by that order (the contract does not check the order). The
 security declaration ([providers.md](providers.md#security-declaration)),

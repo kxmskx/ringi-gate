@@ -225,8 +225,6 @@ Everything below "Later (after 2.0)" is a plan, not a feature. The
   proposes a routing within the profile's rules, only if measurements of
   part 1 show a gain. Expensive and publication decisions stay with a
   human.
-- Token and cost measurements of review lanes, once a reviewer provider
-  reports them to the runner.
 - Remaining hardening of the core; small items are listed in
   [docs/good-first-issues.md](docs/good-first-issues.md).
 - Entry point and branding. The presentation boundary is done (2.0.0):

@@ -22,7 +22,7 @@ import {
 } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { stripAnsi } from './agent-review-dashboard.mjs';
+import { stripAnsi, usageLine } from './agent-review-dashboard.mjs';
 import {
   AgentWorkflowError,
   createProcessRunner,
@@ -284,6 +284,7 @@ export async function handleHook({
     reason: messageOf(failure),
     event,
     findings: context.record?.findings,
+    spent: context.record?.spent,
   });
   if (event.kind === 'stop' && context.store)
     await context.store
@@ -631,13 +632,11 @@ async function onStop(context) {
     return { type: 'tell', text: outcome.text };
   };
   const refuse = (code, reason) =>
-    finish(noVerdict({ code, reason, event, findings: record.findings }));
+    finish(noVerdict({ code, reason, event, findings: record.findings, spent: record.spent }));
   if (start.error) return refuse(start.error.code, start.error.message);
-  await save(context, {
-    ...record,
-    phase: 'reviewing',
-    review: { pid: process.pid, until: Date.now() + limits.answerMs },
-  });
+  const claim = { phase: 'reviewing', review: { pid: process.pid, until: Date.now() + limits.answerMs } };
+  const begun = () => save(context, { ...record, ...claim });
+  await begun();
   const root = await findRepositoryRoot(git, event.cwd, environment);
   if (root !== start.root)
     return refuse(
@@ -651,7 +650,7 @@ async function onStop(context) {
   if (lost.length > 0)
     return refuse('WORKING_TREE_CHANGED', lostText(lost, 'subagent'));
   const needsYou = (reason, findings, resumed = record.resumed) =>
-    finish(needsYouOutcome({ event, start, tree, changed, reason, findings, resumed }));
+    finish(needsYouOutcome({ event, start, tree, changed, reason, findings, resumed, spent: record.spent }));
   if (tree.fingerprint === start.fingerprint) {
     if (record.rounds > 0)
       return needsYou(
@@ -668,10 +667,10 @@ async function onStop(context) {
     return needsYou('The subagent ended its correction round without a change.', record.findings);
   const task = await briefTask(context, record);
   if (task.reason) return refuse('INVALID_TASK', task.reason);
-  const result = await review(context, { root, tree, start, task });
+  const result = await review(context, { root, tree, start, task, begun });
   if (result.verdict === 'NO VERDICT') return refuse(result.code, result.reason);
   if (result.verdict === 'APPROVE')
-    return finish(approveOutcome({ event, start, tree, changed, ...result }));
+    return finish(approveOutcome({ event, start, tree, changed, ...result, spent: record.spent }));
   if (record.rounds > 0)
     return needsYou('The change did not pass after its correction round.', forPerson(result), result.resumed);
   // Counted before the answer: a round that cannot be recorded is not given.
@@ -707,11 +706,27 @@ async function briefTask({ event, host }, { startedAt, resumed = false }) {
   };
 }
 
+// A review that has started and left no figures: one attempt without data.
+const NO_ATTEMPT = { attempts: 0, attemptsWithCost: 0, costUsd: null, attemptsWithTokens: 0, inputTokens: null, outputTokens: null };
+const LOST_ATTEMPT = { ...NO_ATTEMPT, attempts: 1 };
+const LOST_REVIEW = {
+  lost: 1,
+  durationMs: null,
+  usage: {
+    gates: { durationMs: null },
+    review: { durationMs: null },
+    implementer: NO_ATTEMPT,
+    reviewer: LOST_ATTEMPT,
+    total: LOST_ATTEMPT,
+  },
+};
+
 // The gates and the review of the working tree against the task, as
 // ringi run --review-only. NO VERDICT, FINDINGS or APPROVE; only a report
 // that approves exactly this task, HEAD and files is APPROVE.
-async function review(context, { root, tree, start, task }) {
-  const { git, limits, runReview, signals } = context;
+// begun records that the review starts.
+async function review(context, { root, tree, start, task, begun }) {
+  const { git, limits, record, runReview, signals } = context;
   const none = (code, reason) => ({ verdict: 'NO VERDICT', code, reason });
   const runner = context.newRunner();
   await assertProfileCommitted({ runner, root });
@@ -737,6 +752,9 @@ async function review(context, { root, tree, start, task }) {
   let timedOut = false;
   let report;
   let failure;
+  // What the reviews of this subagent or turn cost so far, for its verdict. A
+  // first review by version 2.5.0 left no figures.
+  const before = (record.spent ??= record.rounds > 0 ? LOST_REVIEW : undefined);
   const cancel = () => runner.cancel();
   const timer = setTimeout(() => {
     timedOut = true;
@@ -756,6 +774,9 @@ async function review(context, { root, tree, start, task }) {
     // Of reviews that were killed; one that still runs is younger.
     await removeOld(dirname(directory), /^[0-9a-f]{16}$/, 2 * LIMITS.answerMs);
     await writeFile(join(directory, 'task.md'), markdown, { flag: 'wx', mode: 0o600 });
+    // Lost until its report is here: the host can end this process at any time.
+    record.spent = internal.addUsage(before, LOST_REVIEW);
+    await begun();
     report = await runReview({
       profile,
       projectProfile,
@@ -775,6 +796,10 @@ async function review(context, { root, tree, start, task }) {
     await rm(directory, { recursive: true, force: true }).catch(() => {});
     await rmdir(dirname(directory)).catch(() => {});
   }
+  if (report?.usage)
+    record.spent = internal.addUsage({ durationMs: report.durationMs, usage: report.usage }, before);
+  // It stopped before its first gate.
+  else if (report || failure instanceof AgentWorkflowError) record.spent = before;
   if (timedOut)
     return none(
       'TIMEOUT',
@@ -936,15 +961,22 @@ const reasonText = (reason) => {
 // The user reads the messages about a turn, not the main chat.
 const NOT_APPROVED_TURN = 'This is not an approval: do not treat the change as checked.';
 
+// What the checks took and cost, in one line of its own.
+const spentLine = (spent) => {
+  const value = usageLine(spent, 'en');
+  return value ? [`${value}.`] : [];
+};
+
 // The three outcomes of a subagent or a turn. The first line names the
 // verdict.
-function noVerdict({ code, reason, event, findings }) {
+function noVerdict({ code, reason, event, findings, spent }) {
   return {
     verdict: 'NO VERDICT',
     text: [
       `Ringi: NO VERDICT (${code})`,
       `${who(event)}${reasonText(reason)}`,
       ...(findings ? ['From the first review, before the correction round:', findings] : []),
+      ...spentLine(spent),
       event?.turn ? NOT_APPROVED_TURN : NOT_APPROVED,
     ].join('\n'),
   };
@@ -968,7 +1000,7 @@ const reviewed = ({ start, tree, changed, resumed, notes = [] }) => [
   ...notes,
 ];
 
-function needsYouOutcome({ event, start, tree, changed, reason, findings, resumed, notes }) {
+function needsYouOutcome({ event, start, tree, changed, reason, findings, resumed, notes, spent }) {
   return {
     verdict: 'NEEDS YOU',
     root: start.root,
@@ -977,6 +1009,7 @@ function needsYouOutcome({ event, start, tree, changed, reason, findings, resume
       'Ringi: NEEDS YOU',
       `${who(event)}${reason}`,
       findings,
+      ...spentLine(spent),
       ...reviewed({ start, tree, changed, resumed, notes }),
       event.turn
         ? 'This is not an approval: you decide. When a point is intended, say so in your own words in your next message: the reviewer does not see this list.'
@@ -985,7 +1018,7 @@ function needsYouOutcome({ event, start, tree, changed, reason, findings, resume
   };
 }
 
-function approveOutcome({ event, start, tree, changed, gates, notReported, resumed, notes }) {
+function approveOutcome({ event, start, tree, changed, gates, notReported, resumed, notes, spent }) {
   return {
     verdict: 'APPROVE',
     root: start.root,
@@ -993,6 +1026,7 @@ function approveOutcome({ event, start, tree, changed, gates, notReported, resum
     text: [
       'Ringi: APPROVE',
       `${who(event) || 'For this turn: '}the gates passed (${line(gates.join(', '), 500)}) and the independent review has no findings.`,
+      ...spentLine(spent),
       ...(notReported ? [notReported] : []),
       ...reviewed({ start, tree, changed, resumed, notes }),
       'It is not an approval to commit, push, merge or publish.',
@@ -1038,7 +1072,7 @@ const treeReader = (context, read = []) => {
 async function withoutOutcome(record, currentTree, ended = true) {
   const { start } = record;
   const missing = (code, reason) =>
-    noVerdict({ code, reason, event: record, findings: record.findings });
+    noVerdict({ code, reason, event: record, findings: record.findings, spent: record.spent });
   if (start.error) return missing(start.error.code, start.error.message);
   const tree = await currentTree(start.root);
   if (tree === undefined)
@@ -1450,13 +1484,13 @@ async function onTurnEnd(context) {
     context.delivery.failed = () => withdraw(context);
     return { type: 'tell', text: outcome.text };
   };
-  const none = (code, reason) => noVerdict({ code, reason, event, findings: record.findings });
+  const none = (code, reason) =>
+    noVerdict({ code, reason, event, findings: record.findings, spent: record.spent });
   const refuse = (code, reason, unchecked) => finish(none(code, reason), unchecked);
   if (start.error) return refuse(start.error.code, start.error.message);
-  await update({
-    phase: 'reviewing',
-    review: { pid: process.pid, until: Date.now() + limits.answerMs },
-  });
+  const claim = { phase: 'reviewing', review: { pid: process.pid, until: Date.now() + limits.answerMs } };
+  const begun = () => update(claim);
+  await begun();
   const atWork = agents.filter(({ startedAt }) => startedAt >= record.startedAt);
   if (atWork.length > 0)
     // Still unchecked: the next turn that ends is checked from this start on.
@@ -1502,7 +1536,7 @@ async function onTurnEnd(context) {
   ];
   const verdict = { event, start, tree, changed, notes, resumed: false };
   const needsYou = (reason, findings) =>
-    finish({ ...needsYouOutcome({ ...verdict, reason, findings }), messages: messages.length });
+    finish({ ...needsYouOutcome({ ...verdict, reason, findings, spent: record.spent }), messages: messages.length });
   const unchanged =
     tree.fingerprint === start.fingerprint && tree.fingerprint === since.fingerprint;
   if (unchanged && rounds === 0) {
@@ -1539,7 +1573,7 @@ async function onTurnEnd(context) {
     return refuse('INTEGRITY_CHECK_FAILED', 'A record of this chat is damaged, so Ringi cannot tell what the user asked for.');
   const task = turnTask(covered, messages);
   if (task.reason) return refuse('INVALID_TASK', task.reason);
-  const result = await review(context, { root, tree, start, task });
+  const result = await review(context, { root, tree, start, task, begun });
   // The host may have given up on this hook: the record stays without a
   // verdict, so that the next message reports the turn.
   if (context.signalled)
@@ -1548,7 +1582,7 @@ async function onTurnEnd(context) {
   if ((await readSession(store)).messages.length !== messages.length)
     return refuse('INVALID_TASK', 'A message of the user arrived during the check, so the review did not know the whole task.');
   if (result.verdict === 'APPROVE')
-    return finish({ ...approveOutcome({ ...verdict, gates: result.gates, notReported: result.notReported }), messages: messages.length });
+    return finish({ ...approveOutcome({ ...verdict, gates: result.gates, notReported: result.notReported, spent: record.spent }), messages: messages.length });
   if (rounds > 0)
     return needsYou('The change did not pass after the correction round.', forPerson(result));
   // Counted before the answer: a round that cannot be recorded is not given.

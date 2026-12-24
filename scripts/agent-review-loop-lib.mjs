@@ -39,7 +39,7 @@ import {
 } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, types } from 'node:util';
 import { inflateSync } from 'node:zlib';
 import {
   basename,
@@ -1116,8 +1116,7 @@ const ROUTING_ALL_LANES = 'all';
 // CI (ci, read by ringi ci): docsPaths, lanes and the optional review are
 // its only keys; others are reserved for later options. lanes and
 // review.profiles have exactly the docs and the full lane. review has no
-// cost limit: no provider reports a cost to the core, so the key stays
-// reserved until one does.
+// cost limit: the cost is only shown (usage), and the key stays reserved.
 const CI_KEYS = new Set(['docsPaths', 'lanes', 'review']);
 const CI_LANE_KEYS = new Set(['docs', 'full']);
 const CI_REVIEW_KEYS = new Set([
@@ -2641,6 +2640,90 @@ async function requiredRun(runner, program, args, options, label) {
     });
   }
   return result;
+}
+
+// What the CLI of an agent process says about its cost and tokens (usage() of
+// the provider module), whatever became of the process: only numbers, and
+// undefined without any. Tokens count as a pair.
+function readUsage(definition, stdout) {
+  if (!definition.usage || typeof stdout !== 'string') return undefined;
+  const amount = (value) =>
+    typeof value === 'number' && value >= 0 && value <= Number.MAX_SAFE_INTEGER
+      ? value
+      : undefined;
+  try {
+    const value = definition.usage(stdout) ?? {};
+    const { costUsd, inputTokens, outputTokens } = value;
+    // A promise is no figure, and a rejected one must not end the process.
+    for (const item of [value, costUsd, inputTokens, outputTokens])
+      if (types.isPromise(item)) Promise.resolve(item).catch(() => {});
+    const cost = amount(costUsd);
+    const [input, output] = [amount(inputTokens), amount(outputTokens)];
+    const found = {
+      ...(cost === undefined ? {} : { costUsd: cost }),
+      ...(input === undefined || output === undefined
+        ? {}
+        : { inputTokens: input, outputTokens: output }),
+    };
+    return Object.keys(found).length > 0 ? found : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Runs an agent process and hands its usage to onUsage, also when it failed.
+async function runWithUsage(definition, onUsage, run) {
+  let stdout;
+  try {
+    const result = await run();
+    stdout = result.stdout;
+    return result;
+  } catch (error) {
+    stdout = error?.diagnostic?.stdout;
+    throw error;
+  } finally {
+    const usage = readUsage(definition, stdout);
+    if (usage) onUsage(usage);
+  }
+}
+
+// The usage of one process of a session whose figures cover the whole session.
+// A lower figure than before is not such a total: it stands for itself.
+function usageSince(usage, before = {}) {
+  return Object.fromEntries(
+    Object.entries(usage).map(([key, value]) => [
+      key,
+      value >= before[key] ? value - before[key] : value,
+    ]),
+  );
+}
+
+// The sum of the attempts of a role: how many there were, how many of them have
+// a cost and tokens, and null for what none of them has.
+function sumAttempts(attempts) {
+  const sum = (key) => {
+    const known = attempts.map(({ usage }) => usage?.[key]).filter((value) => value !== undefined);
+    return { count: known.length, value: known.length > 0 ? known.reduce((a, b) => a + b) : null };
+  };
+  const [cost, input, output] = ['costUsd', 'inputTokens', 'outputTokens'].map(sum);
+  return {
+    attempts: attempts.length,
+    attemptsWithCost: cost.count,
+    costUsd: cost.value,
+    attemptsWithTokens: input.count,
+    inputTokens: input.value,
+    outputTokens: output.value,
+  };
+}
+
+// Adds two values of the same shape number by number; null is unknown.
+function addUsage(left, right) {
+  if (left === null || left === undefined) return right;
+  if (right === null || right === undefined) return left;
+  if (typeof left === 'number') return left + right;
+  return Object.fromEntries(
+    Object.keys(right).map((key) => [key, addUsage(left[key], right[key])]),
+  );
 }
 
 async function requiredGitRun(
@@ -10313,6 +10396,7 @@ async function runCodexRound({
   environment,
   verbose = false,
   onActivity = () => {},
+  onUsage = () => {},
 }) {
   const selectedTaskMode = resolveTaskMode(taskMode);
   const { implementer, checkSets, prompts } = resolveRunnerProfile(profile);
@@ -10439,7 +10523,7 @@ async function runCodexRound({
   const activity = createCodexActivityParser(onActivity);
   let result;
   try {
-    result = await requiredRun(
+    result = await runWithUsage(adapter.implementer, onUsage, () => requiredRun(
       runner,
       adapter.program,
       command,
@@ -10472,7 +10556,7 @@ async function runCodexRound({
           : {}),
       },
       msg('writer.roundFailed'),
-    );
+    ));
   } catch (error) {
     await saveJson(outputPath, { status: 'PROCESS_FAILED' }).catch(() => {});
     throw error;
@@ -10563,6 +10647,7 @@ async function runClaudeReview({
   // ringi ci review: the reviewer's credentials (validReviewerCredentials),
   // added to its allowlisted environment.
   credentials,
+  onUsage = () => {},
 }) {
   const selectedTaskMode = resolveTaskMode(taskMode);
   if (
@@ -10616,7 +10701,7 @@ async function runClaudeReview({
     [model, JSON.stringify(outputSchema)],
     'reviewer',
   );
-  const result = await safeRun(
+  const result = await runWithUsage(adapter.reviewer, onUsage, () => safeRun(
     runner,
     adapter.program,
     args,
@@ -10649,7 +10734,7 @@ async function runClaudeReview({
       liveOutput: verbose,
     },
     msg('reviewer.reviewFailed'),
-  );
+  ));
   if (result.code !== 0) {
     throw new AgentWorkflowError(`${msg('reviewer.reviewFailed')}.`, {
       code: 'REVIEWER_PROCESS_FAILED',
@@ -10734,6 +10819,9 @@ async function runClaudeReviewWithPolicy({
         effort: requested.effort,
         provider: reviewer.provider,
         ...attemptProvider,
+        onUsage: (usage) => {
+          attempt.usage = usage;
+        },
       });
     } catch (error) {
       failure = asWorkflowError(error, 'REVIEW_FAILED', 'reviewer');
@@ -12433,6 +12521,37 @@ async function runWorkflow(options) {
   const regressionProofs = [];
   const regressionProofFields = () =>
     regressionProofs.length > 0 ? { regressionProof: regressionProofs } : {};
+  // Report field usage, once a gate or an agent ran: the wall time of the gates
+  // and of the review, and what the agent CLIs say about their cost and tokens,
+  // of every attempt of this run (not of a run that it continues). For
+  // information only: nothing below reads it to decide anything.
+  const spent = { gates: null, review: null };
+  const timed = async (part, action) => {
+    const started = monotonicNow();
+    try {
+      return await action();
+    } finally {
+      spent[part] = (spent[part] ?? 0) + monotonicNow() - started;
+    }
+  };
+  const usageFields = () => {
+    const implementer = sumAttempts(solRuns);
+    const reviewer = sumAttempts(reviewRuns.flatMap(({ attempts }) => attempts));
+    if (Object.values(spent).every((value) => value === null) && implementer.attempts === 0)
+      return {};
+    const duration = (part) => ({
+      durationMs: spent[part] === null ? null : Math.max(0, Math.round(spent[part])),
+    });
+    return {
+      usage: {
+        gates: duration('gates'),
+        review: duration('review'),
+        implementer,
+        reviewer,
+        total: addUsage(implementer, reviewer),
+      },
+    };
+  };
   const runnerViolationFirst = (error, stage) => {
     if (!runnerReport || error?.code === 'RUNNER_MODIFIED') return error;
     try {
@@ -13402,6 +13521,8 @@ async function runWorkflow(options) {
       }),
     );
     let sessionId;
+    // The last figures of that session (usageCoversSession).
+    let sessionUsage;
     // What the last correction changed, when it needs a regression proof, and
     // the manifest hash of the version reviewed last.
     let correction = resumeFrom?.correction;
@@ -13979,6 +14100,17 @@ async function runWorkflow(options) {
             environment: checkPreparation.codexEnvironment,
             onActivity: (entry) =>
               emit({ type: 'activity', ...implementerActor, entry }),
+            onUsage: (usage) => {
+              const { usageCoversSession } = roleProvider(
+                roles().implementer,
+                'implementer',
+              ).implementer;
+              implementerExecution.usage =
+                usageCoversSession && sessionId !== undefined
+                  ? usageSince(usage, sessionUsage)
+                  : usage;
+              sessionUsage = { ...sessionUsage, ...usage };
+            },
             verbose,
           });
           // Before any Git command of the core after the round.
@@ -14245,7 +14377,7 @@ async function runWorkflow(options) {
         let checks;
         let gateIndex = 0;
         try {
-          checks = await runChecks({
+          checks = await timed('gates', () => runChecks({
             runner,
             repositoryRoot: cwd,
             checks: task.checks,
@@ -14293,7 +14425,7 @@ async function runWorkflow(options) {
                 repositoryManifest: beforeChecks,
                 prepared: checkPreparation,
               }),
-          });
+          }));
         } catch (error) {
           let failure = error;
           try {
@@ -14465,7 +14597,7 @@ async function runWorkflow(options) {
         });
         let outcome;
         try {
-          outcome = await proveRegression({
+          outcome = await timed('gates', () => proveRegression({
             parent: processRunner,
             root: cwd,
             directory: join(tempRoot, `proof-${round}`),
@@ -14475,7 +14607,7 @@ async function runWorkflow(options) {
             dockerHost: checkPreparation.dockerHost,
             corrected,
             delta: correction,
-          });
+          }));
         } catch (error) {
           endProofStage('FAIL');
           // With the name of the stage: the texts are those of any copy.
@@ -14577,6 +14709,7 @@ async function runWorkflow(options) {
           ...runnerFields(),
           ...npmFields(),
           ...regressionProofFields(),
+          ...usageFields(),
           ...checkpointFields(),
           ...ledgerFields(),
         };
@@ -14646,20 +14779,20 @@ async function runWorkflow(options) {
       // order, and the lanes' entries of the round report.
       let laneStage;
       if (reviewLanes) {
-        laneStage = await runReviewLaneStage({
+        laneStage = await timed('review', () => runReviewLaneStage({
           round,
           snapshot,
           analysisArtifact,
           roundDiagnosticLogs,
           assertStateStillUnchanged,
           withImplementerStateViolation,
-        });
+        }));
         claudeResult = {};
         validatedClaudeReview = laneStage.review;
       } else {
         const attemptStarts = new Map();
         try {
-          claudeResult = await runClaudeReviewWithPolicy({
+          claudeResult = await timed('review', () => runClaudeReviewWithPolicy({
             runner,
             task,
             taskMode: selectedTaskMode,
@@ -14734,7 +14867,7 @@ async function runWorkflow(options) {
                   (attemptStarts.get(attempt.attempt) ?? monotonicNow()),
               });
             },
-          });
+          }));
           reviewRuns.push(claudeResult.execution);
         } catch (error) {
           if (error?.reviewerExecution) reviewRuns.push(error.reviewerExecution);
@@ -14987,6 +15120,7 @@ async function runWorkflow(options) {
           ...runnerFields(),
           ...npmFields(),
           ...regressionProofFields(),
+          ...usageFields(),
           ...checkpointFields(),
           ...ledgerFields(),
         };
@@ -15088,6 +15222,7 @@ async function runWorkflow(options) {
       ...runnerFields(),
       ...npmFields(),
       ...regressionProofFields(),
+      ...usageFields(),
     };
     const unfinishedChecks = normalized.unfinishedIntegrityChecks ?? [];
     if (unfinishedChecks.length > 0)
@@ -15305,6 +15440,7 @@ async function runWorkflow(options) {
             ...runnerFields(),
             ...npmFields(),
             ...regressionProofFields(),
+            ...usageFields(),
             ...ledgerFields(),
           };
           workflowError = new AgentWorkflowError(warning, {
@@ -15361,6 +15497,8 @@ export const internal = {
   // The runner's own files (RUNNER_MODIFIED) and their location
   // (ringi doctor: runner-location).
   RUNNER_ROOT,
+  // ringi hook: the usage of both reviews of a subagent or a turn.
+  addUsage,
   assertRunnerUnchanged,
   readRunnerFingerprint,
   environmentReport,

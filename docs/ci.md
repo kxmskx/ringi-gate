@@ -437,9 +437,11 @@ findings), `notReported` (how many entries the reviewer listed as
 `measurement`, the data per commit for routing:
 `durationMs`, `runAttempt`, `maxAttempts`, `timeoutMinutes`,
 `reviewAttempts` (attempts of the review profile), `contextBytes` (the
-prompt bytes of the review lanes, `null` without lanes) and `costUsd`,
-always `null`: no provider reports a cost to the core, so the limits are the
-attempts and the time. `--summary` (`$GITHUB_STEP_SUMMARY`) gets a short
+prompt bytes of the review lanes, `null` without lanes), `costUsd` (what the
+reviewer CLI says, `null` when it says nothing) and `usage` (`reviewer` of
+[`usage`](architecture.md#what-a-run-cost) in the report, or `null`; `costUsd` is
+only a part when `attemptsWithCost` is lower than `attempts`). The cost is no
+limit: the limits are the attempts and the time. `--summary` (`$GITHUB_STEP_SUMMARY`) gets a short
 table: verdict, open findings, the number of `notReported`, time, attempts,
 cost; never the diff, the text of findings or of `notReported`, or a secret. In every text the command writes, each value of
 a credential is replaced by `[REDACTED]`; a report or ledger of the run that
@@ -590,7 +592,8 @@ required check:
   `timeout-minutes` above it plus the checkouts, the installations and the
   preflight (the example: 30 and 50), so that `ringi ci review` stops first
   with `TIMEOUT` and its evidence, and the job's limit is only a backstop.
-  There is no cost limit: no provider reports a cost to the core.
+  There is no cost limit; the job summary shows what the reviewer CLI says about
+  its cost.
 - **No way around the required check.** No merge by an administrator over
   a red or missing check, no removing the requirement, no `[skip ci]` to
   merge, no change of the workflow that skips a lane. An exception is a

@@ -72,6 +72,17 @@ is published by hand, without provenance; later versions are published by
   not find every secret; see
   [docs/architecture.md](docs/architecture.md#redaction). `SECRET_DETECTED` is a
   separate check and did not change.
+- The verdict says what it cost: the time of the gates and of the review, the
+  tokens and the amount in USD, for all attempts of the run together. You see it
+  in one line of the terminal and of the hook messages, in the job summary of
+  `ringi ci review` and in the new report field `usage`. The amount is what the
+  agent CLI prints, usually by list prices, also under a subscription; it is not a
+  bill. The Codex CLI prints only tokens. What is missing makes the sum "at least",
+  and without any figures it is unknown, never 0. It never changes the verdict. A
+  provider module can report its figures with the new optional function `usage`;
+  existing modules work as before. In `ci-review.json`, `measurement.costUsd` now has
+  a value, and `measurement.usage` is new. See
+  [docs/architecture.md](docs/architecture.md#what-a-run-cost).
 
 ## 2.5.0 — 2026-12-23
 

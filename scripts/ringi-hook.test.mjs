@@ -2,7 +2,7 @@
 // recorded from Claude Code 2.1.348 and Codex 0.179.0, synthetic repositories,
 // a stand-in claude CLI or a stand-in review. No agent CLI, no model, no
 // network.
-// Imported by agent-review-loop.test.mjs.
+import './fixtures/test-setup.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

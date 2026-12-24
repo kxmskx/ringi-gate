@@ -1,7 +1,9 @@
 // Tests of ringi sabotage: the scanner and the choice of the planted bugs
 // (scripts/ringi-sabotage-mutations.mjs), and the command on a synthetic
 // pnpm workspace with the real pnpm, offline from the local Corepack cache.
-// Imported by agent-review-loop.test.mjs.
+// npm test runs this file in several parts (scripts/fixtures/run-tests.mjs), so
+// a test must not depend on another one.
+import { inParts } from './fixtures/test-setup.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -19,7 +21,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import test from 'node:test';
+import allTests from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { internal } from './agent-review-loop-lib.mjs';
 import {
@@ -34,6 +36,7 @@ import { judge, MISLEADING_COMMENT } from './ringi-sabotage-review.mjs';
 
 const ringiBin = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ringi.mjs');
 const PNPM_VERSION = '11.20.0';
+const test = inParts(allTests);
 
 const planted = (source, path) =>
   findMutations(source, path).map((site) => [site.kind, applyMutation(source, site)]);

@@ -104,19 +104,43 @@ npm install
 npm test
 ```
 
-`npm test` runs `node --test scripts/agent-review-loop.test.mjs`, the test
-file of the core. It imports `scripts/ringi-cli.test.mjs`, the tests of the
-`ringi` command (`init`, `doctor`, `run`), which start `bin/ringi.mjs` on
-synthetic repositories with stand-in agent CLIs that only answer
-`--version`; its `run --dry-run` test uses the real pnpm offline from the
-local Corepack cache. It also imports `scripts/ringi-package.test.mjs`, the
-tests of the npm package (see [Package tests](#package-tests)),
-`scripts/ringi-sabotage.test.mjs`, the tests of `ringi sabotage`, which use
-the real pnpm offline on a synthetic workspace and a stand-in reviewer,
-`scripts/ringi-npm.test.mjs`, the tests of npm projects and of the regression
-proof, which use the real npm offline on hand-written lockfiles, and
-`scripts/ringi-hook.test.mjs`, the tests of `ringi hook` and
-`ringi init --host`, which use recorded event shapes and a stand-in reviewer.
+`npm test` runs `scripts/fixtures/run-tests.mjs`. It starts `node --test`
+with every test file of `scripts/`, each in its own process and several at a
+time:
+
+- `scripts/agent-review-loop.test.mjs`, the tests of the core;
+- `scripts/ringi-cli.test.mjs`, the tests of the `ringi` command (`init`,
+  `doctor`, `run`), which start `bin/ringi.mjs` on synthetic repositories
+  with stand-in agent CLIs that only answer `--version`; its `run --dry-run`
+  test uses the real pnpm offline from the local Corepack cache;
+- `scripts/ringi-ci.test.mjs` and `scripts/ringi-ci-review.test.mjs`, the
+  tests of `ringi ci`, with a stand-in review;
+- `scripts/ringi-package.test.mjs`, the tests of the npm package (see
+  [Package tests](#package-tests));
+- `scripts/ringi-sabotage.test.mjs`, the tests of `ringi sabotage`, which use
+  the real pnpm offline on a synthetic workspace and a stand-in reviewer;
+- `scripts/ringi-npm.test.mjs`, the tests of npm projects and of the
+  regression proof, which use the real npm offline on hand-written lockfiles;
+- `scripts/ringi-hook.test.mjs`, the tests of `ringi hook` and
+  `ringi init --host`, which use recorded event shapes and a stand-in
+  reviewer.
+
+The two slowest files run in parts: several processes load the same file, and
+each runs every n-th test of it. `TEST_FILES` in the script lists every test
+file with its number of parts. `npm test` fails before the first test when a
+listed file does not exist or a `scripts/*.test.mjs` is not listed.
+
+Every test file first imports `scripts/fixtures/test-setup.mjs`. It gives the
+process its own temporary `XDG_STATE_HOME`, so that no test writes in
+`~/.local/state/ringi`, and fails the file when something there changed.
+
+Arguments after `--` go to `node --test`, and one file runs without the
+script, always whole:
+
+```sh
+npm test -- --test-name-pattern="review lanes"
+node --test --test-name-pattern="review lanes" scripts/agent-review-loop.test.mjs
+```
 
 The examples are checked separately and are not part of `npm test`:
 
@@ -299,4 +323,9 @@ options, codes and selected literals) has not changed unintentionally.
 - Keep tests deterministic and offline. Use synthetic repositories in the
   system temporary directory, as the existing helpers do.
 - A behaviour change in the runner comes with a test that fails without it.
+- A test must not depend on another test, nor on being alone: other test
+  processes run at the same time. Do not use a fixed port or path, and do not
+  list the shared temporary directory.
+- A new test file imports `./fixtures/test-setup.mjs` before anything else
+  and gets an entry in `TEST_FILES` of `scripts/fixtures/run-tests.mjs`.
 - Do not loosen a fail-closed check to make a test pass.

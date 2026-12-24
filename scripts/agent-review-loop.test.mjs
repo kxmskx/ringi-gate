@@ -1,4 +1,12 @@
-// Core tests use only core modules and a synthetic profile.
+// Core tests use only core modules and a synthetic profile. npm test runs this
+// file in several parts (scripts/fixtures/run-tests.mjs), so a test must not
+// depend on another one.
+import {
+  assertUserStateUnchanged,
+  inParts,
+  stateDirectoryListing,
+  TEST_STATE_HOME,
+} from './fixtures/test-setup.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { spawn, spawnSync } from 'node:child_process';
@@ -20,19 +28,12 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import {
-  existsSync,
-  lstatSync,
-  mkdtempSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-} from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { connect as netConnect } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
-import nodeTest, { after } from 'node:test';
+import allTests from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import ts from 'typescript';
 import * as messages from './messages/index.mjs';
@@ -84,15 +85,6 @@ import { DEFAULT_IMPLEMENTER } from './agent-review-providers.mjs';
 const DEFAULT_IMPLEMENTER_MODEL = DEFAULT_IMPLEMENTER.model;
 const DEFAULT_IMPLEMENTER_EFFORT = DEFAULT_IMPLEMENTER.effort;
 const IMPLEMENTER_EFFORTS = DEFAULT_IMPLEMENTER.allowedEfforts;
-// Tests of the ringi command (bin/ringi.mjs) and of the npm package live in
-// separate files and run with npm test without changing scripts.test.
-import './ringi-cli.test.mjs';
-import './ringi-ci.test.mjs';
-import './ringi-ci-review.test.mjs';
-import './ringi-hook.test.mjs';
-import './ringi-npm.test.mjs';
-import './ringi-package.test.mjs';
-import './ringi-sabotage.test.mjs';
 import {
   dashboardPhases,
   terminalOutcome,
@@ -114,34 +106,7 @@ import {
   stripAnsi,
 } from './agent-review-dashboard.mjs';
 
-// No test writes in the user's state directory: the checkpoint key of every
-// run in this process resolves to a temporary XDG_STATE_HOME, set before any
-// test starts. The guard test at the end compares the user's directories.
-const USER_STATE_DIRECTORIES = [
-  loopExports.resolveCheckpointStateDirectory(process.env),
-  ...(process.env.HOME
-    ? [join(process.env.HOME, '.local', 'state', 'ringi')]
-    : []),
-].filter((path) => path !== undefined);
-// Each entry under a directory with its kind, size and mtime; null when the
-// directory does not exist.
-function stateDirectoryListing(path) {
-  if (!existsSync(path)) return null;
-  return readdirSync(path, { recursive: true })
-    .map(String)
-    .sort()
-    .map((entry) => {
-      const metadata = lstatSync(join(path, entry));
-      return [entry, metadata.mode, metadata.size, metadata.mtimeMs];
-    });
-}
-const USER_STATE_DIRECTORIES_LISTING = USER_STATE_DIRECTORIES.map(
-  stateDirectoryListing,
-);
-const TEST_STATE_HOME = mkdtempSync(join(tmpdir(), 'ringi-test-state-'));
-process.env.XDG_STATE_HOME = TEST_STATE_HOME;
-// After the guard test; the temporary directory is never a user directory.
-after(() => rmSync(TEST_STATE_HOME, { recursive: true, force: true }));
+const nodeTest = inParts(allTests);
 
 // Assertions in this file check the runner's Polish messages. Every test runs
 // in the 'pl' locale (code outside a run, e.g. parsers called directly), and
@@ -20794,7 +20759,7 @@ test('.git fingerprint: index entries, refs/replace and the object database chan
 // tree), without replacement objects, not from the repository index. Index
 // state and refs/replace from before the run neither hide a change nor add a
 // false one; codex unchanged (control).
-test('private index: skip-worktree and refs/replace in the repository do not change the claude reviewer diff', async () => {
+test('private index: skip-worktree and refs/replace in the repository do not change the claude reviewer diff', async (t) => {
   const reviewedDiff = async (directory, workflow, mutate) => {
     let diff;
     const { report } = await runFixture(directory, {
@@ -20815,9 +20780,16 @@ test('private index: skip-worktree and refs/replace in the repository do not cha
     await rm(join(directory, '.agent-review-loop', 'runs'), { recursive: true, force: true });
     return diff;
   };
-  const indexDirectories = async () =>
-    (await readdir(tmpdir())).filter((name) => name.startsWith('ringi-git-index-'));
-  const before = await indexDirectories();
+  // A temporary directory of its own: other test processes make private index
+  // directories in the shared one at the same time.
+  const temporary = await mkdtemp(join(tmpdir(), 'example-private-index-'));
+  const userTemporary = process.env.TMPDIR;
+  process.env.TMPDIR = temporary;
+  t.after(async () => {
+    if (userTemporary === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = userTemporary;
+    await rm(temporary, { recursive: true, force: true });
+  });
 
   // skip-worktree set before the run: the writer's file change is visible.
   let directory = await createRepository();
@@ -20856,7 +20828,10 @@ test('private index: skip-worktree and refs/replace in the repository do not cha
     await rm(directory, { recursive: true, force: true });
   }
   // Private index directories are removed after the run.
-  assert.deepEqual(await indexDirectories(), before);
+  assert.deepEqual(
+    (await readdir(temporary)).filter((name) => name.startsWith('ringi-git-index-')),
+    [],
+  );
 });
 
 // After the claude implementer CLI exits, the core kills the whole process
@@ -31825,11 +31800,5 @@ test('2.0: the removed library options codexModel and solEffort stop the run wit
 });
 
 test('guard: tests leave the user state directory as it was', () => {
-  assert.notEqual(TEST_STATE_HOME, undefined);
-  assert.equal(process.env.XDG_STATE_HOME, TEST_STATE_HOME);
-  assert.deepEqual(
-    USER_STATE_DIRECTORIES.map(stateDirectoryListing),
-    USER_STATE_DIRECTORIES_LISTING,
-  );
+  assertUserStateUnchanged();
 });
-

@@ -60,7 +60,9 @@ See [docs/testing.md](docs/testing.md#golden-snapshots).
 | `scripts/agent-review-dashboard.mjs` | Argument parser and terminal presentation. |
 | `scripts/agent-review-profile.mjs` | The default project profile (the binding point the CLI imports). |
 | `bin/ringi.mjs`, `scripts/ringi-*.mjs` | The `ringi` command (`init`, `doctor`, `run`); see [docs/cli.md](docs/cli.md). |
-| `scripts/agent-review-loop.test.mjs` | The core test suite (`npm test`); it also imports `scripts/ringi-cli.test.mjs`, the tests of the `ringi` command, `scripts/ringi-npm.test.mjs`, the tests of npm projects, and `scripts/ringi-package.test.mjs`, the tests of the npm package and the workflows. |
+| `scripts/agent-review-loop.test.mjs` | The core test suite. |
+| `scripts/ringi-*.test.mjs` | The tests of the `ringi` command, npm projects, the npm package and the workflows. |
+| `scripts/fixtures/` | `run-tests.mjs` (`npm test`: every test file in its own process, several at a time), the setup that each test file imports, and the golden snapshots. |
 | `examples/` | A synthetic profile and task, and the test that checks them against the core. |
 | `docs/` | Architecture, profile reference, testing. `docs/development/` holds the task quality policy document that the default profile's task classes point to. |
 | `assets/` | The mark and the terminal demo image. |
@@ -130,6 +132,10 @@ Guidelines:
 - A behaviour change comes with a test that fails without it.
 - Keep tests deterministic and offline. Create temporary directories with
   `mkdtemp(join(tmpdir(), ...))` and remove them in `finally`.
+- `npm test` runs test files and parts of them at the same time: a test must
+  not depend on another one. A new test file needs an entry in
+  `scripts/fixtures/run-tests.mjs`; see
+  [docs/testing.md](docs/testing.md#writing-tests).
 - Do not loosen a fail-closed check to make a test pass.
 
 Changes to `examples/` are checked by

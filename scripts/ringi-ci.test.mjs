@@ -1,8 +1,8 @@
 // Tests of ringi ci (scripts/ringi-ci.mjs, scripts/ringi-ci-lanes.mjs): the
 // ci section of the profile, the classifier on synthetic repositories in the
 // system temporary directory (real Git, no agent CLI, no network) and the
-// aggregator of the required check. Imported by agent-review-loop.test.mjs,
-// so npm test runs it without a change of scripts.test.
+// aggregator of the required check.
+import './fixtures/test-setup.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {

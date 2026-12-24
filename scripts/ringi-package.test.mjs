@@ -2,8 +2,8 @@
 // of the packed tarball in synthetic projects in the system temporary
 // directory. No network: npm runs with --offline and an empty cache of its
 // own, pnpm runs offline from the local Corepack cache; the tarball has no
-// dependencies, so nothing is fetched. Imported by agent-review-loop.test.mjs,
-// so npm test runs it without a change of scripts.test.
+// dependencies, so nothing is fetched.
+import './fixtures/test-setup.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {

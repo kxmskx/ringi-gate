@@ -2,7 +2,8 @@
 // profile and of the review job and the checks in the aggregator. Synthetic
 // repositories in the system temporary directory with real Git; the
 // review-only run is a stand-in (no agent CLI, no model, no network, no
-// secret but a synthetic value). Imported by agent-review-loop.test.mjs.
+// secret but a synthetic value).
+import './fixtures/test-setup.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {

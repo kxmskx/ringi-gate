@@ -43,7 +43,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test scripts/agent-review-loop.test.mjs"
+    "test": "node scripts/fixtures/run-tests.mjs"
   },
   "devDependencies": {
     "typescript": "6.0.3"

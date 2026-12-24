@@ -2,7 +2,7 @@
 // repositories with hand-written lockfiles, and a stand-in claude CLI as the
 // writer and the reviewer. No pnpm and no Corepack on PATH, no agent CLI, no
 // model, no network.
-// Imported by agent-review-loop.test.mjs.
+import './fixtures/test-setup.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {

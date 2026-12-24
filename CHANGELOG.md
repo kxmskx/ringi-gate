@@ -5,7 +5,7 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
-## Unreleased
+## 2.6.0 — 2026-12-24
 
 - **Security fix in `ringi ci review`: a pull request could run its own code in
   the job that holds the reviewer's secret.** In a project with pnpm the command

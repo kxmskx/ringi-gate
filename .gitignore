@@ -1,3 +1,4 @@
 node_modules/
 .agent-review-loop/
 .DS_Store
+.claude/worktrees/

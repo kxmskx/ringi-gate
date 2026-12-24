@@ -40,10 +40,18 @@ const USER_STATE_DIRECTORIES_LISTING = USER_STATE_DIRECTORIES.map(userStateListi
 // Some tests run the pnpm of the local Corepack cache, which they only read.
 // A gate of Ringi has an empty HOME and cache directory; the cache is then the
 // one in the home directory of the account.
-const corepackHome = [process.env, { HOME: userInfo().homedir }]
-  .map((source) => internal.resolveCorepackHome(source))
-  .find((path) => existsSync(join(path, 'v1', 'pnpm')));
-if (corepackHome !== undefined) process.env.COREPACK_HOME = corepackHome;
+const hasPnpm = (path) => existsSync(join(path, 'v1', 'pnpm'));
+let corepackHome = internal.resolveCorepackHome(process.env);
+if (!hasPnpm(corepackHome)) {
+  try {
+    const path = internal.resolveCorepackHome({ HOME: userInfo().homedir });
+    if (hasPnpm(path)) corepackHome = path;
+  } catch {
+    // An account without an entry in the user database has no second place.
+  }
+}
+// Without pnpm in it the tests that need it fail and name this directory.
+process.env.COREPACK_HOME = corepackHome;
 
 export const TEST_STATE_HOME = mkdtempSync(join(tmpdir(), 'ringi-test-state-'));
 const TEST_HOME = mkdtempSync(join(tmpdir(), 'ringi-test-home-'));

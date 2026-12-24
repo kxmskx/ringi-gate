@@ -2,15 +2,15 @@
 //
 // npm test runs the test files in separate processes, and a test file can
 // also be run alone. No test writes in the user's state directory: this
-// module points XDG_STATE_HOME of the process to a temporary directory before
-// any test starts, and compares the user's directories after the last one. A
-// difference fails the file.
+// module gives the process an empty temporary HOME and XDG_STATE_HOME before
+// any test starts. After the last one, a state directory in that HOME, or a
+// change in the user's own directories, fails the file.
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { after } from 'node:test';
-import { resolveCheckpointStateDirectory } from '../agent-review-loop-lib.mjs';
+import { internal, resolveCheckpointStateDirectory } from '../agent-review-loop-lib.mjs';
 
 const USER_STATE_DIRECTORIES = [
   resolveCheckpointStateDirectory(process.env),
@@ -30,25 +30,56 @@ export function stateDirectoryListing(path) {
       return [entry, metadata.mode, metadata.size, metadata.mtimeMs];
     });
 }
-const USER_STATE_DIRECTORIES_LISTING = USER_STATE_DIRECTORIES.map(
-  stateDirectoryListing,
-);
+// Without hosts/: the hooks of the user's own sessions write there at any
+// time, also while they run these tests. A test that writes there is caught
+// in TEST_HOME.
+const userStateListing = (path) =>
+  (stateDirectoryListing(path) ?? []).filter(([entry]) => !/^hosts(\/|$)/.test(entry));
+const USER_STATE_DIRECTORIES_LISTING = USER_STATE_DIRECTORIES.map(userStateListing);
+
+// Some tests run the pnpm of the local Corepack cache, which they only read.
+// A gate of Ringi has an empty HOME and cache directory; the cache is then the
+// one in the home directory of the account.
+const hasPnpm = (path) => existsSync(join(path, 'v1', 'pnpm'));
+let corepackHome = internal.resolveCorepackHome(process.env);
+if (!hasPnpm(corepackHome)) {
+  try {
+    const path = internal.resolveCorepackHome({ HOME: userInfo().homedir });
+    if (hasPnpm(path)) corepackHome = path;
+  } catch {
+    // An account without an entry in the user database has no second place.
+  }
+}
+// Without pnpm in it the tests that need it fail and name this directory.
+process.env.COREPACK_HOME = corepackHome;
 
 export const TEST_STATE_HOME = mkdtempSync(join(tmpdir(), 'ringi-test-state-'));
+const TEST_HOME = mkdtempSync(join(tmpdir(), 'ringi-test-home-'));
 process.env.XDG_STATE_HOME = TEST_STATE_HOME;
+process.env.HOME = TEST_HOME;
 
 export function assertUserStateUnchanged() {
   assert.equal(process.env.XDG_STATE_HOME, TEST_STATE_HOME);
+  assert.equal(process.env.HOME, TEST_HOME);
+  assert.equal(
+    stateDirectoryListing(join(TEST_HOME, '.local', 'state', 'ringi')),
+    null,
+    'a test wrote in ~/.local/state/ringi',
+  );
   assert.deepEqual(
-    USER_STATE_DIRECTORIES.map(stateDirectoryListing),
+    USER_STATE_DIRECTORIES.map(userStateListing),
     USER_STATE_DIRECTORIES_LISTING,
   );
 }
 
 after(() => {
-  // The temporary directory is never a user directory.
-  rmSync(TEST_STATE_HOME, { recursive: true, force: true });
-  assertUserStateUnchanged();
+  try {
+    assertUserStateUnchanged();
+  } finally {
+    // The temporary directories are never a user directory.
+    for (const path of [TEST_STATE_HOME, TEST_HOME])
+      rmSync(path, { recursive: true, force: true });
+  }
 });
 
 // A slow test file runs as several processes, each with a part of its tests

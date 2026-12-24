@@ -50,6 +50,17 @@ is published by hand, without provenance; later versions are published by
   one that Git ignores, gives the reviewer no instructions: commit it if they
   should count. Runs with a writer read both files before it starts, as before.
   See [docs/cli.md](docs/cli.md#review-only).
+- Fixed: after a failed gate the agent that corrects the change, the terminal
+  and the report did not show what failed. They had the first 1,000 characters
+  of the output, but test runners print the failures at the end. When the gate
+  wrote anything to stderr they had only that, and pnpm 11 always writes there.
+  The log had the first 16 KB, and nothing of an output over 128 KB. Now each
+  place keeps the beginning and the end, of stdout and of stderr, and says how
+  many bytes are missing. The `error` of `CHECK_FAILED` and the hooks have up to
+  6,000 bytes; the terminal shows them after the final view, and `ringi sabotage`
+  shows them too. The reviewer's summary of a passed gate and `detail` of
+  `regressionProof` are cut in the same way. See
+  [docs/architecture.md](docs/architecture.md#the-output-of-a-gate).
 
 ## 2.5.0 — 2026-12-23
 

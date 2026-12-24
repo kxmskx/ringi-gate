@@ -13,13 +13,12 @@ export default Object.freeze({
   'provider.environmentChanged': 'środowisko procesu różni się od środowiska rdzenia',
 
   'log.omitted': '…[log pominięty: przekroczono limit diagnostyczny]…',
-  'log.truncated': '…[log obcięty]…',
+  'log.truncated': '…[log obcięty: pominięto {bytes} B]…',
   'log.noOutput': '[brak wyjścia procesu]',
   'log.saveFailed': 'Nie można zapisać ograniczonego logu diagnostycznego: {detail}',
   'log.implementerRound': 'WYKONAWCA runda {round}',
   'log.reviewerRound': 'REVIEWER runda {round}',
   'log.reviewerLaneRound': 'REVIEWER tor {lane} runda {round}',
-  'summary.truncated': '…[podsumowanie obcięte]…',
 
   'process.interrupted': 'Przerwano etap {stage} przez Ctrl+C.',
   'process.defaultStage': 'proces',
@@ -541,6 +540,7 @@ export default Object.freeze({
   'dashboard.agentLine': 'Model {model} · effort {effort} · próba {attempt}/{limit}{fallback}',
   'dashboard.error': 'Błąd {error}',
   'dashboard.next': 'Dalej {resume}',
+  'dashboard.gateOutput': 'Wyjście kontroli, która nie przeszła:',
   'dashboard.warning': 'Ostrzeżenie {warning}',
   'dashboard.modeLine': 'Tryb {mode} · {round} · gałąź {branch}',
   'dashboard.classLine': 'Klasa {taskClass} · review {review}',

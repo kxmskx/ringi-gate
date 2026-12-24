@@ -88,6 +88,10 @@ next one. A long entry is cut, and says so.
 | Findings or a failed gate again, or no change in that round | `Ringi: NEEDS YOU` with the findings. A person decides. |
 | Everything else: another STOP code, the time limit, no `hosts` in the profile, the branch `main`, a commit or another `HEAD` since the start, a changed stash, an earlier uncommitted change that is gone, a brief that cannot be read | `Ringi: NO VERDICT` with the code and the reason. No correction round. |
 
+Of a failed gate the subagent gets the beginning and the end of the output,
+stdout and stderr, and the path of the longer log (see
+[architecture.md](architecture.md#the-output-of-a-gate)).
+
 When the reviewer saw something that it did not report as a finding, `APPROVE`
 and `NEEDS YOU` list it, shortened, as text of the reviewer on numbered lines.
 It does not change the verdict, and the subagent does not get it with the

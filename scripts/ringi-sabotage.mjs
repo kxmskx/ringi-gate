@@ -19,7 +19,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { formatErrorDiagnostic, stripAnsi } from './agent-review-dashboard.mjs';
+import { formatErrorDiagnostic, gateOutputLines, stripAnsi } from './agent-review-dashboard.mjs';
 import {
   AgentWorkflowError,
   internal,
@@ -197,7 +197,10 @@ function reportStop(error, { json, known }) {
     ...known,
   };
   if (json) write(process.stdout, JSON.stringify(report, null, 2));
-  write(process.stderr, formatErrorDiagnostic(report, redactSensitive));
+  write(
+    process.stderr,
+    [formatErrorDiagnostic(report, redactSensitive), ...gateOutputLines(report)].join('\n'),
+  );
   return 1;
 }
 

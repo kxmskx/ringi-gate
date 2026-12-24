@@ -46,9 +46,6 @@ const MAX_ATTEMPTS = 3;
 // open, and how long a killed group may take to end.
 const OUTPUT_GRACE_MS = 1_000;
 const GROUP_END_MS = 5_000;
-// The runner drops the whole output of a stream that is too long; this much of
-// its end is kept here for NOT_FOUND.
-const TAIL_BYTES = 8 * 1024;
 // How many entries of node_modules outside the repository are looked at.
 const MAX_OUTSIDE_ENTRIES = 50_000;
 export const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'];
@@ -506,13 +503,6 @@ export function createGate({
     last.child = undefined;
     const finished = runner.run(program, args, options);
     const { child } = last;
-    const tails = [child?.stdout, child?.stderr].map((stream) => {
-      const tail = { text: '' };
-      stream?.on('data', (chunk) => {
-        tail.text = (tail.text + chunk.toString('latin1')).slice(-TAIL_BYTES);
-      });
-      return tail;
-    });
     // The gate ends with its exit, also when a process that left its group
     // still holds the output open.
     child?.once('exit', () =>
@@ -531,7 +521,7 @@ export function createGate({
         );
       await delay(20);
     }
-    return { result, tails: tails.map(({ text }) => text) };
+    return result;
   };
   // One run of a gate; unclear tells why it gave no verdict, and result is
   // then what the same outcome in every run means.
@@ -545,11 +535,11 @@ export function createGate({
           async run(program, args, options) {
             const wasPaused = watchPauses();
             try {
-              const { result, tails } = await run(program, args, {
+              const result = await run(program, args, {
                 ...options,
                 timeoutMs: limitMs,
               });
-              output = [result.stdout, result.stderr, ...tails];
+              output = [result.stdout, result.stderr];
               return result;
             } finally {
               paused = wasPaused();

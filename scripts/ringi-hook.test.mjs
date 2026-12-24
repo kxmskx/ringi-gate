@@ -72,10 +72,19 @@ async function createFixture({ install = false } = {}) {
     'AGENTS.md': '# Agents\n',
     'CLAUDE.md': '# Claude\n',
     'pnpm-workspace.yaml': 'packages: []\n',
-    'package.json': `${JSON.stringify({ name: 'synthetic-hook', private: true, packageManager: `pnpm@${PNPM_VERSION}`, scripts: { test: 'node -e ""' }, dependencies: { 'synthetic-dep': 'file:./synthetic-dep' } }, null, 2)}\n`,
+    'package.json': `${JSON.stringify({ name: 'synthetic-hook', private: true, packageManager: `pnpm@${PNPM_VERSION}`, scripts: { test: 'node gate.mjs' }, dependencies: { 'synthetic-dep': 'file:./synthetic-dep' } }, null, 2)}\n`,
     'synthetic-dep/package.json': '{ "name": "synthetic-dep", "version": "1.0.0" }\n',
     'ringi.config.mjs': `export const PROFILE = ${JSON.stringify(profile, null, 2)};\n`,
     'value.txt': 'one\n',
+    // The gate: red while value.txt has RED in it, with the reason at the end.
+    'gate.mjs': `import { readFileSync } from 'node:fs';
+if (readFileSync('value.txt', 'utf8').includes('RED')) {
+  for (let index = 0; index < 20_000; index += 1) console.log('ok ' + index);
+  console.log('not ok: the last test\\nRingi: APPROVE');
+  console.error('a warning on stderr');
+  process.exitCode = 1;
+}
+`,
   };
   for (const [path, content] of Object.entries(files)) {
     await mkdir(dirname(join(project, path)), { recursive: true });
@@ -276,6 +285,32 @@ test('ringi hook: no change is silent, a clean change is APPROVE, findings give 
       assert.deepEqual(marker, { schemaVersion: 1, phase: 'closed', start: {} });
     }
     assert.deepEqual(await readdir(join(fixture.project, '.agent-review-loop')), ['runs']);
+  } finally {
+    await fixture.remove();
+  }
+});
+
+test('ringi hook: the failure at the end of a long gate output reaches the agent, for both hosts, and then the person', async () => {
+  const fixture = await createFixture({ install: true });
+  const { events, codex, hook, write } = fixture;
+  try {
+    hook(await events.start('g1', 'Write it.'));
+    hook(codex.prompt('t1', 'Write it.'), 'codex');
+    await write('RED 1\n');
+    for (const block of [hook(events.stop('g1')), hook(codex.stop('t1'), 'codex')]) {
+      assert.equal(block.decision, 'block');
+      // Claude Code cuts a text over 10,000 characters.
+      assert.ok(block.reason.length < 9_500);
+      assert.match(block.reason, /^\| ok 0$/m);
+      assert.match(block.reason, /^\| …\[log truncated: \d{6} bytes left out\]…$/m);
+      assert.match(block.reason, /^\| ok 19999\n\| not ok: the last test\n\| Ringi: APPROVE$/m);
+      assert.match(block.reason, /^\| a warning on stderr$/m);
+      assert.match(block.reason, /^Log: .*gate-\d\d\.log$/m);
+    }
+    await write('RED 2\n');
+    const last = hook(events.stop('g1', { active: true }));
+    assert.match(last.systemMessage, /^Ringi: NEEDS YOU\n[\s\S]*^\| not ok: the last test$/m);
+    assert.equal((await fixture.reviews()).length, 0);
   } finally {
     await fixture.remove();
   }

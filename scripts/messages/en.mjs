@@ -13,13 +13,12 @@ export default Object.freeze({
   'provider.environmentChanged': 'the process environment differs from the core environment',
 
   'log.omitted': '…[log omitted: diagnostic limit exceeded]…',
-  'log.truncated': '…[log truncated]…',
+  'log.truncated': '…[log truncated: {bytes} bytes left out]…',
   'log.noOutput': '[no process output]',
   'log.saveFailed': 'Cannot save the bounded diagnostic log: {detail}',
   'log.implementerRound': 'IMPLEMENTER round {round}',
   'log.reviewerRound': 'REVIEWER round {round}',
   'log.reviewerLaneRound': 'REVIEWER lane {lane} round {round}',
-  'summary.truncated': '…[summary truncated]…',
 
   'process.interrupted': 'Stage {stage} interrupted by Ctrl+C.',
   'process.defaultStage': 'process',
@@ -535,6 +534,7 @@ export default Object.freeze({
   'dashboard.agentLine': 'Model {model} · effort {effort} · attempt {attempt}/{limit}{fallback}',
   'dashboard.error': 'Error {error}',
   'dashboard.next': 'Next {resume}',
+  'dashboard.gateOutput': 'Output of the failed gate:',
   'dashboard.warning': 'Warning {warning}',
   'dashboard.modeLine': 'Mode {mode} · {round} · branch {branch}',
   'dashboard.classLine': 'Class {taskClass} · review {review}',

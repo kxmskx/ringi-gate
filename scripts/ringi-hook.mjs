@@ -26,6 +26,7 @@ import { stripAnsi } from './agent-review-dashboard.mjs';
 import {
   AgentWorkflowError,
   createProcessRunner,
+  cutMiddle,
   internal,
   loadProjectProfile,
   redactSensitive,
@@ -88,6 +89,9 @@ const MAX_ANSWER_CHARACTERS = 9_500;
 const MAX_FINDINGS_CHARACTERS = 6_000;
 const MAX_NOT_REPORTED_CHARACTERS = 1_500;
 const MAX_REASON_CHARACTERS = 1_500;
+// The error of a failed gate (MAX_GATE_FAILURE_BYTES of the core) with a mark
+// on every line.
+const MAX_GATE_CHARACTERS = 8_000;
 // Subagents in one message; each entry then has at least this room.
 const MAX_ENTRIES = 30;
 const MIN_ENTRY_CHARACTERS = 300;
@@ -111,10 +115,16 @@ const clean = (value, max) => {
 };
 const line = (value, max) => clean(value, max).replace(/\s+/g, ' ');
 // Text of a program or an earlier message, every line of it with a mark: no
-// line of it can pass for a line of this message.
+// line of it can pass for a line of this message. A longer one keeps its
+// beginning and its end; max counts the marks.
 const LINE_BREAKS = /\r\n?|[\v\f\u0085\u2028\u2029]/g;
-const marked = (value, max) =>
-  clean(String(value).replace(LINE_BREAKS, '\n'), max).replace(/^/gm, '| ');
+const marked = (value, max) => {
+  const whole = clean(String(value).replace(LINE_BREAKS, '\n'), Infinity);
+  for (let room = max; ; room = Math.floor(room * 0.8)) {
+    const lines = cutMiddle(whole, room).replace(/^/gm, '| ');
+    if (lines.length <= max) return lines;
+  }
+};
 const named = (paths) =>
   `${paths.slice(0, MAX_NAMED_PATHS).map((path) => line(JSON.stringify(path), 300)).join(', ')}${paths.length > MAX_NAMED_PATHS ? ` and ${paths.length - MAX_NAMED_PATHS} more` : ''}`;
 
@@ -805,7 +815,7 @@ async function review(context, { root, tree, start, task }) {
   if (code === 'CHECK_FAILED' && trusted)
     return {
       verdict: 'FINDINGS',
-      findings: `A gate failed. Its output:\n${marked(report.error, 1_200)}${report.diagnosticLog ? `\nLog: ${line(report.diagnosticLog, 300)}` : ''}`,
+      findings: `A gate failed. Its output:\n${marked(report.error, MAX_GATE_CHARACTERS)}${report.diagnosticLog ? `\nLog: ${line(report.diagnosticLog, 300)}` : ''}`,
       resumed,
     };
   if (code === 'DEPENDENCIES_NOT_INSTALLED') {

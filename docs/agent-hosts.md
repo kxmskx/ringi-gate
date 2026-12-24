@@ -431,8 +431,9 @@ The state is in `$XDG_STATE_HOME/ringi/hosts/codex/`, or
 `~/.local/state/ringi/hosts/codex/`: directories with mode `0700`, files with
 mode `0600`, outside the repository. **It holds the text of your messages and of
 the last answer of each turn**, after the redaction of values that look like
-secrets, and for each turn what is listed [above](#state). Texts of hidden
-sessions are not kept.
+secrets (by patterns, so [not of every secret](architecture.md#redaction)), and
+for each turn what is listed [above](#state). Texts of hidden sessions are not
+kept.
 
 When a turn starts without uncommitted changes, Ringi removes the messages and
 turns that its task does not need. The turn directly before it stays. The files

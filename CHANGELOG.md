@@ -61,6 +61,17 @@ is published by hand, without provenance; later versions are published by
   shows them too. The reviewer's summary of a passed gate and `detail` of
   `regressionProof` are cut in the same way. See
   [docs/architecture.md](docs/architecture.md#the-output-of-a-gate).
+- The redaction of logs, reports, the terminal and the hooks finds more: values
+  in quotes, as in JSON, also with spaces and inside another JSON string; names
+  and values with colour codes in them; private keys in PEM form; tokens of
+  GitLab, npm and Google, Slack webhooks and JWTs. It also takes linear time on
+  every text, and `report.json`, `ci-review.json` and the files for the reviewer
+  stay valid JSON when a redacted value ends a string. Colour codes no longer
+  leave remains such as `[31m` in logs, and other control characters (U+0080 to
+  U+009F) are removed. The redaction works by patterns and does
+  not find every secret; see
+  [docs/architecture.md](docs/architecture.md#redaction). `SECRET_DETECTED` is a
+  separate check and did not change.
 
 ## 2.5.0 — 2026-12-23
 

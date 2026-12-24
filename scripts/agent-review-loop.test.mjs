@@ -4831,6 +4831,37 @@ test('real offline pnpm detects a manifest out of sync with the lockfile in temp
   }
 });
 
+test('a new workspace file above the repository is a changed dependency input; its name in the message is redacted', async () => {
+  const base = realpathSync(await mkdtemp(join(tmpdir(), 'ringi-above-')));
+  const secret = ['ghp', 'E'.repeat(24)].join('_');
+  const directory = join(base, 'repo');
+  const runner = createProcessRunner({ output: { write() {} } });
+  try {
+    await rename(await createRepository(), directory);
+    command(directory, 'git', ['rm', '--quiet', 'pnpm-workspace.yaml']);
+    for (const [npm, name, shown] of [
+      [false, '../pnpm-workspace.yaml', '../pnpm-workspace.yaml'],
+      [true, '../package.json', '../package.json'],
+      [false, `${secret}/package.json`, '***/package.json'],
+    ]) {
+      const options = { runner, repositoryRoot: directory, npm };
+      const baseline = await internal.createDependencyInputFingerprint(options);
+      await internal.assertDependencyInputsUnchanged({ ...options, baseline });
+      await mkdir(dirname(join(directory, name)), { recursive: true });
+      await writeFile(join(directory, name), '{}\n');
+      await assert.rejects(
+        internal.assertDependencyInputsUnchanged({ ...options, baseline }),
+        (error) =>
+          error.code === 'DEPENDENCY_INPUT_CHANGED' &&
+          error.message.includes(JSON.stringify(shown)) &&
+          !error.message.includes(secret),
+      );
+    }
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
 test('a dependency input change after Codex stops the workflow before QA and Claude', async (t) => {
   const cases = [
     [

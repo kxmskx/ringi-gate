@@ -11,16 +11,24 @@ is published by hand, without provenance; later versions are published by
   the job that holds the reviewer's secret.** In a project with pnpm the command
   started pnpm after it had put the files of the pull request in place, and pnpm
   runs the project's pnpmfile. A changed `.pnpmfile.cjs` was refused, but a
-  pnpmfile of another name, or a file that a pnpmfile loads, was not. Such code
-  could read the secret or falsify the review.
-  - Affected: versions 1.1.0 to 2.5.0, when the profile has `ci.review` and the
-    base branch has a pnpmfile of another name (`pnpmfile` or `globalPnpmfile` in
-    `pnpm-workspace.yaml`) or one that loads another file of the repository. In
-    npm projects we found no such way.
+  pnpmfile of another name, or a file that a pnpmfile loads, was not. Git could
+  also run a hook from those files. Such code could read the secret or falsify the
+  review.
+  - Affected: versions 1.1.0 to 2.5.0, when the profile has `ci.review` and one
+    of these holds:
+    - the base branch has a pnpmfile of another name (`pnpmfile` or
+      `globalPnpmfile` in the settings of pnpm) or one that loads another file of
+      the repository;
+    - in a pnpm or npm project, the Git configuration of the review job leads to
+      files of the repository: hooks (`core.hooksPath`, for example of husky, set
+      by an install script), a filter, `textconv`, `fsmonitor` or an included
+      configuration file. The example workflow installs with `--ignore-scripts`
+      and has none.
   - Who could use it: someone who may push to the repository, and only after a
     person had approved the environment of the review job. A pull request from a
     fork gets no secret and was stopped before this point.
-  - What to do: update. If you are affected and cannot rule out that such a
+  - What to do: update, and install the dependencies in the review job with
+    `--ignore-scripts`. If you are affected and cannot rule out that such a
     pull request was reviewed, replace the reviewer's secret and look at the
     changes of the files named above. Until you update, do not approve the
     environment for a pull request that changes them, or turn the review job off.
@@ -42,6 +50,9 @@ is published by hand, without provenance; later versions are published by
     `pnpm-workspace.yaml`, `.pnpmfile.cjs`, `.pnp.cjs`, a lockfile), in the
     directory of every package and in the directories above it, up to the root.
     Before, this held only for `.npmrc` in an npm project;
+  - a file above the repository that makes it a part of a workspace:
+    `package.json` for npm, and `pnpm-workspace.yaml` for pnpm when the root of the
+    repository has none;
   - the files that `pnpmfile` and `globalPnpmfile` in `pnpm-workspace.yaml` name.
 
   The message of the stop now names the first changed files, since a file that

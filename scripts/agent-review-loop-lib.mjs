@@ -4639,8 +4639,10 @@ async function inspectInputContent(repositoryRoot, path) {
 // ignores them: by name in the directory of every manifest of that list and in
 // the directories above it, up to the root. Package managers look for them there
 // whatever Git says. The names on disk are compared without case, as a
-// case-insensitive file system does.
-async function findUnlistedInputs(repositoryRoot, known) {
+// case-insensitive file system does. Also the file above the root that makes the
+// repository a part of a workspace: npm looks for one always, pnpm when the root
+// has no pnpm-workspace.yaml.
+async function findUnlistedInputs(repositoryRoot, known, npm) {
   const directories = new Set(['.']);
   for (const path of known) {
     if (!MANIFEST_NAMES.includes(basename(path))) continue;
@@ -4658,7 +4660,15 @@ async function findUnlistedInputs(repositoryRoot, known) {
         .map((name) => join(directory, name));
     }),
   );
-  return found.flat().filter((path) => !known.has(path));
+  const inputs = found.flat().filter((path) => !known.has(path));
+  const name = npm ? 'package.json' : 'pnpm-workspace.yaml';
+  if (!npm && (known.has(name) || inputs.includes(name))) return inputs;
+  for (let at = dirname(repositoryRoot); ; at = dirname(at)) {
+    const file = join(at, name);
+    if ((await stat(file).catch(() => undefined))?.isFile())
+      inputs.push(relative(repositoryRoot, file));
+    if (at === dirname(at)) return inputs;
+  }
 }
 
 // pnpmfiles: the files that the settings pnpmfile and globalPnpmfile name,
@@ -4705,7 +4715,7 @@ async function createDependencyInputFingerprint({
     }
     entries.push(entry);
   }
-  const unlisted = await findUnlistedInputs(repositoryRoot, new Set(paths));
+  const unlisted = await findUnlistedInputs(repositoryRoot, new Set(paths), npm);
   // Without an extension Node.js looks for more than the name itself.
   const named = pnpmfiles
     .map((path) => normalize(path))

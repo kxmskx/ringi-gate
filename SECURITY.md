@@ -257,8 +257,9 @@ secret, the reviewer CLI's credential. Its threat model is in
   the job with the secret; see the [changelog](CHANGELOG.md) for who could do
   it and what to do.
 - Git writes the pull request's tree without hooks, but a filter, `textconv`,
-  `fsmonitor` or `core.hooksPath` in the Git configuration of that job must not
-  lead to a file of the repository: Git would run the pull request's version.
+  `fsmonitor`, `core.hooksPath` or `include.path` in the Git configuration of that
+  job must not lead to a file of the repository: Git would run or read the pull
+  request's version. Install the dependencies there with `--ignore-scripts`.
 - The secret is only in the `env` of the review step. `ringi ci review`
   removes every variable whose name ends in `_KEY` or `_TOKEN` from its
   environment before its first process and hands the configured ones only
@@ -386,12 +387,11 @@ CLI's admin-managed settings.
 - Dependency inputs that Git ignores are compared too, in pnpm and npm projects,
   but only by name (not `*.patch`), and only in the directory of a package whose
   manifest Git does not ignore and in the directories above it, up to the root.
-  Not in the excluded directories listed above, and not above the root of the
-  repository. Without a `pnpm-workspace.yaml` in the root, pnpm also uses one
-  from a directory above the repository: keep that file in the root, even with
-  only `packages: []`.
+  Not in the excluded directories listed above. Above the root only the file that
+  makes the repository a part of a workspace is compared: `package.json` for npm,
+  and `pnpm-workspace.yaml` for pnpm when the root has none.
 - A file that one of these files leads to is not a dependency input: one that a
-  pnpmfile loads, the program of `scriptShell` (in npm `script-shell`), a file
+  pnpmfile loads (also the `main` of a directory that `pnpmfile` names), the program of `scriptShell` (in npm `script-shell`), a file
   that `nodeOptions` or `node-options` loads, a plugin of `configDependencies`
   in `node_modules`. A writer can change it like the code of a test, and with it
   what a gate does. When Git tracks the file, or does not ignore it, the reviewer

@@ -81,8 +81,9 @@ the profile section and the example workflow follow them.
   - Git writes the pull request's tree without hooks. But the core's Git
     commands follow the Git configuration of the checkout, of the user and of
     the system. **In this job do not configure a filter, a `textconv`, an
-    `fsmonitor` or a `core.hooksPath` that leads to a file of the
-    repository:** Git would run the pull request's version of that file. A
+    `fsmonitor`, a `core.hooksPath` or an `include.path` that leads to a file of
+    the repository:** Git would run or read the pull request's version of that
+    file. A
     fresh `actions/checkout` has none; the install scripts of a project can add
     one, which is why the example installs with `--ignore-scripts`;
   - the gates of the review run are only the profile's `git` checks

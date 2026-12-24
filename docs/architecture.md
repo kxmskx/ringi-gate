@@ -921,6 +921,27 @@ Exit codes of the CLI: `0` for a completed run, `1` for any stopped run,
 including `UNEXPECTED_ERROR`, `2` for invalid arguments or an error outside
 the runner.
 
+### The output of a gate
+
+A gate can print any amount: Ringi reads all of it, keeps the exit code, and
+holds at most 128 KiB of stdout and of stderr each in memory. Every place that
+shows the output keeps its beginning and its end when it is too long, and the
+end gets three quarters of the room, because test runners print the failures
+there. Between them stands how much is missing:
+`…[log truncated: 163101 bytes left out]…`. The same text in the output of the
+gate itself is changed to start with `...`, so it cannot pass for this marker.
+
+| Place | At most |
+| --- | --- |
+| The log of the gate and `partial` in the report of a stopped run | 16 KiB of stdout and of stderr each |
+| `error` of `CHECK_FAILED`, the terminal, the messages of `ringi hook` and `ringi sabotage` | 6,000 bytes, shared by stdout and stderr |
+| `summary` of a passed gate, for the reviewer | 2 KiB, shared by stdout and stderr |
+
+Secrets are redacted before anything is cut. For an output over 128 KiB, where
+Ringi no longer has the middle, the words next to the cut are left out too: they
+could be half of a secret, or one whose name is in the missing part. An output
+of that size without any whitespace is therefore left out completely.
+
 ## STOP codes
 
 Codes are stable identifiers in the report and do not depend on the

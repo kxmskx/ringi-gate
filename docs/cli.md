@@ -406,7 +406,9 @@ and the working tree (manifest and diff) match the checkpoint. After
 killed (a second Ctrl+C, `SIGKILL`), the dependency files must match too; in an
 npm project they include an `.npmrc` that Git ignores. `node_modules` may have
 been installed again: the preflight checks it against the lockfile, as in every
-run, but does not compare it with the stopped run. A resumed run
+run, but does not compare it with the stopped run. That check covers which
+versions are installed, not the content of the packages: a changed file in
+`node_modules` is not seen. A resumed run
 gets a new run id, saves its own checkpoints and its report carries
 `resumedFrom`. The round limit counts the rounds of every run of the
 lineage: a resume continues with the checkpoint's round number. The writer's

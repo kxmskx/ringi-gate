@@ -26,6 +26,7 @@ import { stripAnsi } from './agent-review-dashboard.mjs';
 import {
   AgentWorkflowError,
   createProcessRunner,
+  cutMiddle,
   internal,
   loadProjectProfile,
   redactSensitive,
@@ -88,6 +89,9 @@ const MAX_ANSWER_CHARACTERS = 9_500;
 const MAX_FINDINGS_CHARACTERS = 6_000;
 const MAX_NOT_REPORTED_CHARACTERS = 1_500;
 const MAX_REASON_CHARACTERS = 1_500;
+// The error of a failed gate (MAX_GATE_FAILURE_BYTES of the core) with a mark
+// on every line.
+const MAX_GATE_CHARACTERS = 8_000;
 // Subagents in one message; each entry then has at least this room.
 const MAX_ENTRIES = 30;
 const MIN_ENTRY_CHARACTERS = 300;
@@ -111,10 +115,16 @@ const clean = (value, max) => {
 };
 const line = (value, max) => clean(value, max).replace(/\s+/g, ' ');
 // Text of a program or an earlier message, every line of it with a mark: no
-// line of it can pass for a line of this message.
+// line of it can pass for a line of this message. A longer one keeps its
+// beginning and its end; max counts the marks.
 const LINE_BREAKS = /\r\n?|[\v\f\u0085\u2028\u2029]/g;
-const marked = (value, max) =>
-  clean(String(value).replace(LINE_BREAKS, '\n'), max).replace(/^/gm, '| ');
+const marked = (value, max) => {
+  const whole = clean(String(value).replace(LINE_BREAKS, '\n'), Infinity);
+  for (let room = max; ; room = Math.floor(room * 0.8)) {
+    const lines = cutMiddle(whole, room).replace(/^/gm, '| ');
+    if (lines.length <= max) return lines;
+  }
+};
 const named = (paths) =>
   `${paths.slice(0, MAX_NAMED_PATHS).map((path) => line(JSON.stringify(path), 300)).join(', ')}${paths.length > MAX_NAMED_PATHS ? ` and ${paths.length - MAX_NAMED_PATHS} more` : ''}`;
 
@@ -805,7 +815,7 @@ async function review(context, { root, tree, start, task }) {
   if (code === 'CHECK_FAILED' && trusted)
     return {
       verdict: 'FINDINGS',
-      findings: `A gate failed. Its output:\n${marked(report.error, 1_200)}${report.diagnosticLog ? `\nLog: ${line(report.diagnosticLog, 300)}` : ''}`,
+      findings: `A gate failed. Its output:\n${marked(report.error, MAX_GATE_CHARACTERS)}${report.diagnosticLog ? `\nLog: ${line(report.diagnosticLog, 300)}` : ''}`,
       resumed,
     };
   if (code === 'DEPENDENCIES_NOT_INSTALLED') {
@@ -1203,19 +1213,27 @@ function joined(messages, shown) {
   const others = shown - approvals;
   const order = [...Array(shown).keys()].reverse();
   for (const [done, index] of [...order.slice(approvals), ...order.slice(0, approvals)].entries()) {
-    const entry = `\n\n${index + 1}. ${messages[index].text.replace(/^Ringi: /, '').replaceAll('\n', '\n   ')}`;
+    const { verdict, text: full } = messages[index];
+    const entryOf = (value) =>
+      `\n\n${index + 1}. ${value.replace(/^Ringi: /, '').replaceAll('\n', '\n   ')}`;
     const room =
       done < others
         ? Math.floor((left - approvals * MIN_ENTRY_CHARACTERS) / (others - done))
         : Math.floor(left / (shown - done));
-    entries[index] =
-      entry.length > room
-        ? `${entry.slice(0, room - CUT.length).toWellFormed()}${CUT}`
-        : entry;
+    entries[index] = entryOf(full);
+    if (entries[index].length > room && verdict === 'APPROVE')
+      entries[index] = `${entries[index].slice(0, room - CUT.length).toWellFormed()}${CUT}`;
+    // A failure of a gate is at the end of its output, and what the verdict
+    // means at the end of the message: these keep both ends.
+    for (let size = room; entries[index].length > room; size = Math.floor(size * 0.9))
+      entries[index] = `${entryOf(cutEntry(full, size))}${CUT}`;
     left -= entries[index].length;
   }
   return `${head}${entries.join('')}`;
 }
+// What follows the marker can be the rest of a line that had a mark.
+const cutEntry = (value, size) =>
+  cutMiddle(value, size).replace(/^(…\[.*\]…\n)(?!\| )/m, '$1| ');
 const CUT = '… (cut; the reports are in .agent-review-loop/runs/)';
 
 // The hook that reviews this subagent is still at work.

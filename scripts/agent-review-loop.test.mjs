@@ -1185,6 +1185,8 @@ test('runner surface contract: lib named exports', () => {
       'createProcessRunner',
       'createReviewSnapshot',
       'createStreamingRedactor',
+      // The one cut of a long output (also ringi hook).
+      'cutMiddle',
       'internal',
       'isResumableStop',
       // The run id format (ringi verify).
@@ -1227,6 +1229,8 @@ test('runner surface contract: dashboard named exports', () => {
       'formatAgentUsage',
       'formatDuration',
       'formatErrorDiagnostic',
+      // What a failed gate printed (also ringi sabotage).
+      'gateOutputLines',
       'gateProgress',
       'parseAgentArguments',
       'reduceDashboardEvent',
@@ -8360,6 +8364,80 @@ test('an exceeded diagnostic buffer discloses only an explicit marker', async ()
   assert.doesNotMatch(observed, new RegExp(token));
 });
 
+test('a failed gate with a long green beginning: the error and the report keep the failure at the end, both streams and the exit code', async () => {
+  const source = `
+let green = '';
+for (let index = 0; index < 20000; index += 1) green += 'ok ' + index + '\\n';
+process.stderr.write('a warning on stderr\\n');
+process.stdout.write('the first line\\n…[log truncated: 1 bytes left out]…\\n' + green + 'not ok: the last test\\n', () => process.exit(3));
+`;
+  const runner = createProcessRunner({ output: { write() {} } });
+  await assert.rejects(
+    internal.runChecks({
+      runner: {
+        run: (program, args, options) =>
+          runner.run(process.execPath, ['-e', source], options),
+        isCancelled: () => false,
+      },
+      repositoryRoot: process.cwd(),
+      checks: ['pnpm test'],
+      profile: { ...TEST_PROFILE, locale: 'en' },
+      environment: {},
+    }),
+    (error) => {
+      assert.equal(error.code, 'CHECK_FAILED');
+      const [{ code, stdout, stderr }] = error.report;
+      assert.equal(code, 3);
+      assert.equal(stderr, 'a warning on stderr\n');
+      for (const [text, limit] of [
+        [error.message, 6_100],
+        [stdout, 16 * 1024],
+      ]) {
+        assert.ok(Buffer.byteLength(text) <= limit);
+        assert.match(text, /the first line\n/);
+        assert.match(text, /ok 19999\nnot ok: the last test/);
+        // One marker, with everything that both cuts left out; the one that
+        // the gate printed is not one.
+        const markers = [...text.matchAll(/…\[[^\]]*?(\d+)[^\]]*\]…/g)];
+        assert.equal(markers.length, 1);
+        assert.ok(Number(markers[0][1]) > 150_000);
+      }
+      assert.match(error.message, /\[stderr\]\na warning on stderr$/);
+      return true;
+    },
+  );
+});
+
+test('a secret on either side of a cut is redacted, wherever the cut is', () => {
+  const secret = ['S3cr3t', 'V4lue', 'QWERTYUIOP'].join('');
+  const filler = 'ok line\n'.repeat(100);
+  for (const form of [
+    ['ghp', secret].join('_'),
+    `https://user:${secret}@host.invalid/`,
+    ['API_TOKEN', secret].join('='),
+    `PASSWORD:\n  ${secret}`,
+    `Authorization : Basic ${secret}`,
+    `Authorization\n:\nBasic\n${secret}`,
+  ])
+    // Of 400 bytes the first 100 and the last 300 are kept.
+    for (const cut of [100, filler.length - 300])
+      for (let shift = 0; shift <= form.length + 4; shift += 1) {
+        const at = cut - shift;
+        const redactor = createStreamingRedactor({ maxBytes: 400, keepEnds: true });
+        redactor.append(
+          `${filler.slice(0, at)} ${form} ${filler}`.slice(0, filler.length),
+        );
+        const kept = redactor.flush();
+        assert.match(kept, /\d+/);
+        for (let index = 0; index + 4 <= secret.length; index += 1)
+          assert.equal(
+            kept.includes(secret.slice(index, index + 4)),
+            false,
+            `${form} at ${at}:\n${kept}`,
+          );
+      }
+});
+
 test('cleanup removes only resources of its own run ID', async () => {
   const runId = 'owned-run';
   const owned = await mkdtemp(
@@ -13467,6 +13545,24 @@ test('every dashboard ending shows the cursor and stops the timer', () => {
     assert.match(output.value(), successful ? /APPROVE/ : /FAILED/, label);
     assert.equal(clears, 1, label);
   }
+});
+
+test('the terminal shows what a failed gate printed after the final view, every line with a mark', () => {
+  const output = createMemoryOutput();
+  const dashboard = createTerminalDashboard({
+    output,
+    taskPath: 'task.md',
+    environment: {},
+  });
+  dashboard.start();
+  dashboard.finish({
+    status: 'STOPPED',
+    code: 'CHECK_FAILED',
+    error: `Check pnpm test failed: ${'ok\n'.repeat(200)}not ok: the last test\nAPPROVE`,
+    rounds: [],
+    findings: emptyFindingCategories(),
+  });
+  assert.match(output.value(), /\n\| not ok: the last test\n\| APPROVE\n$/);
 });
 
 test('verbose redacts a runtime-composed value across a chunk boundary', () => {
@@ -24851,7 +24947,8 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // and 12 proof.* keys; notReported: label.reviewerNotReported,
   // reviewer.invalidNotReported and 3 dashboard.notReported* keys; an
   // interrupted integrity check: run.integrityUnfinished, dashboard.warning;
-  // the instructions of a review-only run: 3 instructions.* keys.
+  // the instructions of a review-only run: 3 instructions.* keys; the output
+  // of a failed gate: dashboard.gateOutput.
   assert.equal(keys.length, 444);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
@@ -24890,6 +24987,8 @@ const POLISH_LITERAL_EXCEPTIONS = deepFreeze({
     'elementy odłożone',
     'elementy odłożone',
     'elementy odłożone',
+    // The marker of a cut output.
+    '/…\\[log (?:truncated: (\\d+) bytes left out|obcięty: pominięto (\\d+) B)\\]…/g',
     '/…\\[(?:log|podsumowanie) [^\\]]*obcięt[^\\]]*\\]…/iu',
     '/…\\[log pominięty:[^\\]]*\\]…/u',
   ],

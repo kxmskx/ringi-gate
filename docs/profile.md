@@ -1643,7 +1643,8 @@ A run with [`regressionProof`](#regressionproof) in which a correction needed
 a proof adds `regressionProof` to the report, one entry per such round:
 `round`, `findings` (their ids), `tests` (the test files added or changed),
 `result` (`proven`, `not-proven` or `no-code-change`), `gate` and `detail` (the
-gate that failed on the reviewed code and the end of its output, only when
+gate that failed on the reviewed code and the
+[beginning and the end of its output](architecture.md#the-output-of-a-gate), only when
 `proven`) and `reason` (only when `not-proven`: `no-test-change`, `green`,
 `timeout` or `unstable`). A resumed run lists only its own rounds.
 

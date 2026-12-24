@@ -324,6 +324,7 @@ test('ringi sabotage: gates that fail on the clean copy give exit code 1 and no 
     assert.equal(child.status, 1, child.stderr);
     const report = JSON.parse(child.stdout);
     assert.deepEqual([report.status, report.code], ['STOPPED', 'CHECK_FAILED']);
+    assert.match(child.stderr, /^\| .*Error: red without a bug$/m);
     for (const field of ['baseline', 'mutations', 'summary'])
       assert.equal(Object.hasOwn(report, field), false, field);
     assert.deepEqual(await readdir(temporary), []);

@@ -821,6 +821,18 @@ function notReportedLines(report, locale = currentLocale()) {
   ];
 }
 
+// What a failed gate printed, after the final view, which has one line for it.
+// Every line has a mark, so none can pass for a line of Ringi.
+export function gateOutputLines(report, locale = currentLocale()) {
+  if (report?.code !== 'CHECK_FAILED' || !report.error) return [];
+  return [
+    t(locale, 'dashboard.gateOutput'),
+    ...redactSensitive(stripAnsi(report.error))
+      .split('\n')
+      .map((line) => `| ${line}`),
+  ];
+}
+
 // The warnings of the report, after the final view for the same reason.
 function warningLines(report, locale) {
   return (report?.warnings ?? []).map((warning) =>
@@ -1344,7 +1356,7 @@ export function createTerminalDashboard({
     // One stable final summary on the original screen; never erase its history.
     write(
       output,
-      `${[view(mode === 'interactive'), ...warningLines(report, stateLocale(state)), ...notReportedLines(report, stateLocale(state))].join('\n')}\n`,
+      `${[view(mode === 'interactive'), ...gateOutputLines(report, stateLocale(state)), ...warningLines(report, stateLocale(state)), ...notReportedLines(report, stateLocale(state))].join('\n')}\n`,
     );
   }
   function dispose() {

@@ -347,6 +347,11 @@ const MAX_DEPENDENCY_INPUT_TOTAL_BYTES = 16 * 1024 * 1024;
 const MAX_PROCESS_LOG_BYTES = 128 * 1024;
 const MAX_SAVED_LOG_BYTES = 16 * 1024;
 const MAX_GATE_SUMMARY_BYTES = 2 * 1024;
+// The output of a failed gate in the error of the run. The agent that corrects
+// the change gets it from there: a failure of node --test with its stack is
+// 1 to 2 KB, so several fit in the three quarters that the end gets.
+const MAX_GATE_FAILURE_BYTES = 6_000;
+const MAX_ERROR_BYTES = 7 * 1024;
 const MAX_ROUNDS = 3;
 const MAX_FINDING_RESPONSE_CHECK_CHARACTERS = 500;
 const ANALYSIS_COMPLETENESS_SENTINEL = '<!-- SOL_FULL_ANALYSIS_COMPLETE -->';
@@ -1561,6 +1566,8 @@ function cleanControlCharacters(value) {
   );
 }
 
+// A new pattern whose value can stand more than three words after its first
+// word needs a change in createEndsBuffer.
 export function redactSensitive(value) {
   return cleanControlCharacters(value)
     .replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^\s/@]+(?::[^\s/@]*)?)@/gi, '$1***@')
@@ -1580,11 +1587,135 @@ export function redactSensitive(value) {
     );
 }
 
+// A long output keeps its beginning and its end, with a marker between them
+// that says how much is left out. Test runners print the failures at the end,
+// so the end gets three quarters of the room.
+const HEAD_SHARE = 1 / 4;
+// The marker in both locales (log.truncated).
+const CUT_MARKER =
+  /…\[log (?:truncated: (\d+) bytes left out|obcięty: pominięto (\d+) B)\]…/g;
+
+const joinEnds = (head, bytes, tail) =>
+  [head, msg('log.truncated', { bytes }), tail].filter(Boolean).join('\n');
+
+// Where a beginning that was cut off behind its last character ends: at its
+// last line break, or at the last whitespace when that would drop half of it.
+function lastBreak(text) {
+  const line = text.lastIndexOf('\n');
+  if (line * 2 >= text.length) return Math.max(0, line);
+  let word = text.length;
+  while (word > 0 && !/\s/.test(text[word - 1])) word -= 1;
+  return word;
+}
+
+// The same for the start of an end.
+function firstBreak(text, from = 0) {
+  const line = text.indexOf('\n', from) + 1;
+  if (line > 0 && (line - from) * 2 <= text.length - from) return line;
+  let word = from;
+  while (word < text.length && !/\s/.test(text[word])) word += 1;
+  return word;
+}
+
+// Cuts the middle out of a text that is redacted already. Bytes that an
+// earlier cut left out of that middle are counted again.
+export function cutMiddle(text, maxBytes) {
+  const buffer = Buffer.from(text);
+  if (buffer.length <= maxBytes) return text;
+  const room =
+    maxBytes -
+    Buffer.byteLength(joinEnds('', Number.MAX_SAFE_INTEGER, '')) -
+    2;
+  // Never inside a character.
+  const inside = (index) => (buffer[index] & 0xc0) === 0x80;
+  let end = Math.floor(room * HEAD_SHARE);
+  let start = buffer.length - (room - end);
+  while (inside(end)) end -= 1;
+  while (inside(start)) start += 1;
+  let head = buffer.toString('utf8', 0, end);
+  let tail = buffer.toString('utf8', start);
+  // A line without whitespace that fills the room is cut anywhere.
+  const headEnd = lastBreak(head);
+  if (headEnd * 2 >= head.length) head = head.slice(0, headEnd);
+  const tailStart = firstBreak(tail);
+  if (tailStart * 2 <= tail.length) tail = tail.slice(tailStart);
+  const middle = buffer.toString(
+    'utf8',
+    Buffer.byteLength(head),
+    buffer.length - Buffer.byteLength(tail),
+  );
+  let bytes = Buffer.byteLength(middle);
+  for (const [marker, en, pl] of middle.matchAll(CUT_MARKER))
+    bytes += Number(en ?? pl) - Buffer.byteLength(marker);
+  return joinEnds(head, bytes, tail);
+}
+
+// The first and the last bytes of an output of any length, in constant
+// memory. finish() gives them redacted: { text, rest }, where rest is the text
+// from the marker on when something was left out.
+function createEndsBuffer(maxBytes) {
+  const head = Buffer.alloc(Math.floor(maxBytes * HEAD_SHARE));
+  const ring = Buffer.alloc(maxBytes - head.length);
+  let bytes = 0;
+  // What a gate prints itself cannot pass for the marker.
+  const cleaned = (part) =>
+    redactSensitive(part.toString('utf8')).replace(
+      CUT_MARKER,
+      (marker) => `...${marker.slice(1)}`,
+    );
+  return {
+    append(chunk) {
+      const taken = bytes < head.length ? chunk.copy(head, bytes) : 0;
+      const last = chunk.subarray(Math.max(taken, chunk.length - ring.length));
+      if (last.length > 0) {
+        const at = (bytes + chunk.length - last.length - head.length) % ring.length;
+        last.copy(ring, 0, last.copy(ring, at));
+      }
+      bytes += chunk.length;
+    },
+    finish() {
+      const inRing = bytes - head.length;
+      if (inRing <= ring.length)
+        return {
+          text: cleaned(
+            inRing <= 0
+              ? head.subarray(0, bytes)
+              : Buffer.concat([head, ring.subarray(0, inRing)]),
+          ),
+        };
+      const at = inRing % ring.length;
+      const first = cleaned(head);
+      const last = cleaned(
+        Buffer.concat([ring.subarray(at), ring.subarray(0, at)]),
+      );
+      // redactSensitive did not see what was left out, so a secret can be open
+      // on both sides of the cut. No secret has whitespace in it: the beginning
+      // ends before its last, perhaps halved word. The end starts after its
+      // fourth word: "Authorization : Basic <secret>" is the longest pattern,
+      // and only a pattern that began before the cut was not seen.
+      const beginning = first.slice(0, lastBreak(first));
+      const [open] = last.match(/^\S*(?:\s+\S+){0,3}/);
+      const end = last.slice(firstBreak(last, open.length));
+      const left =
+        bytes - Buffer.byteLength(beginning) - Buffer.byteLength(end);
+      return {
+        text: joinEnds(beginning, left, end),
+        rest: joinEnds('', left, end),
+      };
+    },
+  };
+}
+
+// keepEnds: an output over maxBytes keeps its beginning and its end. Without
+// it nothing of such an output is kept, so that a caller that reads the output
+// never takes a part for the whole.
 export function createStreamingRedactor({
   maxBytes = MAX_PROCESS_LOG_BYTES,
   onText = () => {},
   live = false,
+  keepEnds = false,
 } = {}) {
+  let ends;
   const chunks = [];
   let bytes = 0;
   let truncated = false;
@@ -1593,8 +1724,9 @@ export function createStreamingRedactor({
 
   return {
     append(chunk) {
-      if (truncated) return;
       const buffer = Buffer.from(chunk);
+      if (keepEnds) (ends ??= createEndsBuffer(maxBytes)).append(buffer);
+      if (truncated) return;
       bytes += buffer.length;
       if (bytes > maxBytes) {
         truncated = true;
@@ -1602,7 +1734,7 @@ export function createStreamingRedactor({
         pending = '';
         return;
       }
-      chunks.push(buffer);
+      if (!keepEnds) chunks.push(buffer);
       if (live) {
         pending += decoder.write(buffer);
         const lastNewline = pending.lastIndexOf('\n');
@@ -1613,13 +1745,17 @@ export function createStreamingRedactor({
       }
     },
     flush() {
-      const value = truncated
-        ? `${msg('log.omitted')}\n`
-        : redactSensitive(Buffer.concat(chunks).toString('utf8'));
+      const kept = ends?.finish();
+      const value =
+        kept?.text ??
+        (truncated
+          ? `${msg('log.omitted')}\n`
+          : redactSensitive(Buffer.concat(chunks).toString('utf8')));
       if (live) {
         pending += decoder.end();
         if (!truncated && pending) onText(redactSensitive(pending));
-        if (truncated) onText(value);
+        // The beginning was shown already.
+        if (truncated) onText(kept?.rest ?? value);
       } else {
         onText(value);
       }
@@ -1958,12 +2094,14 @@ export function createProcessRunner({
             ? (text) => output.write(text)
             : undefined,
           live: Boolean(options.liveOutput),
+          keepEnds: Boolean(options.keepOutputEnds),
         });
         const stderrDiagnostic = createStreamingRedactor({
           onText: options.streamOutput
             ? (text) => output.write(text)
             : undefined,
           live: Boolean(options.liveOutput),
+          keepEnds: Boolean(options.keepOutputEnds),
         });
         let entry;
         const release = () => {
@@ -9047,10 +9185,27 @@ async function materializeAnalysisArtifact({
 }
 
 function saveableLog(value) {
-  const redacted = redactSensitive(value);
-  return redacted.length > MAX_SAVED_LOG_BYTES
-    ? `${redacted.slice(0, MAX_SAVED_LOG_BYTES)}\n${msg('log.truncated')}`
-    : redacted;
+  return cutMiddle(redactSensitive(value), MAX_SAVED_LOG_BYTES);
+}
+
+// What a gate printed, within maxBytes: stdout and stderr, each with its
+// beginning and its end. One that is short leaves its room to the other.
+function gateOutput({ stdout, stderr }, maxBytes, redact = redactSensitive) {
+  const parts = [
+    ['[stdout]\n', stdout],
+    ['[stderr]\n', stderr],
+  ]
+    .map(([label, text]) => ({ label, text: redact(text ?? '').trim() }))
+    .filter(({ text }) => text);
+  if (parts.length < 2) return cutMiddle(parts[0]?.text ?? '', maxBytes);
+  const room = maxBytes - parts[0].label.length - parts[1].label.length - 1;
+  const sizes = parts.map(({ text }) => Buffer.byteLength(text));
+  return parts
+    .map(
+      ({ label, text }, index) =>
+        `${label}${cutMiddle(text, Math.max(Math.floor(room / 2), room - sizes[1 - index]))}`,
+    )
+    .join('\n');
 }
 
 function diagnosticLogContent({ label, stdout = '', stderr = '' }) {
@@ -9175,17 +9330,6 @@ function checkResultReport(name, result, durationMs) {
   };
 }
 
-function boundedUtf8(value, maxBytes) {
-  const buffer = Buffer.from(value);
-  if (buffer.length <= maxBytes) return value;
-  const marker = `\n${msg('summary.truncated')}`;
-  const prefixBytes = Math.max(0, maxBytes - Buffer.byteLength(marker));
-  return `${buffer
-    .subarray(0, prefixBytes)
-    .toString('utf8')
-    .replace(/\uFFFD+$/g, '')}${marker}`;
-}
-
 function extractUnambiguousTestCount(output) {
   // The runner's own truncation markers, in both locales.
   if (/…\[(?:log|podsumowanie) [^\]]*obcięt[^\]]*\]…/iu.test(output)) {
@@ -9214,16 +9358,14 @@ function extractUnambiguousTestCount(output) {
 }
 
 function trustedGateSummary(result) {
-  const raw = [result.stdout, result.stderr]
-    .filter((value) => typeof value === 'string' && value.trim())
-    .join('\n')
-    .trim();
-  if (!raw) return msg('gates.noOutput');
-  const redacted = redactSensitive(raw).replace(
-    /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|mssql):\/\/[^\s]+/gi,
-    '***',
+  return (
+    gateOutput(result, MAX_GATE_SUMMARY_BYTES, (text) =>
+      redactSensitive(text).replace(
+        /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|mssql):\/\/[^\s]+/gi,
+        '***',
+      ),
+    ) || msg('gates.noOutput')
   );
-  return boundedUtf8(redacted, MAX_GATE_SUMMARY_BYTES);
 }
 
 function createTrustedGateReport(results, requiredChecks, profile) {
@@ -9444,6 +9586,7 @@ async function runChecks({
         timeoutMs: definition.timeoutMs,
         streamOutput: verbose,
         liveOutput: verbose,
+        keepOutputEnds: true,
         env: checkEnvironment,
       });
     } catch (error) {
@@ -9493,7 +9636,12 @@ async function runChecks({
         );
       } else if (result.code !== 0) {
         primaryError = new AgentWorkflowError(
-          msg('check.failed', { name, detail: conciseProcessFailure(result) }),
+          msg('check.failed', {
+            name,
+            detail:
+              gateOutput(result, MAX_GATE_FAILURE_BYTES) ||
+              msg('process.exitCode', { code: result.code }),
+          }),
           { code: 'CHECK_FAILED', stage: 'checks', report: [...results] },
         );
       }
@@ -14160,7 +14308,7 @@ async function runWorkflow(options) {
           findings,
           tests,
           ...result,
-          ...(detail ? { detail: boundedUtf8(redactSensitive(detail), 1_000) } : {}),
+          ...(detail ? { detail: cutMiddle(redactSensitive(detail), MAX_ERROR_BYTES) } : {}),
         });
         endProofStage(outcome.result === 'not-proven' ? 'FAIL' : 'PASS');
         const after = await readRepositoryManifest({
@@ -14722,7 +14870,7 @@ async function runWorkflow(options) {
       stage: normalized.stage,
       // The review lane whose result was missing or invalid.
       ...(typeof normalized.lane === 'string' ? { lane: normalized.lane } : {}),
-      error: boundedUtf8(redactSensitive(normalized.message), 1_000),
+      error: cutMiddle(redactSensitive(normalized.message), MAX_ERROR_BYTES),
       resume:
         normalized.resume ??
         (checkpointContext?.last && isResumableStop(normalized)

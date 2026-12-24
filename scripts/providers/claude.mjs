@@ -50,6 +50,25 @@ function claudeEnvelope(stdout) {
   }
 }
 
+// What the CLI says about the cost and the tokens. modelUsage and
+// total_cost_usd cover the same calls, also those of other models; after
+// --resume both are those of the whole session (recorded with 2.1.311), while
+// usage has the last process alone. Input tokens include the cached ones.
+function usage(stdout) {
+  const envelope = claudeEnvelope(stdout);
+  const models = Object.values(envelope?.modelUsage ?? {});
+  const sum = (...keys) =>
+    models.length === 0
+      ? undefined
+      : models.flatMap((model) => keys.map((key) => model?.[key]))
+          .reduce((total, value) => (value >= 0 ? total + value : NaN), 0);
+  return {
+    costUsd: envelope?.total_cost_usd,
+    inputTokens: sum('inputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens'),
+    outputTokens: sum('outputTokens'),
+  };
+}
+
 // The same host check for both roles: only the platform is checked, any CLI
 // version is accepted.
 function preflight({ platform }) {
@@ -164,6 +183,8 @@ const implementer = Object.freeze({
   },
   // Without --fork-session a resumed session keeps its ID.
   resumeKeepsSessionId: true,
+  usage,
+  usageCoversSession: true,
   // The CLI sandbox lets Bash write in .git (confirmed by probes of
   // 2.1.285), and the CLI creates an empty .claude/.cc-writes when Bash
   // runs.
@@ -212,6 +233,7 @@ const reviewer = Object.freeze({
     return undefined;
   },
   preflight,
+  usage,
   fallbackReason(text) {
     if (CLAUDE_FALLBACK_DENIAL_PATTERNS.some((pattern) => pattern.test(text)))
       return undefined;

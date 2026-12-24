@@ -222,8 +222,14 @@ const ROLE_FUNCTIONS = Object.freeze({
 // model; the core runs it before every round (runSandboxCheck in
 // agent-review-loop-lib.mjs) and checks it with forbiddenArgument (call
 // 'sandboxCheck').
-const OPTIONAL_IMPLEMENTER_FUNCTIONS = ['output', 'permissionDenials', 'sandboxCheckArgs'];
-const OPTIONAL_IMPLEMENTER_FLAGS = ['resumeKeepsSessionId', 'gitDirectoryWritable'];
+// usage(stdout), of both roles, returns what the CLI itself says about the
+// tokens and the cost of the process: { costUsd, inputTokens, outputTokens },
+// each optional. Only shown, never a reason to stop: the core ignores what is
+// not a finite, non-negative number. usageCoversSession: after a resume the
+// figures are those of the whole session, and the core subtracts the earlier
+// ones.
+const OPTIONAL_IMPLEMENTER_FUNCTIONS = ['output', 'permissionDenials', 'sandboxCheckArgs', 'usage'];
+const OPTIONAL_IMPLEMENTER_FLAGS = ['resumeKeepsSessionId', 'gitDirectoryWritable', 'usageCoversSession'];
 const ROLE_KEYS = Object.freeze({
   implementer: new Set([
     ...DECLARATION_KEYS,
@@ -237,6 +243,7 @@ const ROLE_KEYS = Object.freeze({
     ...DECLARATION_KEYS,
     ...ROLE_FUNCTIONS.reviewer,
     'preflight',
+    'usage',
     'probedVersions',
   ]),
 });
@@ -490,6 +497,8 @@ function readRole(value, role, path) {
   // called before the first review.
   if (role === 'reviewer' && Object.hasOwn(fields, 'preflight'))
     definition.preflight = readFunction(fields.preflight, `${path}.preflight`);
+  if (role === 'reviewer' && Object.hasOwn(fields, 'usage'))
+    definition.usage = readFunction(fields.usage, `${path}.usage`);
   // Optional for both roles: the CLI versions (major.minor.patch) the
   // declarations were probed on; any other version gets UNPROBED_VERSION.
   if (Object.hasOwn(fields, 'probedVersions'))

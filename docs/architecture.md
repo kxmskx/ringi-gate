@@ -921,6 +921,38 @@ Exit codes of the CLI: `0` for a completed run, `1` for any stopped run,
 including `UNEXPECTED_ERROR`, `2` for invalid arguments or an error outside
 the runner.
 
+### What a run cost
+
+`usage` in the report says what the run took and cost. The terminal shows it in
+one line after the final view, the messages of `ringi hook` have the same line,
+and `ringi ci review` has the amounts in its job summary:
+
+```text
+Took 14m 3s (gates 6m 1s, review 7m 20s); reviewer: at least 3.82 USD, at least 3,182,659 input and 44,273 output tokens by the CLI's own figures
+```
+
+| Field | Value |
+| --- | --- |
+| `gates.durationMs`, `review.durationMs` | Wall time of all rounds; `null` when none ran. The gates include the regression proof, and review lanes that run at the same time count once. `durationMs` of the report is the whole run, with the writer and the checks of Ringi. |
+| `implementer`, `reviewer`, `total` | `attempts`, `attemptsWithCost`, `costUsd`, `attemptsWithTokens`, `inputTokens` (with the cached ones) and `outputTokens`. |
+
+- **The amount is what the agent CLI prints, not a bill.** Claude Code usually
+  counts by list prices, also when you pay by subscription. Ringi has no price
+  list. The Codex CLI prints tokens and no cost, so its cost is unknown.
+- **Every attempt counts**: the writer and the reviewer of every round, every
+  review lane, a fallback, and attempts that failed or ran out of time. An
+  attempt without figures, such as one that was stopped, makes the sum "at
+  least" (`attemptsWithCost` is lower than `attempts`). Without any figures it is
+  `null`, shown as unknown, never 0.
+- A correction round resumes the session of the writer, and the CLIs then report
+  the whole session. Ringi subtracts the earlier rounds.
+- A run with `--resume` counts only itself; the report of the run that it
+  continues has the rest. `ringi hook` adds up all reviews of a subagent or a
+  turn. The model calls of the main chat and of the subagent are not in it.
+- Each attempt has its own figures in `usage` of `implementer.runs[]` and
+  `reviewer.runs[].attempts[]`, when the CLI gave any.
+- It is only information: it never changes the verdict, and there is no limit.
+
 ### The output of a gate
 
 A gate can print any amount: Ringi reads all of it, keeps the exit code, and

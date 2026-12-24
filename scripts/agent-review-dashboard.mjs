@@ -833,6 +833,66 @@ export function gateOutputLines(report, locale = currentLocale()) {
   ];
 }
 
+// "at least 3.82 USD, 81,000 input and 2,300 output tokens by the CLI's own
+// figures", for a role or the total of the report field usage. Unknown is never
+// 0, and a sum that lacks an attempt is "at least".
+export function usageAmounts(usage, locale) {
+  const number = (value, options) =>
+    value.toLocaleString(locale === 'pl' ? 'pl-PL' : 'en-US', options);
+  const amount = (count, key, params) =>
+    count < usage.attempts
+      ? t(locale, 'usage.atLeast', { amount: t(locale, key, params) })
+      : t(locale, key, params);
+  const { costUsd, inputTokens, outputTokens } = usage;
+  const amounts = [
+    costUsd === null
+      ? t(locale, 'usage.costUnknown')
+      : amount(usage.attemptsWithCost, 'usage.cost', {
+          cost: number(
+            costUsd,
+            costUsd > 0 && costUsd < 0.01
+              ? { maximumSignificantDigits: 1 }
+              : { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+          ),
+        }),
+    inputTokens === null
+      ? t(locale, 'usage.tokensUnknown')
+      : amount(usage.attemptsWithTokens, 'usage.tokens', {
+          input: number(inputTokens),
+          output: number(outputTokens),
+        }),
+  ].join(', ');
+  return costUsd === null && inputTokens === null
+    ? amounts
+    : t(locale, 'usage.source', { amounts });
+}
+
+// What the run cost, in one line, or undefined when neither a gate nor an agent
+// ran. A run that continues another one counts only itself.
+export function usageLine({ durationMs, usage, resumedFrom } = {}, locale) {
+  if (!usage) return undefined;
+  const { implementer, reviewer, total } = usage;
+  const who =
+    implementer.attempts === 0
+      ? 'usage.reviewer'
+      : reviewer.attempts === 0
+        ? 'usage.writer'
+        : 'usage.both';
+  return t(locale, 'usage.line', {
+    total: formatDuration(durationMs),
+    gates: formatDuration(usage.gates.durationMs),
+    review: formatDuration(usage.review.durationMs),
+    agents:
+      total.attempts === 0
+        ? ''
+        : t(locale, 'usage.agents', {
+            who: t(locale, who),
+            amounts: usageAmounts(total, locale),
+          }),
+    resumed: resumedFrom ? t(locale, 'usage.resumed', { runId: resumedFrom }) : '',
+  });
+}
+
 // The warnings of the report, after the final view for the same reason.
 function warningLines(report, locale) {
   return (report?.warnings ?? []).map((warning) =>
@@ -1356,7 +1416,7 @@ export function createTerminalDashboard({
     // One stable final summary on the original screen; never erase its history.
     write(
       output,
-      `${[view(mode === 'interactive'), ...gateOutputLines(report, stateLocale(state)), ...warningLines(report, stateLocale(state)), ...notReportedLines(report, stateLocale(state))].join('\n')}\n`,
+      `${[view(mode === 'interactive'), ...[usageLine(report, stateLocale(state))].filter(Boolean), ...gateOutputLines(report, stateLocale(state)), ...warningLines(report, stateLocale(state)), ...notReportedLines(report, stateLocale(state))].join('\n')}\n`,
     );
   }
   function dispose() {

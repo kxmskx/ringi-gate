@@ -110,6 +110,22 @@ function sessionId(stdout) {
   return undefined;
 }
 
+// The tokens of the last turn.completed event: those of the whole session, also
+// after a resume (recorded with 0.164.0). Input tokens include the cached ones.
+// The CLI reports no cost.
+function usage(stdout) {
+  let last;
+  for (const line of stdout.split(/\r?\n/)) {
+    try {
+      const event = JSON.parse(line);
+      if (event?.type === 'turn.completed') last = event.usage;
+    } catch {
+      // Not an event.
+    }
+  }
+  return { inputTokens: last?.input_tokens, outputTokens: last?.output_tokens };
+}
+
 // Platforms where the Codex CLI has a command sandbox: macOS and Linux. Any
 // CLI version is accepted (also one that cannot be parsed); the declarations
 // were probed on 0.160.0 and 0.164.0 only (probedVersions), the version still goes to
@@ -164,6 +180,8 @@ export default defineProvider({
     processArgs,
     processEnvironment,
     sessionId,
+    usage,
+    usageCoversSession: true,
     preflight,
     sandboxCheckArgs,
     probedVersions: ['0.160.0', '0.164.0'],

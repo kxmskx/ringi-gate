@@ -157,7 +157,9 @@ the message at the start of a subagent were not tried in the host.
   rights. It can change the settings, the state of Ringi or its own
   transcript, and go around the hook.
 - **Every review costs tokens**, and a correction round can add a second
-  review. Your gates run each time too.
+  review. Your gates run each time too. The message with the verdict says
+  [what it cost](architecture.md#what-a-run-cost), as far as the reviewer CLI
+  reports it.
 - **Parallel subagents need their own worktrees** (in Claude Code
   `isolation: worktree`). A review covers every uncommitted change in the
   working tree, whoever made it. In a shared tree a subagent is checked
@@ -385,7 +387,9 @@ limit of its own that ends a hook earlier, as
 - **It is a convenience, not a security control.** The agent runs with your
   rights and can go around the hooks or change the state of Ringi.
 - **Every turn that changes a file costs a review and the time of your gates**,
-  and a correction round can add a second review.
+  and a correction round can add a second review. The message with the verdict says
+  [what it cost](architecture.md#what-a-run-cost), as far as the reviewer CLI
+  reports it.
 - **Commit after the verdict.** A commit during a turn gives `NO VERDICT`, also
   when you asked the chat to make it, because the review covers only uncommitted
   changes. The rules for `HEAD`, the reflog and the stash are the same as

@@ -330,7 +330,13 @@ test('ringi ci review: plain documentation gets the docs lane review profile, ne
     change: (root) => writeFiles(root, { 'docs/guide.md': '# Guide\n\nMore.\n' }),
   });
   try {
-    const { result, calls } = await review(fixture);
+    const reviewer = { attempts: 2, attemptsWithCost: 1, costUsd: 0.4, attemptsWithTokens: 1, inputTokens: 81_000, outputTokens: 2_300 };
+    const { result, calls, summary, evidence } = await review(fixture, {
+      runReview: async (options) => ({ ...(await approved()(options)), usage: { reviewer } }),
+    });
+    assert.match(summary, /\| Cost \| at least 0\.40 USD, at least 81,000 input and 2,300 output tokens by the CLI's own figures; /);
+    assert.equal(evidence.measurement.costUsd, 0.4);
+    assert.deepEqual(evidence.measurement.usage, reviewer);
     assert.equal(result.lane, 'docs');
     assert.equal(calls[0].reviewProfile, 'economy');
   } finally {

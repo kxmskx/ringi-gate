@@ -9,6 +9,7 @@
 // summary come out; the secret never does.
 import { appendFile, copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { usageAmounts } from './agent-review-dashboard.mjs';
 import {
   AgentWorkflowError,
   internal,
@@ -423,7 +424,7 @@ export function reviewSummary(result) {
     `| Job attempt in this run | ${measurement.runAttempt} of ${measurement.maxAttempts ?? '-'} |`,
     `| Review attempts | ${measurement.reviewAttempts ?? '-'} |`,
     `| Context bytes | ${measurement.contextBytes ?? 'not measured'} |`,
-    '| Cost | unknown: the reviewer provider reports no cost; the limits are the approval of the environment per run, the attempts of the job in the run and the time |',
+    `| Cost | ${measurement.usage ? usageAmounts(measurement.usage, 'en') : 'unknown'}; the limits are the approval of the environment per run, the attempts of the job in the run and the time |`,
     ...(result.runId ? [`| Run | \`${result.runId}\` |`] : []),
     '',
   ].join('\n');
@@ -515,7 +516,8 @@ export async function runCiReview({
         ? report.reviewer.attemptCount
         : null,
       contextBytes: sumOf(lanes.map(({ contextBytes }) => contextBytes)),
-      costUsd: null,
+      costUsd: report?.usage?.reviewer.costUsd ?? null,
+      usage: report?.usage?.reviewer ?? null,
     },
   };
   await writeEvidence({ root, result, outDirectory, secrets });

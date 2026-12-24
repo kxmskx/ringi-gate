@@ -50,6 +50,10 @@ for (const name of present) {
   if (TEST_FILES[name] > 1 && !source.includes('inParts('))
     problems.push(`${name} runs in parts but does not use inParts()`);
 }
+// node --test reads its arguments as glob patterns. The test files are given
+// relative to the repository, the parts with the path of the temporary directory.
+if (/[*?[\]{}]|[!+@]\(/.test(tmpdir()))
+  problems.push(`the temporary directory has characters of a glob pattern: ${tmpdir()}`);
 if (problems.length > 0) {
   process.stderr.write(`npm test: ${problems.join('\nnpm test: ')}\n`);
   process.exit(1);
@@ -62,7 +66,7 @@ try {
   const files = [];
   for (const [name, count] of Object.entries(TEST_FILES)) {
     if (count === 1) {
-      files.push(join(scripts, name));
+      files.push(`scripts/${name}`);
       continue;
     }
     for (let index = 0; index < count; index += 1) {
@@ -87,9 +91,10 @@ try {
     ['--test', ...process.argv.slice(2), ...files],
     { cwd: dirname(scripts), stdio: 'inherit' },
   );
-  // Stopping npm test stops the tests, too.
+  // Stopping npm test stops the tests, too; node --test leaves its test
+  // processes behind after SIGHUP.
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
-    process.on(signal, () => child.kill(signal));
+    process.on(signal, () => child.kill(signal === 'SIGHUP' ? 'SIGTERM' : signal));
   process.exitCode = await new Promise((resolve, reject) => {
     child.on('error', reject);
     child.on('close', (code) => resolve(code ?? 1));

@@ -57,6 +57,9 @@ let part = { index: 0, count: 1 };
 
 export function selectPart(index, count) {
   assert.ok(Number.isInteger(index) && index >= 0 && index < count);
+  // With --test-isolation=none all parts share one process, and the test file
+  // would be loaded for the first one only.
+  assert.equal(part.count, 1, 'each part of a test file needs its own process');
   part = { index, count };
 }
 

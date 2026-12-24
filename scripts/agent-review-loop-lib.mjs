@@ -1841,9 +1841,10 @@ export function cutMiddle(text, maxBytes) {
   return joinEnds(head, bytes, tail);
 }
 
+const isLineBreak = (byte) => byte === 0x0a || byte === 0x0d;
+
 // The first and the last bytes of an output of any length, in constant
-// memory. finish() gives them redacted: { text, rest }, where rest is the text
-// from the marker on when something was left out.
+// memory. finish() gives them redacted.
 function createEndsBuffer(maxBytes) {
   const head = Buffer.alloc(Math.floor(maxBytes * HEAD_SHARE));
   const ring = Buffer.alloc(maxBytes - head.length);
@@ -1857,6 +1858,10 @@ function createEndsBuffer(maxBytes) {
       CUT_MARKER,
       (marker) => `...${marker.slice(1)}`,
     );
+  const lastBytes = () => {
+    const at = (bytes - head.length) % ring.length;
+    return Buffer.concat([ring.subarray(at), ring.subarray(0, at)]);
+  };
   return {
     append(chunk) {
       const taken = bytes < head.length ? chunk.copy(head, bytes) : 0;
@@ -1870,18 +1875,13 @@ function createEndsBuffer(maxBytes) {
     finish() {
       const inRing = bytes - head.length;
       if (inRing <= ring.length)
-        return {
-          text: cleaned(
-            inRing <= 0
-              ? head.subarray(0, bytes)
-              : Buffer.concat([head, ring.subarray(0, inRing)]),
-          ),
-        };
-      const at = inRing % ring.length;
+        return cleaned(
+          inRing <= 0
+            ? head.subarray(0, bytes)
+            : Buffer.concat([head, ring.subarray(0, inRing)]),
+        );
       const first = cleaned(head);
-      const last = cleaned(
-        Buffer.concat([ring.subarray(at), ring.subarray(0, at)]),
-      );
+      const last = cleaned(lastBytes());
       // redactSensitive did not see what was left out, so a secret can be open
       // on both sides of the cut. In the beginning redactSensitive took a value
       // in quotes and a private key up to the cut; any other secret has no
@@ -1896,10 +1896,33 @@ function createEndsBuffer(maxBytes) {
       const [end] = last.slice(open.length).match(/(?<=[\r\n])[^\r\n][^]*|$/);
       const left =
         bytes - Buffer.byteLength(beginning) - Buffer.byteLength(end);
-      return {
-        text: joinEnds(beginning, left, end),
-        rest: joinEnds('', left, end),
-      };
+      return joinEnds(beginning, left, end);
+    },
+    // For an output over maxBytes whose first bytes, up to the offset shown, are
+    // on the screen: what follows them, with a marker when a part is lost.
+    finishAfter(shown) {
+      const last = lastBytes();
+      const lost = bytes - last.length;
+      // As in finish(): four words and the rest of their line can belong to a
+      // secret that began in the lost part.
+      let safe = 0;
+      for (let words = 0; words < 4 && safe < last.length; ) {
+        const line = safe;
+        while (safe < last.length && !isLineBreak(last[safe])) safe += 1;
+        while (safe < last.length && isLineBreak(last[safe])) safe += 1;
+        words += cleaned(last.subarray(line, safe)).match(/\S+/g)?.length ?? 0;
+      }
+      const from = Math.max(safe, shown - lost);
+      // A secret can also be open at from. So the text before it is redacted
+      // together with the text after it, and then taken off: up to where the two
+      // differ, because a private key can go over from.
+      const before = cleaned(last.subarray(0, from));
+      const all = cleaned(last);
+      let same = 0;
+      while (same < before.length && before[same] === all[same]) same += 1;
+      const left = lost + from - shown;
+      const end = all.slice(same);
+      return left > 0 ? joinEnds('', left, end) : end;
     },
   };
 }
@@ -1918,45 +1941,59 @@ export function createStreamingRedactor({
   let bytes = 0;
   let truncated = false;
   let pending = '';
+  // Offsets in the output: the end of the last whole line, and of what live
+  // mode has shown.
+  let linesEnd = 0;
+  let shownEnd = 0;
   const decoder = new StringDecoder('utf8');
+
+  const showLines = (buffer, offset) => {
+    pending += decoder.write(buffer);
+    const lastNewline = pending.lastIndexOf('\n');
+    if (lastNewline < 0) return;
+    const newline = buffer.lastIndexOf(0x0a);
+    if (newline >= 0) linesEnd = offset + newline + 1;
+    // The lines of a private key wait for its end.
+    const key = openPrivateKey(pending.slice(0, lastNewline + 1));
+    const shown = key < 0 ? lastNewline + 1 : key;
+    if (shown > 0) {
+      onText(redactSensitive(pending.slice(0, shown)));
+      shownEnd =
+        linesEnd - Buffer.byteLength(pending.slice(shown, lastNewline + 1));
+    }
+    pending = pending.slice(shown);
+  };
 
   return {
     append(chunk) {
       const buffer = Buffer.from(chunk);
       if (keepEnds) (ends ??= createEndsBuffer(maxBytes)).append(buffer);
       if (truncated) return;
+      const offset = bytes;
       bytes += buffer.length;
       if (bytes > maxBytes) {
+        // Not shown live: finishAfter() redacts this chunk together with what
+        // is before and after it.
         truncated = true;
         chunks.length = 0;
         pending = '';
         return;
       }
       if (!keepEnds) chunks.push(buffer);
-      if (live) {
-        pending += decoder.write(buffer);
-        const lastNewline = pending.lastIndexOf('\n');
-        if (lastNewline >= 0) {
-          // The lines of a private key wait for its end.
-          const key = openPrivateKey(pending.slice(0, lastNewline + 1));
-          const shown = key < 0 ? lastNewline + 1 : key;
-          if (shown > 0) onText(redactSensitive(pending.slice(0, shown)));
-          pending = pending.slice(shown);
-        }
-      }
+      if (live) showLines(buffer, offset);
     },
     flush() {
       const kept = ends?.finish();
       const value =
-        kept?.text ??
+        kept ??
         (truncated
           ? `${msg('log.omitted')}\n`
           : redactSensitive(Buffer.concat(chunks).toString('utf8')));
       if (live) {
         pending += decoder.end();
         if (!truncated && pending) onText(redactSensitive(pending));
-        // The beginning was shown already.
-        if (truncated) onText(kept?.rest ?? value);
+        if (truncated)
+          onText(ends && shownEnd > 0 ? ends.finishAfter(shownEnd) : value);
       } else {
         onText(value);
       }

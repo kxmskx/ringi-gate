@@ -131,8 +131,11 @@ file with its number of parts. `npm test` fails before the first test when a
 listed file does not exist or a `scripts/*.test.mjs` is not listed.
 
 Every test file first imports `scripts/fixtures/test-setup.mjs`. It gives the
-process its own temporary `XDG_STATE_HOME`, so that no test writes in
-`~/.local/state/ringi`, and fails the file when something there changed.
+process its own temporary `HOME` and `XDG_STATE_HOME`, so that no test writes in
+`~/.local/state/ringi`, and fails the file when a test wrote in that place of
+the temporary `HOME` or when the user's own directory changed. The `hosts`
+directory in the latter is left out: the hooks of a session under an agent host
+write there at any time. The Corepack cache stays the one of the user.
 
 Arguments after `--` go to `node --test`, and one file runs without the
 script, always whole:

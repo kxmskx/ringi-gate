@@ -65,6 +65,8 @@ See [docs/testing.md](docs/testing.md#golden-snapshots).
 | `scripts/fixtures/` | `run-tests.mjs` (`npm test`: every test file in its own process, several at a time), the setup that each test file imports, and the golden snapshots. |
 | `examples/` | A synthetic profile and task, and the test that checks them against the core. |
 | `docs/` | Architecture, profile reference, testing. `docs/development/` holds the task quality policy document that the default profile's task classes point to. |
+| `ringi.config.mjs` | The profile with which an installed release of Ringi checks changes to this repository. |
+| `AGENTS.md`, `CLAUDE.md` | Short instructions for coding agents; Ringi gives them to the reviewer, too. |
 | `assets/` | The mark and the terminal demo image. |
 | `.github/` | Issue and pull request templates; the `test` and `release` workflows (see [Continuous integration](#continuous-integration)). |
 

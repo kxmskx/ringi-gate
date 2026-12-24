@@ -4839,19 +4839,21 @@ test('a new workspace file above the repository is a changed dependency input; i
   try {
     await rename(await createRepository(), directory);
     command(directory, 'git', ['rm', '--quiet', 'pnpm-workspace.yaml']);
-    for (const [npm, name, shown] of [
+    for (const [npm, name, shown, start = ''] of [
       [false, '../pnpm-workspace.yaml', '../pnpm-workspace.yaml'],
       [true, '../package.json', '../package.json'],
+      [true, '../package.json', '../package.json', '\ufeff'],
       [false, `${secret}/package.json`, '***/package.json'],
     ]) {
       const options = { runner, repositoryRoot: directory, npm };
+      await rm(join(directory, name), { force: true });
       const baseline = await internal.createDependencyInputFingerprint(options);
       // Another project above the repository, such as the main checkout of a
       // worktree, may change.
       if (npm) await writeFile(join(directory, name), '{ "version": "2.0.0" }\n');
       await internal.assertDependencyInputsUnchanged({ ...options, baseline });
       await mkdir(dirname(join(directory, name)), { recursive: true });
-      await writeFile(join(directory, name), '{ "workspaces": ["repo"] }\n');
+      await writeFile(join(directory, name), `${start}{ "workspaces": ["repo"] }\n`);
       await assert.rejects(
         internal.assertDependencyInputsUnchanged({ ...options, baseline }),
         (error) =>

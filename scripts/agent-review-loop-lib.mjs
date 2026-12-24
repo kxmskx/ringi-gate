@@ -4625,8 +4625,8 @@ function workspacesOf(manifest) {
     const { workspaces } = JSON.parse(manifest);
     return workspaces === undefined ? undefined : Buffer.from(JSON.stringify(workspaces));
   } catch {
-    // npm passes over a file that it cannot parse.
-    return undefined;
+    // Compared whole: npm reads more than JSON.parse, such as a file with a BOM.
+    return manifest;
   }
 }
 

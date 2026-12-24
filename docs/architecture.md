@@ -954,7 +954,9 @@ hooks show `***` in place of what looks like a secret. This works by patterns an
   quotes, as in JSON, must end like the name of a secret or be a variable in
   capitals, and its value must be a string: `"tokens": 1200` stays;
 - the credentials in a URL, and `Authorization` and `Bearer` values;
-- private keys in PEM form, also when the first or the last line is missing;
+- private keys in PEM form, also when the first or the last line is missing (of
+  a key without its last line that has a prefix on each line, such as `api |`, up
+  to 31 characters of the end can stay);
 - tokens with a known prefix: GitHub, GitLab, npm, Google, Slack (also
   webhooks), AWS access key ids, `sk-` keys and JWTs.
 

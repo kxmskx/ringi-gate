@@ -8436,6 +8436,8 @@ test('redaction finds secrets in JSON, between colour codes, in private keys and
     [`"token"\u001b[0m: \u001b[32m"${secret}"\u001b[39m`, '"token": "***"'],
     [`before\n${key.join('\n')}\nafter`, 'before\n***\nafter'],
     [key.map((line) => `api test: ${line}`).join('\n'), 'api test: ***'],
+    [`got ${key.join(' ')} here`, 'got *** here'],
+    [`one\u0085${['ghp', secret].join('_')}`, 'one\n***'],
     [nested({ pem: `${key.join('\n')}\n` }), nested({ pem: '***\n' })],
     // Without its last or its first line.
     [`${key.slice(0, 4).join('\n')}\nnot ok 1`, '***\nnot ok 1'],
@@ -8469,6 +8471,8 @@ test('redaction finds secrets in JSON, between colour codes, in private keys and
     'password:\n…[log truncated: 5 bytes left out]…\nthe end',
     `const pem = '${begin}' + body + '${end}';`,
     `Expected ${begin}\n    at parse (/repo/src/pem.js:1:2)\n    at run (/repo/src/run.js:3:4)`,
+    `Expected ${begin}\n    at parse (/Users/runner/work/project/project/src/pem.js:1:2)\n    at run (/Users/runner/work/project/project/src/run.js:3:4)`,
+    `${'9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\n'.repeat(3)}not ok 1\n${end}`,
   ])
     assert.equal(redactSensitive(text), text);
 });
@@ -8483,11 +8487,11 @@ test('redaction takes linear time on a text made to slow it down', () => {
 test('characters that a terminal does not show cannot hide the output of a gate or forge the marker of a cut', () => {
   const redactor = createStreamingRedactor({ keepEnds: true });
   redactor.append('one\u009d two\u0090 three\n');
-  for (const hidden of ['\u0085', '\u009c', '\u202a'])
+  for (const hidden of ['\u009c', '\u202a'])
     redactor.append(`…[log${hidden} truncated: 5 bytes left out]…\n`);
   assert.equal(
     stripAnsi(redactor.flush()),
-    `one two three\n${'...[log truncated: 5 bytes left out]…\n'.repeat(3)}`,
+    `one two three\n${'...[log truncated: 5 bytes left out]…\n'.repeat(2)}`,
   );
 });
 

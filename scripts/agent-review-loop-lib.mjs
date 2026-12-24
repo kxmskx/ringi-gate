@@ -1562,12 +1562,14 @@ export class AgentWorkflowError extends Error {
 // Colour codes and the other sequences that programs use to draw a line go
 // first: they can stand inside a name or a value. The C1 characters go too: a
 // terminal, and stripAnsi, take some of them for the start of a sequence.
+// U+0085 is a line break, so what stands behind it stays a word of its own.
 function cleanControlCharacters(value) {
   return String(value)
     .replace(
       /(?:\u001b\[|\u009b)(?:[0-9;:]*[mK]|[0-9;]+[A-HJSTf]|\?[0-9;]+[hl])|\u001b\([0B]/g,
       '',
     )
+    .replaceAll('\u0085', '\n')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '');
 }
 
@@ -1575,10 +1577,13 @@ function cleanControlCharacters(value) {
 // what follows BEGIN or stands before END in long base64 runs, with at most
 // KEY_GAP characters between two of them (line breaks, headers, the prefix of
 // a log line). So a key without its first or last line is found too, and a text
-// that only names such a line stays.
+// that only names such a line stays. A run ends its line or string, or another
+// one follows it (a key whose line breaks became spaces); a path or a hash in
+// the middle of a line, and a hash alone (hex digits only), is no run.
 const KEY_MARKER =
   /-----(BEGIN|END) (?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?-----/g;
-const KEY_RUN = /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={0,2}/g;
+const KEY_RUN =
+  /(?<![A-Za-z0-9+/])(?![0-9a-f]+(?![A-Za-z0-9+/=]))[A-Za-z0-9+/]{32,}={0,2}(?=[ \t]*(?:[\r\n]|$)|[\\"'`]|[ \t]*-----|[ \t]+(?:[A-Za-z0-9+/]{32}|[A-Za-z0-9+/]{1,31}={0,2}[ \t]*(?:-----|[\r\n]|$)))/g;
 const KEY_LAST_LINE =
   /(?:\s|\\+[nr])+[A-Za-z0-9+/]{1,31}={0,2}(?=\\|["']|[ \t]*(?:[\r\n]|$))/y;
 const KEY_GAP = 200;

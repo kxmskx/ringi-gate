@@ -671,7 +671,9 @@ flowchart TD
    with `INVALID_TASK_CLASS`, analysis mode with `INVALID_TASK_MODE`. The
    repository manifest is read first, then the secret baseline (changes
    compared with `HEAD`, `SECRET_DETECTED`) and the dependency fingerprints:
-   all from the working tree at the start.
+   all from the working tree at the start. `AGENTS.md` and `CLAUDE.md` for the
+   reviewer come from `HEAD`, not from the change
+   ([cli.md](cli.md#review-only)).
 2. **Writer round and post-writer checks:** skipped. Before the first gate
    the manifest, Git state, dependency state, Corepack cache, profile and
    runner are compared with the preflight; a change stops with

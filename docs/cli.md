@@ -128,8 +128,10 @@ next     ringi doctor
 With `--host claude`, `init` creates only `.claude/settings.json`, and with
 `--host codex` only `.codex/hooks.json`: the project settings that make the host
 call [`ringi hook`](#ringi-hook). A settings file that exists is never changed:
-`init` prints the hooks to add by hand. The settings of the user in `~/.claude`
-and `~/.codex` are not touched. When `ringi` is not on `PATH`, `init` prints a
+`init` prints what to add by hand. The settings of the user in `~/.claude`
+and `~/.codex` are not touched. For Claude Code the file also sets the time limit
+for subagents (see
+[agent-hosts.md](agent-hosts.md#the-time-limit-of-claude-code)). When `ringi` is not on `PATH`, `init` prints a
 note, because the hooks would then fail without a verdict. Codex runs the hooks
 only after you trust them, and `init` says where.
 
@@ -166,6 +168,7 @@ depends on a failed one is `warn` with `not checked: … failed`.
 | `package-manager` | `package.json` has `packageManager: pnpm@<exact version>`, or the project is an [npm project](profile.md#npm-projects) and the npm on `PATH` has the right version and usable settings | `readPackageManager`, `checkNpmProject` |
 | `corepack-cache` | that pnpm version is in the local Corepack cache (no symbolic links, within the size limits, integrity suffix matching when present); no such entry in an npm project | `resolveCorepackHome`, `walkCorepackTree`, `validatePinnedCorepackIntegrity` |
 | `agents-md`, `claude-md` | `AGENTS.md` and `CLAUDE.md` can be read at the repository root | the same `readFile` as the run |
+| `host-limit` | only when `.claude/settings.json` or `.claude/settings.local.json` has the hook of `ringi init --host claude`: Claude Code gives a check at least 30 minutes, otherwise `warn` with the entry to add (see [agent-hosts.md](agent-hosts.md#the-time-limit-of-claude-code)); reads these two files and the environment, not the settings of the user | — |
 | `profile-committed` | before the import: the bytes of `ringi.config.mjs` on disk hash to the blob of `HEAD:ringi.config.mjs` and of its index entry, a regular file without `skip-worktree` or `assume-unchanged` (no `git status`, no fsmonitor, no filters; see [profile.md](profile.md#protection-of-ringiconfigmjs)); otherwise, also when Git cannot be read, `fail` with `PROFILE_UNCOMMITTED`, the profile is not imported and the checks that need it are `not checked` | `readUncommittedProjectProfileFiles` |
 | `profile` | `ringi.config.mjs` exists, loads under the rules of [profile.md](profile.md#protection-of-ringiconfigmjs), passes the profile validation and the run's fingerprint check right after the load, and every module it imports is committed and equal to `HEAD` (otherwise `PROFILE_UNCOMMITTED`; their code has run by then), and every check runs with `git` or the package manager of the project | `assertCheckPrograms`, `loadProjectProfile` (which uses `resolveRunnerProfile`), `assertProjectProfileUnchanged`, `readUncommittedProjectProfileFiles` |
 | `providers` | the profile's implementer and reviewer map to provider modules that serve those roles; a module that breaks the role rules fails here with `PROVIDER_ROLE_NOT_ALLOWED` | `resolveRunnerProfile`, `roleProvider` |
@@ -291,6 +294,13 @@ nothing staged.
   writer round would stop the run with `DEPENDENCY_INPUT_CHANGED`; review
   such a change yourself, since the gates run with the dependencies
   installed before it.
+- The reviewer gets `AGENTS.md` and `CLAUDE.md` as they are in `HEAD`, because the
+  author of the change may have changed them. A change of these files is part of
+  the diff to review, not an instruction, and so is the new text of a file that
+  they name. A file that is not in `HEAD` gives no instructions; the reviewer is
+  told so. It must still exist in the working tree. A link such as
+  `CLAUDE.md -> AGENTS.md` is followed in `HEAD`; one that leaves the repository
+  stops the run with `SYMLINK_ESCAPE`.
 - One round: the gates of the task, the read-only snapshot and the review.
   Any change of the working tree after the preflight, during the gates or
   during the review stops the run (`WORKING_TREE_CHANGED` and the other

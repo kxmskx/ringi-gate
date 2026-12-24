@@ -13,6 +13,7 @@ import {
   loadProjectProfile,
   redactSensitive,
 } from './agent-review-loop-lib.mjs';
+import claude, { REVIEW_TIMEOUT_SECONDS } from './hosts/claude.mjs';
 
 export const MIN_NODE_MAJOR = 24;
 const STATUSES = ['ok', 'warn', 'fail'];
@@ -299,6 +300,16 @@ export async function runDoctor({
     );
   }
 
+  // Only with the hooks of ringi init --host claude in the project.
+  const limit = await claudeStopLimit(root, environment);
+  if (limit)
+    add(
+      'host-limit',
+      limit.ms >= REVIEW_TIMEOUT_SECONDS * 1000 ? 'ok' : 'warn',
+      `Claude Code ends a subagent, and the check of its change, after ${Number((limit.ms / 60_000).toFixed(1))} minutes without progress`,
+      `For checks of up to 28 minutes ${limit.advice}. Values in your user settings are not read here.`,
+    );
+
   // As in a run: ringi.config.mjs is imported only when it is committed and
   // matches HEAD (a change a writer left behind is not run).
   const committed = await attempt(
@@ -452,6 +463,23 @@ export async function runDoctor({
     notChecked('reviewer-cli', 'implementer-cli');
   }
   return finish(checks);
+}
+
+// The time that Claude Code gives the hook of the project, or undefined when
+// the project has no such hook. Local settings win over those of the project.
+async function claudeStopLimit(root, environment) {
+  let installed = false;
+  const env = { ...environment };
+  for (const name of ['settings.json', 'settings.local.json']) {
+    const settings = await readFile(join(root, '.claude', name), 'utf8')
+      .then(JSON.parse)
+      .catch(() => undefined);
+    installed ||= JSON.stringify(settings?.hooks?.SubagentStop ?? '').includes(
+      'ringi hook claude',
+    );
+    Object.assign(env, settings?.env);
+  }
+  return installed ? claude.stopLimit(env) : undefined;
 }
 
 function finish(checks) {

@@ -7795,6 +7795,51 @@ async function inspectRepositoryPath(root, path) {
   };
 }
 
+// One of the instruction files as it is in the commit, or undefined when it
+// is not there. Git follows a link (CLAUDE.md -> AGENTS.md) inside the tree
+// of the commit, never through the working tree. A link to a file that the
+// commit does not have counts as missing, one that leaves the repository is
+// refused.
+async function readCommittedInstructions({ runner, cwd, head, name }) {
+  const git = (args, options) =>
+    requiredGitRun(
+      runner,
+      args,
+      {
+        cwd,
+        env: {
+          ...process.env,
+          GIT_NO_REPLACE_OBJECTS: '1',
+          GIT_NO_LAZY_FETCH: '1',
+        },
+        stage: 'preflight',
+        ...options,
+      },
+      msg('instructions.unreadable', { name }),
+    );
+  const { stdout } = await git(
+    ['cat-file', '--batch-check', '--follow-symlinks'],
+    { input: `${head}:${name}\n` },
+  );
+  const [first, type] = stdout.split(/\s/);
+  if (first === 'dangling' || type === 'missing') return undefined;
+  if (['symlink', 'loop', 'notdir'].includes(first))
+    throw new AgentWorkflowError(
+      msg('repo.linkEscape', { path: JSON.stringify(name) }),
+      { code: 'SYMLINK_ESCAPE', stage: 'preflight' },
+    );
+  if (type !== 'blob')
+    throw new AgentWorkflowError(
+      msg('repo.unsupportedEntry', { path: JSON.stringify(name) }),
+      { code: 'UNSUPPORTED_FILE_TYPE', stage: 'preflight' },
+    );
+  return (
+    await git(['cat-file', 'blob', first], {
+      exactStdoutLimitBytes: MAX_FILE_BYTES,
+    })
+  ).stdout;
+}
+
 function manifestHash(entries) {
   return createHash('sha256')
     .update(
@@ -12574,7 +12619,23 @@ async function runWorkflow(options) {
         throw error;
       });
     }
-    const repositoryInstructions = `${await readFile(join(cwd, 'AGENTS.md'), 'utf8')}\n\n${await readFile(join(cwd, 'CLAUDE.md'), 'utf8')}`;
+    // With a writer the files are read before it starts. In a review-only run
+    // the change is already there and may contain them, so the instructions
+    // come from HEAD: an author must not instruct the reviewer of the change.
+    const instructionTexts = reviewOnly ? [msg('instructions.fromHead')] : [];
+    for (const name of ['AGENTS.md', 'CLAUDE.md']) {
+      let text = reviewOnly
+        ? await readCommittedInstructions({ runner, cwd, head, name })
+        : undefined;
+      if (text === undefined) {
+        // Both files are required, in a review-only run in HEAD or in the
+        // working tree. There the text of a new one is not an instruction.
+        text = await readFile(join(cwd, name), 'utf8');
+        if (reviewOnly) text = msg('instructions.notInHead', { name });
+      }
+      instructionTexts.push(text);
+    }
+    const repositoryInstructions = instructionTexts.join('\n\n');
     tempRoot = await mkdtemp(
       join(tmpdir(), `${selectedProfile.tempPrefix}${runId}-`),
     );

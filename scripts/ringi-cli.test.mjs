@@ -28,6 +28,7 @@ import {
   internal,
   validateTaskMarkdown,
 } from './agent-review-loop-lib.mjs';
+import claudeHost from './hosts/claude.mjs';
 import { formatDoctorTable, runDoctor } from './ringi-doctor.mjs';
 import {
   EXAMPLE_TASK,
@@ -618,6 +619,27 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
         assert.match(table.stdout, /ringi doctor: 13 ok, 2 warn, 0 fail\n$/);
       } finally {
         await cleanup(project, unprobedBin);
+      }
+    });
+    await t.test('host-limit: with the Claude Code hooks, warn without the variable in the settings', async () => {
+      const { env: settingsEnv, hooks } = claudeHost.settings();
+      const project = await createProject({ files: healthyFiles() });
+      const path = join(project, '.claude', 'settings.json');
+      const hostLimit = async (settings) => {
+        await writeFile(path, JSON.stringify(settings));
+        const child = ringi(project, ['doctor', '--json'], env());
+        assert.equal(child.status, 0, child.stdout);
+        return JSON.parse(child.stdout).checks.find(({ id }) => id === 'host-limit');
+      };
+      try {
+        await mkdir(dirname(path));
+        const without = await hostLimit({ hooks });
+        assert.equal(without.status, 'warn');
+        assert.match(without.detail, /after 10 minutes/);
+        assert.match(without.hint, /set CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS to "1860000"/);
+        assert.equal((await hostLimit({ env: settingsEnv, hooks })).status, 'ok');
+      } finally {
+        await cleanup(project);
       }
     });
     await t.test('a missing profile is not reported as committed in JSON or the table; run keeps INVALID_CONFIGURATION', async () => {

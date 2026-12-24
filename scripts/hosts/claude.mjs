@@ -10,6 +10,14 @@ const MAX_FIRST_ENTRY_BYTES = 4 * 1024 * 1024;
 // chat. ringi hook answers before them (LIMITS in scripts/ringi-hook.mjs).
 export const REVIEW_TIMEOUT_SECONDS = 1800;
 export const SHORT_TIMEOUT_SECONDS = 120;
+// Claude Code also ends a subagent after this time without progress, and the
+// SubagentStop hook that still runs with it (measured with 2.1.355: output of
+// the hook is no progress). The hook sees the value that the host uses, also
+// one from "env" of the settings.
+const STALL_VARIABLE = 'CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS';
+const DEFAULT_STALL_MS = 600_000;
+// Longer than the time limit of the hook.
+const STALL_MS = (REVIEW_TIMEOUT_SECONDS + 60) * 1000;
 // Statuses of a background task that has ended.
 const ENDED = new Set(['completed', 'failed', 'killed']);
 
@@ -38,6 +46,7 @@ export default Object.freeze({
   id: 'claude',
   settingsPath: '.claude/settings.json',
   settings: () => ({
+    env: { [STALL_VARIABLE]: String(STALL_MS) },
     hooks: {
       SubagentStart: [command(SHORT_TIMEOUT_SECONDS)],
       SubagentStop: [command(REVIEW_TIMEOUT_SECONDS)],
@@ -45,6 +54,17 @@ export default Object.freeze({
       Stop: [command(SHORT_TIMEOUT_SECONDS)],
     },
   }),
+
+  // How long the host lets the check of a subagent run, and what to do for more
+  // time. A value that is not a positive number counts as the default: what the
+  // host does with it is not documented. Like the host, it reads 1_860_000.
+  stopLimit(environment) {
+    const value = Number(String(environment[STALL_VARIABLE] ?? '').replaceAll('_', ''));
+    return {
+      ms: value > 0 ? value : DEFAULT_STALL_MS,
+      advice: `set ${STALL_VARIABLE} to "${STALL_MS}" under "env" in .claude/settings.json (docs/agent-hosts.md of Ringi)`,
+    };
+  },
 
   // What an event means for ringi hook; throws for one it does not know.
   readEvent(event) {

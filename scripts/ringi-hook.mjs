@@ -65,6 +65,20 @@ export const LIMITS = Object.freeze({
   // (the runner kills them after 3 s).
   cancelMs: 5_000,
 });
+// The same when the host ends the check of a subagent earlier than that: the
+// review stops 30 s before the host does, or after 3/4 of a very short limit.
+export function hostLimits({ ms }) {
+  const reserve = Math.min(30_000, ms / 4);
+  return {
+    reviewMs: Math.min(LIMITS.reviewMs, ms - reserve),
+    answerMs: Math.min(LIMITS.answerMs, ms - reserve / 2),
+    cancelMs: Math.min(LIMITS.cancelMs, reserve / 4),
+  };
+}
+const minutes = (ms) => {
+  const value = Number((ms / 60_000).toFixed(1));
+  return `${value} minute${value === 1 ? '' : 's'}`;
+};
 // Records of a session untouched for this long are removed.
 export const MAX_STATE_AGE_MS = 7 * 24 * 60 * 60_000;
 export const MAX_BRIEF_CHARACTERS = 30_000;
@@ -153,7 +167,7 @@ export async function handleHook({
   nested = false,
   environment = process.env,
   runReview = runAgentReviewLoop,
-  limits = LIMITS,
+  limits = {},
   signals = process,
   delivery = {},
 }) {
@@ -180,12 +194,21 @@ export async function handleHook({
       }).text,
     });
   const runners = [];
+  const hostLimit = ['start', 'stop'].includes(event.kind) ? host.stopLimit?.(environment) : undefined;
+  const allowed = hostLimit ? hostLimits(hostLimit) : {};
   const context = {
     event,
     host,
     environment,
     runReview,
-    limits: { ...LIMITS, ...limits },
+    startedAt: Date.now(),
+    hostLimit,
+    // Why a check has less time than it could have, or undefined.
+    shortened:
+      allowed.reviewMs < LIMITS.reviewMs || allowed.answerMs < LIMITS.answerMs
+        ? `Claude Code ends a subagent after ${minutes(hostLimit.ms)} without progress, also while Ringi checks its change, so a check has ${minutes(allowed.reviewMs)} instead of ${minutes(LIMITS.reviewMs)}. For the full time ${hostLimit.advice}.`
+        : undefined,
+    limits: { ...LIMITS, ...allowed, ...limits },
     signals,
     delivery,
     closed: false,
@@ -220,7 +243,12 @@ export async function handleHook({
   try {
     const result = await Promise.race([working, late]);
     if (result !== 'late') return answer(result);
-    failure = stop('Ringi ran out of time before the host ends the hook.', { code: 'TIMEOUT' });
+    failure = stop(
+      ['Ringi ran out of time before the host ends the hook.', event.kind === 'stop' && context.shortened]
+        .filter(Boolean)
+        .join(' '),
+      { code: 'TIMEOUT' },
+    );
   } catch (error) {
     failure = error;
   } finally {
@@ -512,6 +540,11 @@ async function changedPaths(git, root) {
 async function onStart(context) {
   const { event, store, git, environment } = context;
   await store.prune();
+  // Said early, and once: with the first subagent of the session.
+  const answer =
+    context.shortened && (await store.list()).length === 0
+      ? { type: 'tell', text: `Ringi: ${context.shortened}` }
+      : { type: 'pass' };
   const known = await store.read(event.agent);
   // Resumed before its verdict reached the main chat: the first start and
   // the used correction round stay.
@@ -528,7 +561,7 @@ async function onStart(context) {
   const record = { ...newRecord(event), resumed: known !== undefined };
   record.start = (await recordStart(context, 'subagent')).start;
   await save(context, record);
-  return { type: 'pass' };
+  return answer;
 }
 
 // The state at the start of a subagent or a turn, or why there is none.
@@ -733,7 +766,13 @@ async function review(context, { root, tree, start, task }) {
     await rmdir(dirname(directory)).catch(() => {});
   }
   if (timedOut)
-    return none('TIMEOUT', `The gates and the review took longer than ${Math.round(limits.reviewMs / 60_000)} minutes and were stopped.`);
+    return none(
+      'TIMEOUT',
+      [`The gates and the review took longer than ${minutes(limits.reviewMs)} and were stopped.`, context.shortened]
+        .filter(Boolean)
+        .join(' '),
+    );
+  if (context.signalled) return none('INTERRUPTED', interruptedText(context));
   const after = await readTree(git, root);
   if (['head', 'branch', 'staged', 'fingerprint'].some((key) => after[key] !== tree[key]))
     return none('WORKING_TREE_CHANGED', 'The working tree changed while it was being checked.');
@@ -777,6 +816,22 @@ async function review(context, { root, tree, start, task }) {
     );
   }
   return none(code, report?.error ?? messageOf(failure));
+}
+
+// The signal does not say why the host ends the hook, so only the time can
+// point to its limit.
+function interruptedText({ startedAt, hostLimit, shortened }) {
+  const ran = Date.now() - startedAt;
+  const atLimit = hostLimit && ran >= 0.9 * hostLimit.ms;
+  return [
+    `The host or the user stopped the check after ${minutes(ran)}, before it had a result.`,
+    ...(atLimit
+      ? [
+          shortened ??
+            `That is close to the time after which Claude Code ends a subagent without progress. For more time ${hostLimit.advice}.`,
+        ]
+      : []),
+  ].join(' ');
 }
 
 // The generated task: the brief as one JSON string, as in ringi ci review.

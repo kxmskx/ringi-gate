@@ -44,9 +44,9 @@ during the run stops it.
 ## Events
 
 The data holds only evidence the report already contains, or hashes of it.
-Strings are redacted like the report. The ledger never holds a prompt, the
-content of the diff or of any file, an agent's output, environment variables
-or paths outside the repository.
+Strings are [redacted](architecture.md#redaction) like the report. The ledger
+never holds a prompt, the content of the diff or of any file, an agent's output,
+environment variables or paths outside the repository.
 
 | Type | When | `data` |
 | --- | --- | --- |

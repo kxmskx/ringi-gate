@@ -411,7 +411,8 @@ CLI's admin-managed settings.
   project profile imports outside that import graph (for example
   `examples/`) are not fingerprinted.
 - Secret detection is pattern-based and can miss secrets or flag false
-  positives.
+  positives. So is the redaction of logs, reports and messages: it does not find
+  every secret (see [architecture.md](docs/architecture.md#redaction)).
 - An `APPROVE` means the configured gates passed and, where independent
   review is required, the reviewer reported no findings. For the task classes
   `docs-minor` and `docs-descriptive` (in the default classes), chosen in the

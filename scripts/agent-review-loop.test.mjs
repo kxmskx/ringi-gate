@@ -8408,9 +8408,104 @@ process.stdout.write('the first line\\n…[log truncated: 1 bytes left out]…\\
   );
 });
 
+// A private key in PEM form that is none: no scanner takes this source for one.
+function syntheticPrivateKey(secret) {
+  const marker = (kind) => ['-----', kind, ' RSA PRIVATE', ' KEY', '-----'].join('');
+  const line = secret.repeat(4).slice(0, 64);
+  return [marker('BEGIN'), line, line, `${secret}==`, marker('END')];
+}
+
+test('redaction finds secrets in JSON, between colour codes, in private keys and by the prefix of a provider, and leaves ordinary output', () => {
+  const secret = ['S3cr3t', 'V4lue', 'QWERTYUIOP'].join('');
+  const long = secret.repeat(2);
+  const key = syntheticPrivateKey(secret);
+  const nested = (value) => JSON.stringify({ text: JSON.stringify(value) });
+  for (const [text, expected] of [
+    [`{"password": "two words ${secret}", "n": 1}`, '{"password": "***", "n": 1}'],
+    [`{'clientSecret': '${secret}'}`, "{'clientSecret': '***'}"],
+    [
+      nested({ accessToken: `a "quoted" \\ ${secret}`, n: 1 }),
+      nested({ accessToken: '***', n: 1 }),
+    ],
+    [`{ apiKey: 'two words ${secret}' }`, "{ apiKey: '***' }"],
+    [`DB_PASSWORD="two words;${secret}" next`, 'DB_PASSWORD=*** next'],
+    [
+      `pass\u001b[31mword\u001b[0m=${secret.slice(0, 5)}\u001b[1;32m${secret.slice(5)}\u001b[0m next`,
+      'password=*** next',
+    ],
+    [`"token"\u001b[0m: \u001b[32m"${secret}"\u001b[39m`, '"token": "***"'],
+    [`before\n${key.join('\n')}\nafter`, 'before\n***\nafter'],
+    [key.map((line) => `api test: ${line}`).join('\n'), 'api test: ***'],
+    [nested({ pem: `${key.join('\n')}\n` }), nested({ pem: '***\n' })],
+    // Without its last or its first line.
+    [`${key.slice(0, 4).join('\n')}\nnot ok 1`, '***\nnot ok 1'],
+    [`${key.slice(1).join('\n')}\nnot ok 1`, '***\nnot ok 1'],
+    ...[
+      ['glpat', long].join('-'),
+      ['npm', long.slice(0, 36)].join('_'),
+      ['AIza', long.slice(0, 35)].join(''),
+      ['GOCSPX', long].join('-'),
+      ['ya29', long].join('.'),
+      [`eyJ${secret}`, `eyJ${secret}`, long].join('.'),
+    ].map((token) => [`got ${token} here`, 'got *** here']),
+    [
+      `https://${['hooks', 'slack', 'com'].join('.')}/services/T0/B0/${secret} here`,
+      'https://hooks.slack.com/services/*** here',
+    ],
+  ])
+    assert.equal(redactSensitive(text), expected);
+  // Ordinary output stays as it is.
+  const [begin, , , , end] = key;
+  for (const text of [
+    '{"tokens": 1200, "max_tokens": "4096", "tokenType": "bearer", "password": "", "apiKey": null}',
+    '{"jsonwebtoken": "^9.0.2", "js-tokens": "4.0.0", "publicKey": "a"}',
+    'const first = tokens[0]; const next = parse(tokens);',
+    'not ok 3 - "password" is required: "name" is not',
+    '    at Object.<anonymous> (/repo/src/token/password.test.js:3:4)',
+    'sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+    'npm_config_registry npm_lifecycle_event eyJ glpat-',
+    // What Ringi puts after the output of a gate.
+    'password:\n[stderr]\na warning',
+    'password:\n…[log truncated: 5 bytes left out]…\nthe end',
+    `const pem = '${begin}' + body + '${end}';`,
+    `Expected ${begin}\n    at parse (/repo/src/pem.js:1:2)\n    at run (/repo/src/run.js:3:4)`,
+  ])
+    assert.equal(redactSensitive(text), text);
+});
+
+test('redaction takes linear time on a text made to slow it down', () => {
+  const started = performance.now();
+  for (const part of ['TOKEN', 'a-', 'x://:', 'eyJ-', '"a":"', '-----END PRIVATE KEY-----'])
+    redactSensitive(`x://${part.repeat(Math.ceil(2 ** 17 / part.length))}`);
+  assert.ok(performance.now() - started < 5_000);
+});
+
+test('characters that a terminal does not show cannot hide the output of a gate or forge the marker of a cut', () => {
+  const redactor = createStreamingRedactor({ keepEnds: true });
+  redactor.append('one\u009d two\u0090 three\n');
+  for (const hidden of ['\u0085', '\u009c', '\u202a'])
+    redactor.append(`…[log${hidden} truncated: 5 bytes left out]…\n`);
+  assert.equal(
+    stripAnsi(redactor.flush()),
+    `one two three\n${'...[log truncated: 5 bytes left out]…\n'.repeat(3)}`,
+  );
+});
+
+test('live output shows a private key only redacted, and the lines after it', () => {
+  const secret = ['S3cr3t', 'V4lue', 'QWERTYUIOP'].join('');
+  const streamed = [];
+  const redactor = createStreamingRedactor({
+    live: true,
+    onText: (text) => streamed.push(text),
+  });
+  for (const line of ['before', ...syntheticPrivateKey(secret), 'after'])
+    redactor.append(`${line}\n`);
+  assert.equal(streamed.join(''), 'before\n***\nafter\n');
+});
+
 test('a secret on either side of a cut is redacted, wherever the cut is', () => {
   const secret = ['S3cr3t', 'V4lue', 'QWERTYUIOP'].join('');
-  const filler = 'ok line\n'.repeat(100);
+  const filler = 'ok line\n'.repeat(400);
   for (const form of [
     ['ghp', secret].join('_'),
     `https://user:${secret}@host.invalid/`,
@@ -8418,12 +8513,16 @@ test('a secret on either side of a cut is redacted, wherever the cut is', () => 
     `PASSWORD:\n  ${secret}`,
     `Authorization : Basic ${secret}`,
     `Authorization\n:\nBasic\n${secret}`,
+    // More than four words, in a line that goes on for long.
+    `{"password": "one two three four five six ${secret} seven", "text": "${'ok '.repeat(300)}"}`,
+    syntheticPrivateKey(secret).join('\n'),
+    JSON.stringify(syntheticPrivateKey(secret).join('\n')),
   ])
-    // Of 400 bytes the first 100 and the last 300 are kept.
-    for (const cut of [100, filler.length - 300])
+    // Of 1,600 bytes the first 400 and the last 1,200 are kept.
+    for (const cut of [400, filler.length - 1_200])
       for (let shift = 0; shift <= form.length + 4; shift += 1) {
         const at = cut - shift;
-        const redactor = createStreamingRedactor({ maxBytes: 400, keepEnds: true });
+        const redactor = createStreamingRedactor({ maxBytes: 1_600, keepEnds: true });
         redactor.append(
           `${filler.slice(0, at)} ${form} ${filler}`.slice(0, filler.length),
         );
@@ -13979,7 +14078,7 @@ test('STOPPED points to the log of the failed gate with a short redacted diagnos
       program === 'pnpm' &&
       args.join(' ') === 'run check'
     ) {
-      return result('', 1, `${variable}=${sensitive}\nsyntetyczny błąd\n`);
+      return result('', 1, `syntetyczny błąd\n${variable}=${sensitive}\n`);
     }
     return originalRun(program, args, options);
   };
@@ -14001,6 +14100,11 @@ test('STOPPED points to the log of the failed gate with a short redacted diagnos
     assert.equal(log.includes(sensitive), false);
     assert.match(log, new RegExp(`${variable}=\\*\\*\\*`));
     assert.match(caught.report.reportPath, /report\.json$/);
+    // The redaction leaves the file valid JSON.
+    const saved = JSON.parse(
+      await readFile(join(directory, caught.report.reportPath), 'utf8'),
+    );
+    assert.equal(saved.error, caught.report.error);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

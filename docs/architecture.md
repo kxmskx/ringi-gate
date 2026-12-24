@@ -937,10 +937,33 @@ gate itself is changed to start with `...`, so it cannot pass for this marker.
 | `error` of `CHECK_FAILED`, the terminal, the messages of `ringi hook` and `ringi sabotage` | 6,000 bytes, shared by stdout and stderr |
 | `summary` of a passed gate, for the reviewer | 2 KiB, shared by stdout and stderr |
 
-Secrets are redacted before anything is cut. For an output over 128 KiB, where
-Ringi no longer has the middle, the words next to the cut are left out too: they
-could be half of a secret, or one whose name is in the missing part. An output
-of that size without any whitespace is therefore left out completely.
+[Redaction](#redaction) comes before anything is cut. For an output over 128 KiB,
+where Ringi no longer has the middle, the text next to the cut is left out too,
+at the end up to the next line break: it could be half of a secret, or one whose
+name is in the missing part. Of an output of that size in a single line only the
+beginning is therefore kept, and of one without any whitespace nothing.
+
+### Redaction
+
+Logs, reports, the ledger, checkpoints, the terminal and the messages of the
+hooks show `***` in place of what looks like a secret. This works by patterns and
+**does not find every secret**: do not let a gate print one. The patterns are:
+
+- the value after a name such as `API_TOKEN`, `password`, `client_secret` or
+  `apiKey`, with `=` or `:`, and a value in quotes with its spaces. A name in
+  quotes, as in JSON, must end like the name of a secret or be a variable in
+  capitals, and its value must be a string: `"tokens": 1200` stays;
+- the credentials in a URL, and `Authorization` and `Bearer` values;
+- private keys in PEM form, also when the first or the last line is missing;
+- tokens with a known prefix: GitHub, GitLab, npm, Google, Slack (also
+  webhooks), AWS access key ids, `sk-` keys and JWTs.
+
+Among others it does not find a secret without such a name or prefix, one in
+another encoding, a number or a list as a JSON value, what follows the first
+space, comma or semicolon of an unquoted value, and a name or value that is split
+in another way than by colour codes. It can also hide a harmless value, such as a message under the key
+`"invalidToken"`. The check that stops a run with `SECRET_DETECTED` is separate and
+has its own, narrower patterns.
 
 ## STOP codes
 

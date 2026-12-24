@@ -1559,26 +1559,199 @@ export class AgentWorkflowError extends Error {
   }
 }
 
+// Colour codes and the other sequences that programs use to draw a line go
+// first: they can stand inside a name or a value. The C1 characters go too: a
+// terminal, and stripAnsi, take some of them for the start of a sequence.
 function cleanControlCharacters(value) {
-  return String(value).replace(
-    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,
-    '',
-  );
+  return String(value)
+    .replace(
+      /(?:\u001b\[|\u009b)(?:[0-9;:]*[mK]|[0-9;]+[A-HJSTf]|\?[0-9;]+[hl])|\u001b\([0B]/g,
+      '',
+    )
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '');
 }
 
-// A new pattern whose value can stand more than three words after its first
-// word needs a change in createEndsBuffer.
+// A private key in PEM form, over several lines or in one string. Its body is
+// what follows BEGIN or stands before END in long base64 runs, with at most
+// KEY_GAP characters between two of them (line breaks, headers, the prefix of
+// a log line). So a key without its first or last line is found too, and a text
+// that only names such a line stays.
+const KEY_MARKER =
+  /-----(BEGIN|END) (?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?-----/g;
+const KEY_RUN = /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={0,2}/g;
+const KEY_LAST_LINE =
+  /(?:\s|\\+[nr])+[A-Za-z0-9+/]{1,31}={0,2}(?=\\|["']|[ \t]*(?:[\r\n]|$))/y;
+const KEY_GAP = 200;
+
+// Where the body of a key that starts text ends; 0 without a body.
+function keyBodyEnd(text) {
+  let end = 0;
+  for (const { 0: run, index } of text.matchAll(KEY_RUN)) {
+    if (index - end > KEY_GAP) break;
+    end = index + run.length;
+  }
+  if (end === 0) return 0;
+  KEY_LAST_LINE.lastIndex = end;
+  return end + (KEY_LAST_LINE.exec(text)?.[0].length ?? 0);
+}
+
+// Where the body of a key that ends text starts; its length without a body.
+function keyBodyStart(text) {
+  let start = text.length;
+  for (const { 0: run, index } of [...text.matchAll(KEY_RUN)].reverse()) {
+    if (start - index - run.length > KEY_GAP) break;
+    start = index;
+  }
+  return start;
+}
+
+function redactPrivateKeys(text) {
+  const markers = [...text.matchAll(KEY_MARKER)];
+  let result = '';
+  let done = 0;
+  // Behind the last marker or key: no body goes over a marker.
+  let start = 0;
+  const redact = (from, to) => {
+    result += `${text.slice(done, from)}***`;
+    done = to;
+    start = to;
+  };
+  for (let index = 0; index < markers.length; index += 1) {
+    const { 0: marker, 1: kind, index: at } = markers[index];
+    const from = at + marker.length;
+    if (kind === 'END') {
+      const body = start + keyBodyStart(text.slice(start, at));
+      if (body < at) redact(body, from);
+      start = from;
+      continue;
+    }
+    start = from;
+    const next = markers[index + 1];
+    const until = next?.index ?? text.length;
+    const body = keyBodyEnd(text.slice(from, until));
+    if (body === 0) continue;
+    if (next?.[1] === 'END' && until - from - body <= KEY_GAP) {
+      redact(at, until + next[0].length);
+      index += 1;
+    } else redact(at, from + body);
+  }
+  return result + text.slice(done);
+}
+
+// Where a key starts whose end can still follow the text, or -1.
+function openPrivateKey(text) {
+  const last = [...text.matchAll(KEY_MARKER)].at(-1);
+  if (last?.[1] !== 'BEGIN') return -1;
+  const body = text.slice(last.index + last[0].length);
+  return body.length - keyBodyEnd(body) <= KEY_GAP ? last.index : -1;
+}
+
+// name: "value", also with the name in quotes, as in JSON, and with both in a
+// string of another JSON text, where the quotes have backslashes before them.
+const QUOTED_VALUE =
+  /(?:(?<!\\)(\\{0,15})(["'`])([\w.-]{1,128})\1\2|(?<![\w.-])(?:(?<=\\)[nrt])?([\w.-]{1,128}))\s*(?:=>|[:=])\s*[bru]?(\\{0,15})["'`]/g;
+const SECRET_NAME =
+  /(?:(?:^|[_.-])(?:access|auth|refresh)?token|password|passwd|credentials|secret|(?:api|private|secret)[_-]?key|secret_access_key|authorization)\d*$/;
+const SECRET_VARIABLE =
+  /^(?=[A-Z0-9_]*?(?:TOKEN(?!S)|PASSWORD|PASSWD|SECRET|API_KEY|PRIVATE_KEY|CREDENTIALS))[A-Z0-9_]+$/;
+
+// The name must end like that of a secret (accessToken, not tokenType or
+// max_tokens), or be a variable in capitals.
+const isSecretName = (name) =>
+  SECRET_NAME.test(
+    name
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .replace(/([A-Z])([A-Z][a-z])/g, '$1_$2')
+      .toLowerCase(),
+  ) || SECRET_VARIABLE.test(name.slice(name.lastIndexOf('.') + 1));
+
+// The end of a quoted value: the next quote of its kind with as many
+// backslashes, where more of them belong to a quote or a backslash in the
+// value. undefined when the line ends first.
+function quotedValueEnd(text, from, lineEnd, quote, escapes) {
+  let backslashes = 0;
+  for (let index = from; index < lineEnd; index += 1) {
+    if (text[index] === '\\') backslashes += 1;
+    else {
+      if (text[index] === quote && backslashes % (2 * escapes + 2) === escapes)
+        return index - escapes;
+      backslashes = 0;
+    }
+  }
+  return undefined;
+}
+
+// Only the text between the quotes changes, so JSON stays valid. A value whose
+// closing quote is missing goes to the end of its line.
+function redactQuotedValues(text) {
+  let result = '';
+  let done = 0;
+  let lineEnd = -1;
+  const pattern = new RegExp(QUOTED_VALUE);
+  for (let match; (match = pattern.exec(text)); ) {
+    const [, , , quotedName, name, { length: escapes }] = match;
+    const from = pattern.lastIndex;
+    if (!isSecretName(quotedName ?? name)) {
+      // What looked like a value can be the next name.
+      pattern.lastIndex = from - escapes - 1;
+      continue;
+    }
+    if (lineEnd < from) {
+      const rest = /[\r\n]/g;
+      rest.lastIndex = from;
+      lineEnd = rest.exec(text)?.index ?? text.length;
+    }
+    let end = quotedValueEnd(text, from, lineEnd, text[from - 1], escapes);
+    if (end === undefined) {
+      // A single quote in prose, such as: Unexpected token: "
+      if (quotedName === undefined && lineEnd < text.length) continue;
+      end = lineEnd;
+    } else pattern.lastIndex = end + escapes + 1;
+    if (end === from) continue;
+    result += `${text.slice(done, from)}***`;
+    done = end;
+    pattern.lastIndex = Math.max(pattern.lastIndex, end);
+  }
+  return result + text.slice(done);
+}
+
+// By patterns: it finds common shapes of secrets, not every secret. Each
+// pattern takes linear time, also on a text made to slow it down. A new one
+// whose value can stand more than three words after its first word, or can go
+// on in the next line, needs a change in createEndsBuffer.
 export function redactSensitive(value) {
-  return cleanControlCharacters(value)
-    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^\s/@]+(?::[^\s/@]*)?)@/gi, '$1***@')
+  return redactQuotedValues(redactPrivateKeys(cleanControlCharacters(value)))
     .replace(
-      /\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}|sk-(?:ant-)?[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g,
+      /(?<![a-z0-9+.-])(?=[a-z0-9+.-]*?\b[a-z])([a-z0-9+.-]+:\/\/)[^\s/@]+@/gi,
+      '$1***@',
+    )
+    .replace(
+      /\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}|sk-(?:ant-)?[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|npm_[A-Za-z0-9]{36}|gl(?:pat|dt|rt|cbt|ptt|oas)-[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+)*)\b/g,
       '***',
     )
-    .replace(/\b(Authorization\s*:\s*(?:Bearer|Basic)\s+)[^\s,;]+/gi, '$1***')
+    // Google: API key, OAuth client secret, access token.
+    .replace(
+      /\b(?:AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])|GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,})/g,
+      '***',
+    )
+    .replace(
+      /(\bhooks\.slack(?:-gov)?\.com\/(?:services|triggers|workflows)\/)[A-Za-z0-9_/-]{10,}/g,
+      '$1***',
+    )
+    // JWT: a header and a payload, each a JSON object, and the signature.
+    .replace(
+      /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*/g,
+      '***',
+    )
+    // The heading of stderr and the marker of a cut, which Ringi puts after what
+    // a gate printed, are no value: a text can come here a second time.
+    .replace(
+      /\b(Authorization\s*:\s*(?:Bearer|Basic)\s+)(?!\[stderr\]\s|…\[log )[^\s,;]+/gi,
+      '$1***',
+    )
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1***')
     .replace(
-      /\b([A-Z0-9_]*(?:TOKEN|PASSWORD|PASSWD|SECRET|API_KEY|PRIVATE_KEY|CREDENTIALS)[A-Z0-9_]*\s*[=:]\s*)([^\s,;]+)/gi,
+      /\b(?=[A-Z0-9_]*?(?:TOKEN|PASSWORD|PASSWD|SECRET|API_KEY|PRIVATE_KEY|CREDENTIALS))([A-Z0-9_]+\s*[=:]\s*)(?!\[stderr\]\s|…\[log )[^\s,;]+/gi,
       '$1***',
     )
     .replace(
@@ -1586,6 +1759,15 @@ export function redactSensitive(value) {
       '$1=***',
     );
 }
+
+// JSON text with every string in it redacted. Redacting the text itself could
+// take a quote with a value.
+const redactedJson = (value, indent) =>
+  JSON.stringify(
+    value,
+    (_, item) => (typeof item === 'string' ? redactSensitive(item) : item),
+    indent,
+  );
 
 // A long output keeps its beginning and its end, with a marker between them
 // that says how much is left out. Test runners print the failures at the end,
@@ -1609,10 +1791,10 @@ function lastBreak(text) {
 }
 
 // The same for the start of an end.
-function firstBreak(text, from = 0) {
-  const line = text.indexOf('\n', from) + 1;
-  if (line > 0 && (line - from) * 2 <= text.length - from) return line;
-  let word = from;
+function firstBreak(text) {
+  const line = text.indexOf('\n') + 1;
+  if (line > 0 && line * 2 <= text.length) return line;
+  let word = 0;
   while (word < text.length && !/\s/.test(text[word])) word += 1;
   return word;
 }
@@ -1659,7 +1841,10 @@ function createEndsBuffer(maxBytes) {
   let bytes = 0;
   // What a gate prints itself cannot pass for the marker.
   const cleaned = (part) =>
-    redactSensitive(part.toString('utf8')).replace(
+    redactSensitive(
+      // The terminal view removes these, also from the middle of a marker.
+      part.toString('utf8').replace(/[\u202a-\u202e\u2066-\u2069]/g, ''),
+    ).replace(
       CUT_MARKER,
       (marker) => `...${marker.slice(1)}`,
     );
@@ -1689,13 +1874,17 @@ function createEndsBuffer(maxBytes) {
         Buffer.concat([ring.subarray(at), ring.subarray(0, at)]),
       );
       // redactSensitive did not see what was left out, so a secret can be open
-      // on both sides of the cut. No secret has whitespace in it: the beginning
-      // ends before its last, perhaps halved word. The end starts after its
-      // fourth word: "Authorization : Basic <secret>" is the longest pattern,
-      // and only a pattern that began before the cut was not seen.
+      // on both sides of the cut. In the beginning redactSensitive took a value
+      // in quotes and a private key up to the cut; any other secret has no
+      // whitespace in it, so the beginning ends before its last, perhaps halved
+      // word. In the end only a pattern that began before the cut was not seen.
+      // "Authorization : Basic <secret>" is the longest one, so the end starts
+      // after the fourth word, and then with a new line, because a value in
+      // quotes can have more words, but not a line break. The lines of a private
+      // key without its BEGIN are redacted up to END.
       const beginning = first.slice(0, lastBreak(first));
       const [open] = last.match(/^\S*(?:\s+\S+){0,3}/);
-      const end = last.slice(firstBreak(last, open.length));
+      const [end] = last.slice(open.length).match(/(?<=[\r\n])[^\r\n][^]*|$/);
       const left =
         bytes - Buffer.byteLength(beginning) - Buffer.byteLength(end);
       return {
@@ -1739,8 +1928,11 @@ export function createStreamingRedactor({
         pending += decoder.write(buffer);
         const lastNewline = pending.lastIndexOf('\n');
         if (lastNewline >= 0) {
-          onText(redactSensitive(pending.slice(0, lastNewline + 1)));
-          pending = pending.slice(lastNewline + 1);
+          // The lines of a private key wait for its end.
+          const key = openPrivateKey(pending.slice(0, lastNewline + 1));
+          const shown = key < 0 ? lastNewline + 1 : key;
+          if (shown > 0) onText(redactSensitive(pending.slice(0, shown)));
+          pending = pending.slice(shown);
         }
       }
     },
@@ -4885,7 +5077,14 @@ async function assertNpmScripts({
       runner,
       'npm',
       ['pkg', 'get', 'scripts', '--workspace', workspace],
-      { cwd: repositoryRoot, env: environment, stage: 'preflight', timeoutMs: 30_000 },
+      {
+        cwd: repositoryRoot,
+        env: environment,
+        stage: 'preflight',
+        timeoutMs: 30_000,
+        // The scripts as they are, not redacted.
+        exactStdoutLimitBytes: MAX_FILE_BYTES,
+      },
       msg('npm.settingsUnreadable'),
     );
     const scripts =
@@ -8574,9 +8773,7 @@ async function createAnalysisReviewSnapshot({
     correctionEntry = await writeAnalysisPackageFile({
       snapshotRoot,
       packagePath: correctionContextPath,
-      content: `${redactSensitive(
-        JSON.stringify({ previousFindings, findingResponses }, null, 2),
-      )}\n`,
+      content: `${redactedJson({ previousFindings, findingResponses }, 2)}\n`,
     });
   }
 
@@ -8828,16 +9025,7 @@ export async function createReviewSnapshot({
     await writeReviewContextFile(
       snapshotRoot,
       correctionContextPath,
-      `${redactSensitive(
-        JSON.stringify(
-          {
-            previousFindings,
-            findingResponses,
-          },
-          null,
-          2,
-        ),
-      )}\n`,
+      `${redactedJson({ previousFindings, findingResponses }, 2)}\n`,
     );
   }
   await makeReadOnly(snapshotRoot);
@@ -8993,8 +9181,7 @@ function mergeLaneFindings(laneFindings) {
 }
 
 async function saveJson(path, value) {
-  const redacted = redactSensitive(JSON.stringify(value, null, 2));
-  await writeFile(path, `${redacted}\n`, { mode: 0o600 });
+  await writeFile(path, `${redactedJson(value, 2)}\n`, { mode: 0o600 });
 }
 
 async function atomicWritePrivateFile(targetPath, content, stage) {
@@ -11734,9 +11921,7 @@ function signCheckpoint(key, payload) {
 // The signed payload is the exact JSON text; each string is redacted
 // before signing, so the file stays valid JSON.
 async function writeCheckpointFile({ runDirectory, key, payload, stage }) {
-  const text = JSON.stringify(payload, (_, value) =>
-    typeof value === 'string' ? redactSensitive(value) : value,
-  );
+  const text = redactedJson(payload);
   const content = `${JSON.stringify(
     {
       format: CHECKPOINT_FORMAT,

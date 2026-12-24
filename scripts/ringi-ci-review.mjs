@@ -548,9 +548,11 @@ async function writeEvidence({ root, result, outDirectory, secrets }) {
       await copyFile(source, join(outDirectory, name));
     }
   }
+  // String by string, so that the file stays valid JSON.
+  const scrub = scrubber(secrets);
   await writeFile(
     join(outDirectory, 'ci-review.json'),
-    `${scrubber(secrets)(JSON.stringify(result, null, 2))}\n`,
+    `${JSON.stringify(result, (_, value) => (typeof value === 'string' ? scrub(value) : value), 2)}\n`,
     { mode: 0o600 },
   );
 }

@@ -482,7 +482,8 @@ test('ringi ci review fails closed: a stopped run, a timeout, evidence that hold
     error.report = {
       status: 'STOPPED',
       code: 'HUMAN_DECISION_REQUIRED',
-      error: `The reviewer found 1 issue (${SECRET}).`,
+      // At the end of the string: the file must stay valid JSON.
+      error: `The reviewer found 1 issue (${SECRET}). TOKEN=${SECRET}`,
       findingPolicy: { unresolved: { BLOCKER: 0, HIGH: 1, MEDIUM: 0, LOW: 0 } },
     };
     throw error;

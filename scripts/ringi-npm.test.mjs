@@ -5,10 +5,12 @@
 import './fixtures/test-setup.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -179,6 +181,8 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
   const ringi = (...args) =>
     new Promise((resolve, reject) => {
       const child = spawn(process.execPath, [ringiBin, ...args], { cwd: project, env });
+      // For a gate that interrupts its run.
+      writeFileSync(join(base, 'ringi.pid'), String(child.pid));
       const output = { stdout: '', stderr: '' };
       for (const name of ['stdout', 'stderr'])
         child[name].setEncoding('utf8').on('data', (text) => (output[name] += text));
@@ -311,6 +315,46 @@ test('regressionProof: a correction passes only with a test that is red on the r
   assert.equal(Object.hasOwn(without.report, 'regressionProof'), false);
   assert.doesNotMatch(without.prompt, /REGRESSION PROOF/);
 });
+
+for (const [name, signal] of [['interrupted', 'SIGINT'], ['killed', 'SIGKILL']])
+  test(`npm: a run ${name} in a gate is resumed, but not with an ignored .npmrc that the gate wrote`, async (t) => {
+    const { project, report, ringi } = await createProject(t, (parts) => {
+      parts.files['.gitignore'] += '.npmrc\n';
+      parts.manifest.scripts.unit = 'node gate.cjs';
+      // Only its first run writes the file and sends the signal.
+      parts.files['gate.cjs'] = `const fs = require('node:fs');
+if (!fs.existsSync('../signalled')) {
+  fs.writeFileSync('../signalled', '');
+  fs.writeFileSync('.npmrc', 'fund=false\\n');
+  process.kill(Number(fs.readFileSync('../ringi.pid', 'utf8')), '${signal}');
+  if ('${signal}' === 'SIGINT') setTimeout(() => {}, 30_000);
+}
+`;
+      parts.files[TASK] = parts.files[TASK].replace('- `git', '- `npm test`\n- `git');
+    });
+    let runId;
+    if (signal === 'SIGINT') {
+      const stopped = await report('--checkpoint');
+      assert.equal(stopped.code, 'INTERRUPTED', stopped.error);
+      assert.equal(stopped.integrityViolations, undefined);
+      assert.equal(stopped.checkpoint.resumable, true);
+      runId = stopped.runId;
+    } else {
+      // No report, and a checkpoint without a recorded stop.
+      const { status, stdout } = await ringi('run', TASK, '--json', '--checkpoint');
+      assert.deepEqual([status, stdout], [null, '']);
+      const runs = join(project, '.agent-review-loop', 'runs');
+      [runId] = await readdir(runs);
+      const checkpoint = JSON.parse(await readFile(join(runs, runId, 'checkpoint.json'), 'utf8'));
+      assert.equal(JSON.parse(checkpoint.payload).stop, null);
+    }
+    const refused = await report('--resume', runId);
+    assert.equal(refused.code, 'HUMAN_DECISION_REQUIRED', refused.error);
+    assert.match(refused.error, /dependency files/);
+    await rm(join(project, '.npmrc'));
+    const resumed = await report('--resume', runId);
+    assert.equal(resumed.status, 'APPROVE', resumed.error);
+  });
 
 test('npm: settings in .npmrc and empty scripts never make a gate green that checked nothing', async (t) => {
   const npmrc = 'if-present=true\nworkspaces=true\nusage=true\n';

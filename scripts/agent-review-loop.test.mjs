@@ -28,7 +28,7 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { connect as netConnect } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
@@ -24848,8 +24848,9 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // writer.npmConfig, guard.npmBlocked, 7 deps.npm* and 13 npm.* keys; the
   // pnpm gates: 5 pnpm.* keys; the regression proof: stage.regressionProof
   // and 12 proof.* keys; notReported: label.reviewerNotReported,
-  // reviewer.invalidNotReported and 3 dashboard.notReported* keys.
-  assert.equal(keys.length, 439);
+  // reviewer.invalidNotReported and 3 dashboard.notReported* keys; an
+  // interrupted integrity check: run.integrityUnfinished, dashboard.warning.
+  assert.equal(keys.length, 441);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
     assert.doesNotMatch(enMessages[key], POLISH_WORDS, key);
@@ -27120,6 +27121,238 @@ test('resume after INTERRUPTED in the gates continues from the writer phase', as
     const { report, codexCalls } = await resumeRun(directory, stateDirectory);
     assert.equal(report.status, 'APPROVE');
     assert.equal(codexCalls, 0);
+  } finally {
+    await removeCheckpointFixture(directory, stateDirectory);
+  }
+});
+
+// runner.cancel(), as Ctrl+C does: from then on every process ends with
+// INTERRUPTED, also those of the integrity checks after the gate or the review.
+// CLAUDE_IMPLEMENTER_PROFILE adds the checks of the Git directory.
+async function stopByCancel(directory, stateDirectory, during, beforeCancel = async () => {}) {
+  const cancel = async () => {
+    await beforeCancel();
+    runner.cancel();
+  };
+  const runner = createMockRunner({
+    onRun: async (program, args) => {
+      if (
+        during === 'gate' &&
+        program === 'pnpm' &&
+        `pnpm ${args.join(' ')}` === executedCheck('pnpm check')
+      )
+        await cancel();
+      return undefined;
+    },
+  });
+  return stopOf(
+    checkpointRun(directory, stateDirectory, {
+      runner,
+      claudeReview: async () => {
+        assert.equal(during, 'review');
+        await cancel();
+        throw new AgentWorkflowError('Przerwano.', { code: 'INTERRUPTED', stage: 'reviewer' });
+      },
+      workflow: { profile: CLAUDE_IMPLEMENTER_PROFILE },
+    }),
+  );
+}
+
+for (const [during, phase, stages] of [
+  ['gate', 'implementer', ['checks', 'post-checks']],
+  ['review', 'checks', ['reviewer', 'post-review']],
+]) {
+  test(`resume after runner.cancel() during the ${during}: the interrupted integrity checks are no violation, but named as not finished`, async () => {
+    const directory = await createRepository();
+    const stateDirectory = await createStateDirectory();
+    try {
+      const stopped = await stopByCancel(directory, stateDirectory, during);
+      assert.equal(stopped.code, 'INTERRUPTED');
+      const { report: stop } = stopped;
+      assert.equal(stop.integrityViolations, undefined);
+      assert.equal(stop.checkpoint.phase, phase);
+      assert.equal(stop.checkpoint.resumable, true);
+      assert.match(stop.resume, /--resume/);
+      assert.equal(stop.warnings.length, 1);
+      assert.ok(stop.warnings[0].includes(`niezaliczone: ${stages.join(', ')}.`), stop.warnings[0]);
+      const event = (await ledgerEntries(directory)).findLast(({ type }) => type === 'stop');
+      assert.equal(event.data.integrityViolations, 0);
+      assert.deepEqual(event.data.integrityUnfinished, stages);
+      const output = createMemoryOutput({ columns: 200 });
+      const dashboard = createTerminalDashboard({
+        profile: CLAUDE_IMPLEMENTER_PROFILE,
+        output,
+        taskPath: 'task.md',
+        environment: {},
+      });
+      dashboard.start();
+      dashboard.finish(stop, stop.reportPath);
+      assert.ok(output.value().includes(stop.warnings[0]), output.value());
+
+      const runner = createMockRunner();
+      const { report, codexCalls, claudeCalls } = await resumeRun(directory, stateDirectory, {
+        runner,
+        workflow: { profile: CLAUDE_IMPLEMENTER_PROFILE },
+      });
+      assert.equal(report.status, 'APPROVE');
+      assert.equal(report.warnings, undefined);
+      assert.equal(codexCalls, 0);
+      assert.equal(claudeCalls, 1);
+      assert.equal(ranGate(runner, 'pnpm check'), true);
+    } finally {
+      await removeCheckpointFixture(directory, stateDirectory);
+    }
+  });
+
+  test(`a real violation in the same stop as runner.cancel() during the ${during} still blocks the resume`, async () => {
+    const directory = await createRepository();
+    const stateDirectory = await createStateDirectory();
+    try {
+      const stopped = await stopByCancel(directory, stateDirectory, during, () =>
+        writeFile(join(directory, '.git', 'info', 'exclude'), 'x\n', { flag: 'a' }),
+      );
+      assert.equal(stopped.code, 'INTERRUPTED');
+      assert.deepEqual(
+        stopped.report.integrityViolations.map(({ code, stage }) => [code, stage]),
+        [['UNEXPECTED_GIT_MUTATION', stages[1]]],
+      );
+      assert.equal(stopped.report.checkpoint.resumable, false);
+      assert.doesNotMatch(stopped.report.resume, /--resume/);
+      const refused = await stopOf(
+        resumeRun(directory, stateDirectory, {
+          workflow: { profile: CLAUDE_IMPLEMENTER_PROFILE },
+        }),
+      );
+      assert.equal(refused.code, 'HUMAN_DECISION_REQUIRED');
+    } finally {
+      await removeCheckpointFixture(directory, stateDirectory);
+    }
+  });
+}
+
+// A hook that only the comparison of the Git directory sees.
+const writeGitHook = (directory) =>
+  writeFileSync(join(directory, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\n');
+
+function assertGitViolationBlocks(stopped, label) {
+  assert.equal(stopped.code, 'INTERRUPTED', label);
+  assert.deepEqual(
+    stopped.report.integrityViolations?.map(({ code }) => code),
+    ['UNEXPECTED_GIT_MUTATION'],
+    label,
+  );
+  assert.equal(stopped.report.checkpoint.resumable, false, label);
+}
+
+test('runner.cancel() anywhere after the last gate, also in the snapshot and before the checkpoint of the review, does not hide a change of the Git directory', async () => {
+  // Cancels at the Git call number cancelAt after the last pnpm gate, and
+  // counts those calls up to the end of the run.
+  const run = async (cancelAt) => {
+    const directory = await createRepository();
+    const stateDirectory = await createStateDirectory();
+    let calls;
+    let counting = false;
+    const runner = createMockRunner({
+      onRun: async (program, args) => {
+        if (`${program} ${args.join(' ')}` === executedCheck('pnpm docs:check')) {
+          calls = 0;
+          counting = true;
+        } else if (counting) {
+          calls += 1;
+          if (calls === cancelAt) {
+            counting = false;
+            writeGitHook(directory);
+            runner.cancel();
+          }
+        }
+        return undefined;
+      },
+    });
+    try {
+      const outcome = await checkpointRun(directory, stateDirectory, {
+        runner,
+        workflow: { profile: CLAUDE_IMPLEMENTER_PROFILE },
+      }).catch((error) => error);
+      return { outcome, calls };
+    } finally {
+      await removeCheckpointFixture(directory, stateDirectory);
+    }
+  };
+  const { outcome, calls } = await run();
+  assert.equal(outcome.report.status, 'APPROVE');
+  assert.ok(calls > 10, String(calls));
+  // Every fifth call, from the last one back: each run takes its time.
+  for (let cancelAt = calls; cancelAt > 0; cancelAt -= 5)
+    assertGitViolationBlocks((await run(cancelAt)).outcome, `Git call ${cancelAt} of ${calls}`);
+});
+
+for (const [name, event] of [
+  ['during the snapshot', 'stage:start round-1:snapshot'],
+  ['right after the regression proof', 'stage:end round-2:regression-proof'],
+])
+  test(`runner.cancel() ${name} does not hide a change of the Git directory`, async () => {
+    const directory = await createRepository();
+    const stateDirectory = await createStateDirectory();
+    const runner = createMockRunner();
+    try {
+      assertGitViolationBlocks(
+        await stopOf(
+          checkpointRun(directory, stateDirectory, {
+            runner,
+            claudeReview: async () => requestChanges(1),
+            workflow: {
+              profile: {
+                ...CLAUDE_IMPLEMENTER_PROFILE,
+                regressionProof: { severities: ['HIGH'] },
+              },
+              onEvent: ({ type, id }) => {
+                if (`${type} ${id}` !== event) return;
+                writeGitHook(directory);
+                runner.cancel();
+              },
+            },
+          }),
+        ),
+      );
+    } finally {
+      await removeCheckpointFixture(directory, stateDirectory);
+    }
+  });
+
+test('a red gate and then runner.cancel() in the check after it stays CHECK_FAILED and is not resumable', async () => {
+  const directory = await createRepository();
+  const stateDirectory = await createStateDirectory();
+  const runner = createMockRunner({
+    onRun: async (program, args) => {
+      if (`${program} ${args.join(' ')}` !== executedCheck('pnpm check')) return undefined;
+      runner.cancel();
+      return result('', 1, 'synthetic failure');
+    },
+  });
+  try {
+    const { code, report } = await stopOf(checkpointRun(directory, stateDirectory, { runner }));
+    assert.equal(code, 'CHECK_FAILED');
+    assert.ok(report.integrityViolations.length > 0);
+    assert.ok(report.integrityViolations.every((violation) => violation.code === 'INTERRUPTED'));
+    assert.equal(report.checkpoint.resumable, false);
+  } finally {
+    await removeCheckpointFixture(directory, stateDirectory);
+  }
+});
+
+test('resume after an interrupt: a staged change is refused in the preflight', async () => {
+  const directory = await createRepository();
+  const stateDirectory = await createStateDirectory();
+  const git = (...args) => assert.equal(spawnSync(realGitPath, args, { cwd: directory }).status, 0);
+  try {
+    const stopped = await stopByCancel(directory, stateDirectory, 'gate', async () =>
+      git('add', 'implementation.txt'),
+    );
+    assert.equal(stopped.report.checkpoint.resumable, true);
+    const resumed = await resumeRun(directory, stateDirectory, {
+      workflow: { profile: CLAUDE_IMPLEMENTER_PROFILE },
+    }).catch((error) => error);
+    assert.equal(resumed.code, 'STAGED_CHANGES');
   } finally {
     await removeCheckpointFixture(directory, stateDirectory);
   }
@@ -29504,6 +29737,40 @@ test('review lanes: a run stopped by a failed lane resumes and runs every lane a
     assert.equal(codexCalls, 0);
     assert.deepEqual(lanes, REVIEW_LANE_IDS);
     assert.deepEqual(report.reviewer.lanes.map(({ status }) => status), ['COMPLETED', 'COMPLETED', 'COMPLETED']);
+  } finally {
+    await removeCheckpointFixture(directory, stateDirectory);
+  }
+});
+
+test('review lanes: an interrupt after a failed lane is the reason of the stop, and the run can be resumed', async () => {
+  const directory = await createRepository();
+  const stateDirectory = await createStateDirectory();
+  const runner = createMockRunner();
+  let failed;
+  const laneFailed = new Promise((done) => (failed = done));
+  try {
+    const stopped = await stopOf(
+      checkpointRun(directory, stateDirectory, {
+        runner,
+        claudeReview: async ({ lane }) => {
+          if (lane.id === 'correctness') throw syntheticClaudeFailure('synthetic lane failure');
+          await laneFailed;
+          runner.cancel();
+          throw new AgentWorkflowError('Interrupted.', { code: 'INTERRUPTED', stage: 'reviewer' });
+        },
+        workflow: {
+          profile: LANE_PROFILE,
+          // The checks after the failed lane are done.
+          onEvent: ({ type, lane }) => {
+            if (type === 'stage:end' && lane === 'correctness') failed();
+          },
+        },
+      }),
+    );
+    assert.equal(stopped.code, 'INTERRUPTED');
+    assert.equal(stopped.report.lane, 'security');
+    assert.equal(stopped.report.integrityViolations, undefined);
+    assert.equal(stopped.report.checkpoint.resumable, true);
   } finally {
     await removeCheckpointFixture(directory, stateDirectory);
   }

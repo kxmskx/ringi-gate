@@ -62,7 +62,7 @@ or paths outside the repository.
 | `review-lane` | with review lanes, after each lane's attempts | the lane's entry of `report.reviewer.lanes`: `round`, `id`, `provider`, `profile`, `model`, `effort`, `status`, `findingCount`, `durationMs`, `contextBytes`, `diffFiles` (see [profile.md](profile.md#context-packages-paths)) |
 | `findings` | after the review | `round`, `verdict`, `findings` (`findingId`, `severity`), `unresolved` (finding ids) |
 | `checkpoint` | after each checkpoint (`--checkpoint`, `--resume`) | `path`, `phase`, `round` |
-| `stop` | a stopped run | `code`, `stage`, `lane` (only when a review lane stopped the run), `resumable` (only with checkpoints), `integrityViolations` (count) |
+| `stop` | a stopped run | `code`, `stage`, `lane` (only when a review lane stopped the run), `resumable` (only with checkpoints), `integrityViolations` (count), `integrityUnfinished` (only when an interrupt kept integrity checks from finishing: their stages; a check that is itself the reason of the stop may be missing, `stage` stands for it) |
 | `result` | last event | `status`, `rounds`, `publicationApproved` (`false`) |
 
 After `CLEANUP_FAILED` at the end of an approved run, a `stop` and a new

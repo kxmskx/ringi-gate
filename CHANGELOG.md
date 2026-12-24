@@ -5,6 +5,28 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## Unreleased
+
+- Fixed: a run with `--checkpoint` that was stopped with Ctrl+C during a gate or
+  the review could not be resumed. The integrity checks after it were
+  interrupted too, and that counted as a violation. Now it does not when the
+  run stops with `INTERRUPTED`; every real violation still blocks the resume.
+  The report (`warnings`), the terminal and the `stop` event of the ledger (new
+  field `integrityUnfinished`) name the checks that did not finish; for a check
+  that is itself the reason of the stop, its `stage` can stand alone. After such a
+  stop, and after a run that was killed, `--resume` also compares the dependency
+  files, in an npm project with an `.npmrc` that Git ignores. It does not see
+  every change of the Git directory at that moment; see
+  [docs/cli.md](docs/cli.md#checkpoints-and-resume).
+- Fixed: Ctrl+C between two stages, such as in the checks after the last gate,
+  while the snapshot was made or right after the review, skipped the comparison
+  of the Git directory (`claude` and provider modules as the writer). Now every
+  stop that can be resumed compares it first.
+- Fixed: with review lanes, Ctrl+C after a lane had failed stopped the run with
+  the code of that lane. Now it is `INTERRUPTED`, unless the failure of the lane
+  cannot be resumed.
+- The terminal shows the `warnings` of the report after the final view.
+
 ## 2.5.0 — 2026-12-23
 
 - The reviewer says what it saw and did not report: its answer has the new

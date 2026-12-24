@@ -391,7 +391,12 @@ records the stop code and whether it is resumable.
 preflight runs in full (fresh fingerprints, the secret scan against `HEAD`,
 the agents' CLIs); then the run continues only when the signature is valid
 and the task, the profile, the runner, the branch, `HEAD`, the round limit
-and the working tree (manifest and diff) match the checkpoint. A resumed run
+and the working tree (manifest and diff) match the checkpoint. After
+`INTERRUPTED`, and when the checkpoint has no recorded stop because the run was
+killed (a second Ctrl+C, `SIGKILL`), the dependency files must match too; in an
+npm project they include an `.npmrc` that Git ignores. `node_modules` may have
+been installed again: the preflight checks it against the lockfile, as in every
+run, but does not compare it with the stopped run. A resumed run
 gets a new run id, saves its own checkpoints and its report carries
 `resumedFrom`. The round limit counts the rounds of every run of the
 lineage: a resume continues with the checkpoint's round number. The writer's
@@ -411,7 +416,7 @@ Refusals (all in the preflight, before any agent):
 | `--checkpoint` or `--resume` with `--dry-run`, `--review-only` or `--task-mode analysis` | argument error (exit code `2`); in the API `INVALID_CONFIGURATION` or `INVALID_TASK_MODE` |
 | No checkpoint for the run id, an invalid run id, no `XDG_STATE_HOME` or `HOME` | `INVALID_CONFIGURATION` |
 | Missing key, a key or key directory with looser permissions, another owner or a symbolic link, a malformed checkpoint, a signature that does not verify, a [ledger](ledger.md) of the run that is missing, does not verify with the key or whose last `checkpoint` event is not this checkpoint | `INTEGRITY_CHECK_FAILED` |
-| A stop that is not resumable, another task, profile, runner, branch, `HEAD`, round limit or working tree, a run with nothing left, a round limit already used | `HUMAN_DECISION_REQUIRED` |
+| A stop that is not resumable, another task, profile, runner, branch, `HEAD`, round limit or working tree, other dependency files after `INTERRUPTED` or a killed run, a run with nothing left, a round limit already used | `HUMAN_DECISION_REQUIRED` |
 
 Resumable stops are an allowlist (`RESUMABLE_STOP_CODES` in the runner):
 `CHECK_FAILED`, `TIMEOUT`, `INTERRUPTED`, `PROCESS_ERROR`, `PROCESS_FAILED`,
@@ -427,6 +432,28 @@ checkpoint that could not be removed). After a resumable stop the report's
 `resume` names the command. A stop in the middle of a writer round leaves
 the working tree different from the last checkpoint: such a run is not
 resumed until the tree matches it again.
+
+After Ctrl+C the runner starts no further process, so the integrity checks
+that need Git or npm cannot finish. With `INTERRUPTED` as the stop code this
+is not a violation and the run can be resumed; a violation that the other
+checks find still blocks the resume. The unfinished checks did not pass: the
+report's `warnings`, the terminal and the `stop` event of the ledger name
+their stages. When the interrupted check is itself the reason of the stop, it
+may be missing there; the `code` and the `stage` of the stop then stand for it.
+
+The resume makes up for the unfinished checks with the comparison above, with
+one limit. For a writer whose Git directory Ringi compares around the round
+(`claude` and provider modules, not `codex`), the files of that directory are
+still compared after Ctrl+C, but not the loose refs, the entries of the index
+and its flags (`skip-worktree`, `assume-unchanged`). The preflight of the
+resume refuses staged changes (`STAGED_CHANGES`), but it does not see an entry
+made with `git add -N`. A change of another branch, a tag, such an entry or a
+flag at that moment is not noticed, and the resumed run takes it as its new
+baseline. After a killed run nothing of the Git directory was compared, so this
+is also true of its files, such as the hooks and the configuration. When the
+writer or a gate may have changed them, look at `git for-each-ref`,
+`git ls-files -s` and `git ls-files -v` before you resume, and after a killed
+run also at `.git/hooks`, `.git/info` and `.git/config`.
 
 The signing key is `$XDG_STATE_HOME/ringi/checkpoint.key`, or
 `~/.local/state/ringi/checkpoint.key` (directory `0700`, file `0600`, 32

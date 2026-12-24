@@ -9060,6 +9060,10 @@ function reviewLaneFailure(error, lane, fallbackCode = 'REVIEW_FAILED') {
   return failure;
 }
 
+// After an interrupt every process of the runner ends with INTERRUPTED, so a
+// check that needs one cannot finish. When the stop itself is INTERRUPTED,
+// such a check is not a violation; its stage is kept in
+// unfinishedIntegrityChecks, and the report and the ledger name it.
 function appendIntegrityViolation(primaryError, integrityError) {
   const primary = asWorkflowError(primaryError);
   const integrity = asWorkflowError(integrityError, 'INTEGRITY_CHECK_FAILED');
@@ -9072,8 +9076,14 @@ function appendIntegrityViolation(primaryError, integrityError) {
     ...(integrity.integrityViolations ?? []),
   ];
   const violations = [...(primary.integrityViolations ?? [])];
+  const unfinished = new Set([
+    ...(primary.unfinishedIntegrityChecks ?? []),
+    ...(integrity.unfinishedIntegrityChecks ?? []),
+  ]);
   for (const violation of candidates) {
-    if (
+    if (primary.code === 'INTERRUPTED' && violation.code === 'INTERRUPTED') {
+      unfinished.add(violation.stage ?? 'workflow');
+    } else if (
       !violations.some(
         (item) =>
           item.code === violation.code &&
@@ -9084,7 +9094,8 @@ function appendIntegrityViolation(primaryError, integrityError) {
       violations.push(violation);
     }
   }
-  primary.integrityViolations = violations;
+  if (violations.length > 0) primary.integrityViolations = violations;
+  if (unfinished.size > 0) primary.unfinishedIntegrityChecks = [...unfinished];
   return primary;
 }
 
@@ -12074,6 +12085,10 @@ async function runWorkflow(options) {
   // (the run ids it continues, then its own) and the last saved payload.
   let checkpointContext;
   let resumedFrom;
+  // The comparison of the Git directory with the baseline of the last round
+  // (withImplementerStateViolation), and the failures that it has already seen.
+  let compareImplementerState = async (failure) => failure;
+  const comparedFailures = new WeakSet();
   const checkpointReport = (stop) => {
     if (!checkpointContext) return undefined;
     const last = checkpointContext.last;
@@ -12638,6 +12653,16 @@ async function runWorkflow(options) {
           ['branch', candidate.branch === branch],
           ['HEAD', candidate.head === head],
           ['maxRounds', candidate.maxRounds === roundLimit],
+          // A run that was interrupted, or killed before it could record its
+          // stop, may not have finished this check, and the working tree below
+          // leaves out an .npmrc that Git ignores. The record of the installed
+          // packages is not compared: it differs after every new installation,
+          // and the preflight has checked it against the lockfile.
+          [
+            'dependency files',
+            (candidate.stop && candidate.stop.code !== 'INTERRUPTED') ||
+              candidate.dependencies?.inputs === dependencyInputs.hash,
+          ],
         ].find(([, same]) => !same);
         if (mismatch)
           throw humanDecision('checkpoint.mismatch', { field: mismatch[0] });
@@ -13073,7 +13098,7 @@ async function runWorkflow(options) {
     // lane (one check at a time) and after the stage. The stage waits for
     // every lane. Each lane must return a valid result; otherwise the run
     // stops with the lane's own code and its id (error.lane), a stop that is
-    // not resumable before a resumable one, then the profile's lane order.
+    // not resumable first, then an interrupt, then the profile's lane order.
     const runReviewLaneStage = async ({
       round,
       snapshot,
@@ -13349,7 +13374,9 @@ async function runWorkflow(options) {
         // stop code (the report then carries a warning).
         await recordReviewLanes(recorded).catch(() => {});
         const primary =
-          failures.find((failure) => !isResumableStop(failure)) ?? failures[0];
+          failures.find((failure) => !isResumableStop(failure)) ??
+          failures.find(({ code }) => code === 'INTERRUPTED') ??
+          failures[0];
         throw await withImplementerStateViolation(primary, 'post-review');
       }
       await recordReviewLanes(recorded);
@@ -13446,6 +13473,7 @@ async function runWorkflow(options) {
       // report, like post-implementer.
       const withImplementerStateViolation = async (failure, stage) => {
         if (!implementerState) return failure;
+        comparedFailures.add(failure);
         try {
           await assertImplementerStateStillUnchanged({
             runner,
@@ -13459,6 +13487,7 @@ async function runWorkflow(options) {
           return appendIntegrityViolation(failure, integrityError);
         }
       };
+      compareImplementerState = withImplementerStateViolation;
       let implementerExecution;
       let codexResult;
       let analysisArtifact;
@@ -13575,6 +13604,7 @@ async function runWorkflow(options) {
             } catch (integrityError) {
               failure = appendIntegrityViolation(failure, integrityError);
             }
+            comparedFailures.add(failure);
           }
           throw await profileViolationFirst(failure, 'post-implementer');
         }
@@ -14581,6 +14611,10 @@ async function runWorkflow(options) {
             ),
             { code: 'UNEXPECTED_ERROR' },
           );
+    // A resumed run takes the Git directory as its new baseline, so every stop
+    // that can be resumed compares it first, wherever the run stopped.
+    if (isResumableStop(normalized) && !comparedFailures.has(normalized))
+      normalized = await compareImplementerState(normalized, 'workflow');
     // Once the project profile's record is verified, every stop checks the
     // profile first: its change is the primary stop code. The runner's files
     // are checked on every stop after the first check: their change comes
@@ -14647,6 +14681,11 @@ async function runWorkflow(options) {
       ...npmFields(),
       ...regressionProofFields(),
     };
+    const unfinishedChecks = normalized.unfinishedIntegrityChecks ?? [];
+    if (unfinishedChecks.length > 0)
+      report.warnings = [
+        msg('run.integrityUnfinished', { stages: unfinishedChecks.join(', ') }),
+      ];
     // The stop is recorded in the signed checkpoint; after a stop that is
     // not resumable every run of the lineage is revoked in the state
     // directory. Neither write changes the stop code. When either fails,
@@ -14755,6 +14794,9 @@ async function runWorkflow(options) {
               ? { resumable: report.checkpoint.resumable }
               : {}),
             integrityViolations: normalized.integrityViolations?.length ?? 0,
+            ...(unfinishedChecks.length > 0
+              ? { integrityUnfinished: unfinishedChecks }
+              : {}),
           },
           'workflow',
         );

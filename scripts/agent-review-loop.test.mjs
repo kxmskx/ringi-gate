@@ -8637,6 +8637,101 @@ test('a secret on either side of a cut is redacted, wherever the cut is', () => 
       }
 });
 
+// What live mode shows of a text, given in chunks of a size.
+function liveOutput(text, { maxBytes, size = 1_000 }) {
+  let screen = '';
+  const redactor = createStreamingRedactor({
+    maxBytes,
+    live: true,
+    keepEnds: true,
+    onText: (part) => {
+      screen += part;
+    },
+  });
+  const kept = createStreamingRedactor({ maxBytes, keepEnds: true });
+  const buffer = Buffer.from(text);
+  for (let at = 0; at < buffer.length; at += size) {
+    redactor.append(buffer.subarray(at, at + size));
+    kept.append(buffer.subarray(at, at + size));
+  }
+  // The returned value is the same as without live mode.
+  assert.equal(redactor.flush(), kept.flush());
+  return screen;
+}
+
+const numberedLines = (count) =>
+  Array.from({ length: count }, (_, index) => `ok ${index} é\n`).join('');
+
+test('live output a little over the limit is shown once, whole and without a marker', () => {
+  const text = numberedLines(13_000);
+  const bytes = Buffer.byteLength(text);
+  assert.ok(bytes > 128 * 1024 && bytes < 160 * 1024);
+  // 65,536 bytes is the most that a pipe gives at once.
+  for (const size of [997, 65_536])
+    assert.equal(liveOutput(text, { size }), text);
+  // Bytes that are no UTF-8 do not move the place where the live part ends.
+  const binary = Buffer.concat([Buffer.alloc(500, 0xff), Buffer.from(`\n${text}`)]);
+  assert.equal(liveOutput(binary, {}), binary.toString('utf8'));
+});
+
+test('live output far over the limit has one marker, which counts exactly what was not shown', () => {
+  // Colour codes and a redacted value are not lost text.
+  const text = `${numberedLines(30_000)}\u001b[32mgreen\u001b[0m\nAPI_TOKEN=${'x'.repeat(50)}\nthe end\n`;
+  for (const size of [997, 32_768]) {
+    const screen = liveOutput(text, { size });
+    const [beginning, bytes, end, ...more] = screen.split(/…\[[^\]]*?(\d+)[^\]]*\]…\n/);
+    assert.deepEqual(more, []);
+    assert.ok(text.startsWith(beginning));
+    assert.ok(Buffer.byteLength(beginning) > 127 * 1024);
+    assert.ok(end.endsWith('\ngreen\nAPI_TOKEN=***\nthe end\n'));
+    const at = text.indexOf(`\n${end.slice(0, end.indexOf('\n') + 1)}`) + 1;
+    assert.equal(Number(bytes), Buffer.byteLength(text.slice(beginning.length, at)));
+  }
+});
+
+test('the chunk that crosses the limit is redacted together with the text before it', () => {
+  const secret = ['S3cr3t', 'V4lue'].join('');
+  const before = `${'ok line\n'.repeat(180)}PASSWORD:\n`;
+  const text = `${before}  ${secret}\n${'ok line\n'.repeat(60)}`;
+  const screen = liveOutput(text, { maxBytes: 1_600, size: before.length });
+  assert.ok(text.length > 1_600 && before.length < 1_600);
+  assert.doesNotMatch(screen, /S3cr3t|…\[/);
+});
+
+test('a secret where the live part ends, or where the kept end starts, is not shown', () => {
+  const secret = ['S3cr3t', 'V4lue', 'QWERTYUIOP'].join('');
+  const filler = 'ok line\n'.repeat(400);
+  const key = syntheticPrivateKey(secret).join('\n');
+  for (const form of [
+    ['ghp', secret].join('_'),
+    `PASSWORD:\n  ${secret}`,
+    `Authorization\n:\nBasic\n${secret}`,
+    `Authorization\n\u001b[0m\n:\n\u001b[0m\nBasic\n${secret}`,
+    `{"password": "one two three four five six ${secret} seven"}`,
+    key,
+    `log: ${key}`,
+  ])
+    // The live part ends at 1,600 bytes; the last 1,200 bytes are kept.
+    for (const [length, cut] of [
+      [1_800, 1_600],
+      [2_800, 1_600],
+      [3_200, 1_600],
+      [3_200, 2_000],
+    ])
+      for (let shift = 0; shift <= form.length + 4; shift += 1) {
+        const at = cut - shift;
+        const text = `${filler.slice(0, at)}\n${form}\n${filler}`.slice(0, length);
+        const screen = liveOutput(text, { maxBytes: 1_600, size: 800 });
+        for (let index = 0; index + 4 <= secret.length; index += 1)
+          assert.equal(
+            screen.includes(secret.slice(index, index + 4)),
+            false,
+            `${JSON.stringify(form)} at ${at} of ${length}:\n${screen}`,
+          );
+        if (length === 1_800) assert.doesNotMatch(screen, /…\[/);
+      }
+});
+
 test('cleanup removes only resources of its own run ID', async () => {
   const runId = 'owned-run';
   const owned = await mkdtemp(

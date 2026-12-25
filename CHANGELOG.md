@@ -5,6 +5,12 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## Unreleased
+
+- Fixed: with `--verbose`, a part of a gate's output over 128 KiB was shown twice,
+  and the marker `…[log truncated: … bytes left out]…` counted lines that were on
+  the screen. Now the marker stands only where a part is missing.
+
 ## 2.6.0 — 2026-12-24
 
 A run that was stopped under 2.5.0 cannot be continued with `--resume` in 2.6.0, as

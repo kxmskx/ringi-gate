@@ -8638,7 +8638,7 @@ test('a secret on either side of a cut is redacted, wherever the cut is', () => 
 });
 
 // What live mode shows of a text, given in chunks of a size.
-function liveOutput(text, { maxBytes, size = 1_000 }) {
+function liveOutput(text, { maxBytes, size = 1_000 } = {}) {
   let screen = '';
   const redactor = createStreamingRedactor({
     maxBytes,
@@ -8661,6 +8661,108 @@ function liveOutput(text, { maxBytes, size = 1_000 }) {
 
 const numberedLines = (count) =>
   Array.from({ length: count }, (_, index) => `ok ${index} é\n`).join('');
+
+test('live output redacts a secret that goes over a line break, for any chunks, and other lines do not wait', () => {
+  const secret = ['S3cr3t', 'V4lue', 'QWERTYUIOP'].join('');
+  const key = syntheticPrivateKey(secret);
+  for (const form of [
+    `PASSWORD:\n${secret}`,
+    `Authorization: Basic\r\n\r\n  ${secret}`,
+    `Authorization\n:\nBasic\n${secret}`,
+    `API_TOKEN=\n\n\t${secret}`,
+    `Bearer\n${secret}`,
+    `my_token_name\n= ${secret}`,
+    `\u001b[31mapi_key\u001b[0m\n\u001b[0m\n:\n"${secret}"`,
+    `"clientSecret"\n:\n"two words ${secret}"`,
+    `\\"apiKey\\"\n=>\n\\"two words ${secret}\\"`,
+    `A_TOKEN:\nB_TOKEN:\n"two words ${secret}"`,
+    key.join('\n'),
+    key.slice(1).join('\r\n'),
+    key.slice(1).map((line) => `12:00:01 ${line}`).join('\n'),
+    `${key.slice(0, 3).join('\n')}${'\n'.repeat(300)}${key.slice(3).join('\n')}`,
+  ]) {
+    const text = `before\n${form}\nafter\n`;
+    assert.equal(redactSensitive(text).includes(secret), false, form);
+    for (const size of [1, 7, 1_000])
+      for (const part of [text, text.trimEnd()])
+        assert.equal(liveOutput(part, { size }), redactSensitive(part));
+    // The limit comes while the lines wait.
+    const long = `${numberedLines(200)}${text}`;
+    const maxBytes = Buffer.byteLength(long) - 'after\n'.length - 3;
+    assert.equal(liveOutput(long, { size: 1, maxBytes }), redactSensitive(long));
+  }
+  // With its BEGIN a key of any length waits for its end.
+  const longKey = [key[0], ...Array(400).fill(key[1]), key.at(-1), ''].join('\n');
+  assert.equal(liveOutput(longKey), '***\n');
+  const streamed = [];
+  const redactor = createStreamingRedactor({
+    live: true,
+    onText: (text) => streamed.push(text),
+  });
+  for (const line of ['ok 1', '', 'src/password.test.js', 'tokens: 5', 'PASSWORD:'])
+    redactor.append(`${line}\n`);
+  assert.equal(streamed.join(''), 'ok 1\n\nsrc/password.test.js\ntokens: ***\n');
+  redactor.flush();
+  assert.equal(streamed.at(-1), 'PASSWORD:\n');
+  // One line with base64 holds back only the next few.
+  streamed.length = 0;
+  const afterHash = createStreamingRedactor({
+    live: true,
+    onText: (text) => streamed.push(text),
+  });
+  afterHash.append(`sha512-${'Ab1/'.repeat(21)}==\n${numberedLines(100)}`);
+  assert.match(streamed.join(''), /ok 99 /);
+  // Lines that all have base64 in them wait only as long as a key can be.
+  streamed.length = 0;
+  const hashes = createStreamingRedactor({
+    live: true,
+    onText: (text) => streamed.push(text),
+  });
+  for (let index = 0; index < 400; index += 1)
+    hashes.append(`package ${index} sha512-${'Ab1/'.repeat(21)}==\n`);
+  assert.equal(streamed.join('').split('\n').length, 401);
+});
+
+test('live output takes linear time on lines that all wait', () => {
+  const started = performance.now();
+  for (const [first, part] of [
+    ['', 'PASSWORD:\n'],
+    ['PASSWORD:', '\n'],
+    [`${'TOKEN'.repeat(10_000)}\n`, '\n'],
+    ['', `${'Ab1/'.repeat(16)}\n`],
+  ]) {
+    const redactor = createStreamingRedactor({ live: true });
+    for (const byte of Buffer.from(first + part.repeat(70_000 / part.length)))
+      redactor.append(Buffer.of(byte));
+    redactor.flush();
+  }
+  assert.ok(performance.now() - started < 5_000);
+});
+
+test('the kept beginning does not end with the lines of a private key without its BEGIN', () => {
+  const secret = ['S3cr3t', 'V4lue', 'QWERTYUIOP'].join('');
+  const body = syntheticPrivateKey(secret).slice(1);
+  for (const lineBreak of ['\n', '\r\n', '\r'])
+    for (const prefix of ['', '12:00:01 '])
+      // Of 1,600 bytes the first 400 are the beginning.
+      for (let shift = 0; shift <= 220; shift += 1) {
+        const before = 'ok line '.repeat(60).slice(0, 400 - shift);
+        const key = body.map((line) => prefix + line).join(lineBreak);
+        const text = `${before}${lineBreak}${key}${lineBreak}${'ok line\n'.repeat(400)}`;
+        const redactor = createStreamingRedactor({ maxBytes: 1_600, keepEnds: true });
+        redactor.append(text);
+        const kept = redactor.flush();
+        for (let index = 0; index + 4 <= secret.length; index += 1)
+          assert.equal(kept.includes(secret.slice(index, index + 4)), false, kept);
+        const [marker, left] = kept.match(/\n…\[\D*(\d+)[^\]]*\]…\n/);
+        // A key that is whole in the beginning is redacted there.
+        if (!kept.includes('***'))
+          assert.equal(
+            Number(left),
+            Buffer.byteLength(text) - Buffer.byteLength(kept) + Buffer.byteLength(marker),
+          );
+      }
+});
 
 test('live output a little over the limit is shown once, whole and without a marker', () => {
   const text = numberedLines(13_000);

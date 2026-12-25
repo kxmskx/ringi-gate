@@ -1591,6 +1591,9 @@ const KEY_RUN =
 const KEY_LAST_LINE =
   /(?:\s|\\+[nr])+[A-Za-z0-9+/]{1,31}={0,2}(?=\\|["']|[ \t]*(?:[\r\n]|$))/y;
 const KEY_GAP = 200;
+// More base64 than this without a BEGIN before it is no key: one of 16,384 bits
+// has 13 KB.
+const MAX_KEY_LENGTH = 16 * 1024;
 
 // Where the body of a key that starts text ends; 0 without a body.
 function keyBodyEnd(text) {
@@ -1645,14 +1648,6 @@ function redactPrivateKeys(text) {
     } else redact(at, from + body);
   }
   return result + text.slice(done);
-}
-
-// Where a key starts whose end can still follow the text, or -1.
-function openPrivateKey(text) {
-  const last = [...text.matchAll(KEY_MARKER)].at(-1);
-  if (last?.[1] !== 'BEGIN') return -1;
-  const body = text.slice(last.index + last[0].length);
-  return body.length - keyBodyEnd(body) <= KEY_GAP ? last.index : -1;
 }
 
 // name: "value", also with the name in quotes, as in JSON, and with both in a
@@ -1727,7 +1722,8 @@ function redactQuotedValues(text) {
 // By patterns: it finds common shapes of secrets, not every secret. Each
 // pattern takes linear time, also on a text made to slow it down. A new one
 // whose value can stand more than three words after its first word, or can go
-// on in the next line, needs a change in createEndsBuffer.
+// on in the next line, needs a change in createEndsBuffer; one that goes over a
+// line break in any place needs one in createOpenCheck.
 export function redactSensitive(value) {
   return redactQuotedValues(redactPrivateKeys(cleanControlCharacters(value)))
     .replace(
@@ -1767,6 +1763,67 @@ export function redactSensitive(value) {
       /\b(token|password|passwd|secret|api[_-]?key)=([^\s&]+)/gi,
       '$1=***',
     );
+}
+
+// Whether the value of a secret can follow the text, behind any whitespace: it
+// ends with what a pattern of redactSensitive takes before a value, or with a
+// name whose = or : can still come.
+function awaitsValue(text) {
+  if (/\b(?:Bearer|Authorization(?:\s*:(?:\s*Basic)?)?)$/i.test(text)) return true;
+  const [, name, quote] =
+    text
+      .replace(/(?:=>|[:=])$/, '')
+      .trimEnd()
+      .match(/(?<![\w.-])([\w.-]+)(\\{0,15}["'`])?$/) ?? [];
+  if (name === undefined) return false;
+  return (
+    isSecretName(name) ||
+    (quote === undefined &&
+      /TOKEN|PASSWORD|PASSWD|SECRET|API_KEY|PRIVATE_KEY|CREDENTIALS/i.test(
+        name.split(/[.-]/).at(-1),
+      ))
+  );
+}
+
+// Takes an output line by line and says whether a secret can go over the end of
+// the line: a value that can still come, or a private key, also one without its
+// BEGIN, that END can still close. It keeps only what the next line needs, so
+// each line is read a fixed number of times.
+function createOpenCheck() {
+  // "Authorization : Basic" is the longest text before a value.
+  let words = [];
+  // The characters since the last run or BEGIN of a key. The whitespace around
+  // a line is not counted, so that blank lines do not end a key.
+  let keyGap = Infinity;
+  // The characters since the first run of a key without its BEGIN. Lines that
+  // all have base64 in them, such as hashes, do not wait without end.
+  let keyLength = 0;
+  let open = false;
+  return (rawLine) => {
+    const line = cleanControlCharacters(rawLine);
+    const lineWords = line.match(/\S+/g);
+    if (lineWords === null) return open;
+    words = [...words, ...lineWords].slice(-3);
+    const marker = [...line.matchAll(KEY_MARKER)].at(-1);
+    if (keyGap > KEY_GAP + 33) keyLength = 0;
+    keyLength += line.length;
+    if (marker) {
+      keyGap = marker[1] === 'BEGIN' ? 0 : Infinity;
+      keyLength = marker[1] === 'BEGIN' ? -Infinity : 0;
+    }
+    let rest = marker ? line.slice(marker.index + marker[0].length) : line;
+    const run = [...rest.matchAll(KEY_RUN)].at(-1);
+    if (run) {
+      keyGap = 0;
+      rest = rest.slice(run.index + run[0].length);
+    }
+    keyGap += rest.trim().length;
+    // The last line of a key (KEY_LAST_LINE, at most 33 characters) is no gap.
+    open =
+      (keyGap <= KEY_GAP + 33 && keyLength <= MAX_KEY_LENGTH) ||
+      awaitsValue(words.join(' '));
+    return open;
+  };
 }
 
 // JSON text with every string in it redacted. Redacting the text itself could
@@ -1884,14 +1941,19 @@ function createEndsBuffer(maxBytes) {
       const last = cleaned(lastBytes());
       // redactSensitive did not see what was left out, so a secret can be open
       // on both sides of the cut. In the beginning redactSensitive took a value
-      // in quotes and a private key up to the cut; any other secret has no
-      // whitespace in it, so the beginning ends before its last, perhaps halved
-      // word. In the end only a pattern that began before the cut was not seen.
+      // in quotes and a private key with its BEGIN up to the cut. The lines of a
+      // key without its BEGIN are still there, because END was left out, so the
+      // beginning ends before them; also before one such line, which can be the
+      // first of a key, so other base64 at this place is left out with it. Any
+      // other secret has no whitespace in it, so the last, perhaps halved word
+      // goes. In the end only a pattern that began before the cut was not seen.
       // "Authorization : Basic <secret>" is the longest one, so the end starts
       // after the fourth word, and then with a new line, because a value in
       // quotes can have more words, but not a line break. The lines of a private
       // key without its BEGIN are redacted up to END.
-      const beginning = first.slice(0, lastBreak(first));
+      let beginning = first.slice(0, lastBreak(first));
+      const key = keyBodyStart(beginning);
+      if (key < beginning.length) beginning = beginning.slice(0, key).trimEnd();
       const [open] = last.match(/^\S*(?:\s+\S+){0,3}/);
       const [end] = last.slice(open.length).match(/(?<=[\r\n])[^\r\n][^]*|$/);
       const left =
@@ -1940,28 +2002,30 @@ export function createStreamingRedactor({
   const chunks = [];
   let bytes = 0;
   let truncated = false;
+  // Live mode: whole lines that wait, and the start of the next line.
   let pending = '';
-  // Offsets in the output: the end of the last whole line, and of what live
-  // mode has shown.
-  let linesEnd = 0;
+  let line = '';
+  // The offset in the output where what live mode has shown ends.
   let shownEnd = 0;
   const decoder = new StringDecoder('utf8');
+  const isOpen = createOpenCheck();
 
   const showLines = (buffer, offset) => {
-    pending += decoder.write(buffer);
-    const lastNewline = pending.lastIndexOf('\n');
-    if (lastNewline < 0) return;
-    const newline = buffer.lastIndexOf(0x0a);
-    if (newline >= 0) linesEnd = offset + newline + 1;
-    // The lines of a private key wait for its end.
-    const key = openPrivateKey(pending.slice(0, lastNewline + 1));
-    const shown = key < 0 ? lastNewline + 1 : key;
-    if (shown > 0) {
-      onText(redactSensitive(pending.slice(0, shown)));
-      shownEnd =
-        linesEnd - Buffer.byteLength(pending.slice(shown, lastNewline + 1));
+    let ready = '';
+    let start = 0;
+    for (let end; (end = buffer.indexOf(0x0a, start) + 1) > 0; start = end) {
+      line += decoder.write(buffer.subarray(start, end));
+      pending += line;
+      // A line behind which a secret can go on waits for what follows it.
+      if (!isOpen(line)) {
+        ready += pending;
+        pending = '';
+        shownEnd = offset + end;
+      }
+      line = '';
     }
-    pending = pending.slice(shown);
+    line += decoder.write(buffer.subarray(start));
+    if (ready) onText(redactSensitive(ready));
   };
 
   return {
@@ -1977,6 +2041,7 @@ export function createStreamingRedactor({
         truncated = true;
         chunks.length = 0;
         pending = '';
+        line = '';
         return;
       }
       if (!keepEnds) chunks.push(buffer);
@@ -1990,7 +2055,7 @@ export function createStreamingRedactor({
           ? `${msg('log.omitted')}\n`
           : redactSensitive(Buffer.concat(chunks).toString('utf8')));
       if (live) {
-        pending += decoder.end();
+        pending += line + decoder.end();
         if (!truncated && pending) onText(redactSensitive(pending));
         if (truncated)
           onText(ends && shownEnd > 0 ? ends.finishAfter(shownEnd) : value);
@@ -1999,6 +2064,7 @@ export function createStreamingRedactor({
       }
       chunks.length = 0;
       pending = '';
+      line = '';
       return value;
     },
     wasTruncated() {

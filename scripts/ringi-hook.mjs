@@ -377,6 +377,18 @@ async function openStore(context) {
     read: (agent) => load(pathOf(agent)),
     save: (agent, record) => write(pathOf(agent), record),
     remove: (path) => rm(path, { force: true }),
+    // True for one caller in a session, also with several processes at once.
+    // The empty file is no record: list() reads only .json files.
+    async first(name) {
+      await assertPrivate();
+      try {
+        await writeFile(join(directory, `${name}.mark`), '', { flag: 'wx', mode: 0o600 });
+        return true;
+      } catch (error) {
+        if (error?.code === 'EEXIST') return false;
+        throw error;
+      }
+    },
     // Given to the main chat, or nothing to give: only a marker stays, which
     // tells a resumed subagent from a new one.
     close: (path, { agent = 'unknown', startedAt } = {}) =>
@@ -552,10 +564,7 @@ async function onStart(context) {
   const { event, store, git, environment } = context;
   await store.prune();
   // Said early, and once: with the first subagent of the session.
-  const answer =
-    context.shortened && (await store.list()).length === 0
-      ? { type: 'tell', text: `Ringi: ${context.shortened}` }
-      : { type: 'pass' };
+  const early = context.shortened && (await store.list()).length === 0;
   const known = await store.read(event.agent);
   // Resumed before its verdict reached the main chat: the first start and
   // the used correction round stay.
@@ -572,7 +581,12 @@ async function onStart(context) {
   const record = { ...newRecord(event), resumed: known !== undefined };
   record.start = (await recordStart(context, 'subagent')).start;
   await save(context, record);
-  return answer;
+  // Several that start at once all find no record; the mark picks one. It comes
+  // after the record, so a start that fails does not use up the message. If the
+  // mark fails, the message is given: twice is better than never.
+  return early && (await store.first('time-limit').catch(() => true))
+    ? { type: 'tell', text: `Ringi: ${context.shortened}` }
+    : { type: 'pass' };
 }
 
 // The state at the start of a subagent or a turn, or why there is none.

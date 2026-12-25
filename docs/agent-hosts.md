@@ -264,6 +264,8 @@ hashes), the number of correction rounds, and the findings and the verdict
 until they are given. Then only a marker stays: the id of the subagent and the
 time of its start. It tells a resumed subagent from a new one. When a subagent
 starts, Ringi removes the files of every session without a change for 7 days.
+An empty file, `time-limit.mark`, shows that the session has given the message
+about the [time limit](#the-time-limit-of-claude-code).
 
 A verdict that was not given yet stays with its session. It is lost when that
 session is not resumed within this time.

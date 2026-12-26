@@ -4,9 +4,9 @@
 // network.
 import './fixtures/test-setup.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
+import fsPromises, {
   chmod,
   mkdir,
   mkdtemp,
@@ -14,12 +14,14 @@ import {
   readFile,
   realpath,
   rm,
+  stat,
   writeFile,
 } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { AgentWorkflowError, internal } from './agent-review-loop-lib.mjs';
 import { handleHook, hostLimits, HOSTS, LIMITS } from './ringi-hook.mjs';
@@ -205,6 +207,18 @@ console.log(JSON.stringify({ type: 'result', is_error: false, ...usage, structur
       assert.equal(child.status, 0, child.stderr);
       return JSON.parse(child.stdout);
     },
+    // The command without a wait, so that several run at the same time.
+    async hookAsync(event) {
+      const child = spawn(process.execPath, [ringiBin, 'hook', 'claude'], { cwd: project, env });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));
+      child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
+      child.stdin.end(JSON.stringify(event));
+      const [status] = await once(child, 'close');
+      assert.equal(status, 0, stderr);
+      return JSON.parse(stdout);
+    },
     // The same in this process, with a stand-in review.
     handle: (event, { host = HOSTS.claude, ...options } = {}) =>
       handleHook({ host, input: JSON.stringify(event), environment: env, ...options }),
@@ -288,10 +302,14 @@ test('ringi hook: no change is silent, a clean change is APPROVE, findings give 
       hook(events.idle()).reason,
       /^Ringi: NO VERDICT for the current files[\s\S]*It does not cover them/,
     );
-    // Only markers without a finding or a verdict stay, and no generated task.
+    // Only markers without a finding or a verdict stay, the empty mark of the
+    // message about the time limit, and no generated task.
     const hosts = join(fixture.env.XDG_STATE_HOME, 'ringi', 'hosts', 'claude');
     const [session] = await readdir(hosts);
-    for (const name of await readdir(join(hosts, session))) {
+    const names = await readdir(join(hosts, session));
+    assert.deepEqual(names.filter((name) => !name.endsWith('.json')), ['time-limit.mark']);
+    assert.equal(await readFile(join(hosts, session, 'time-limit.mark'), 'utf8'), '');
+    for (const name of names.filter((entry) => entry.endsWith('.json'))) {
       const { startedAt, agent, ...marker } = JSON.parse(await readFile(join(hosts, session, name), 'utf8'));
       assert.deepEqual(marker, { schemaVersion: 1, phase: 'closed', start: {} });
     }
@@ -566,6 +584,43 @@ test('ringi hook claude: a check ends before the time limit of the host for a su
     const first = await handle(await events.start('e1', 'Write it.'));
     assert.match(first.systemMessage, /^Ringi: Claude Code ends a subagent after 10 minutes .* 9\.5 minutes instead of 28 minutes.*CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS to "1860000"/);
     assert.deepEqual(await handle(await events.start('e2', 'Write it.')), {});
+
+    // Several that start at once, each in its own process: one message, and
+    // every start is recorded.
+    const directoryOf = (session) =>
+      join(fixture.env.XDG_STATE_HOME, 'ringi', 'hosts', 'claude', createHash('sha256').update(session).digest('hex').slice(0, 32));
+    const starts = [];
+    for (const agent of ['p1', 'p2', 'p3', 'p4', 'p5'])
+      starts.push({ ...(await events.start(agent, 'Write it.')), session_id: 'parallel' });
+    const answers = await Promise.all(starts.map((event) => fixture.hookAsync(event)));
+    assert.equal(answers.filter(({ systemMessage }) => systemMessage?.includes(VARIABLE)).length, 1);
+    assert.equal(answers.filter((answer) => Object.keys(answer).length === 0).length, 4);
+    const names = await readdir(directoryOf('parallel'));
+    assert.equal(names.filter((name) => name.endsWith('.json')).length, 5);
+    assert.equal((await stat(join(directoryOf('parallel'), 'time-limit.mark'))).mode & 0o777, 0o600);
+
+    // A mark that cannot be written: the message is given, the start recorded.
+    const original = fsPromises.writeFile;
+    let refused = 0;
+    fsPromises.writeFile = async (path, ...rest) => {
+      if (!String(path).endsWith('.mark')) return original(path, ...rest);
+      refused += 1;
+      throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+    };
+    syncBuiltinESMExports();
+    try {
+      const unmarked = await handle({ ...(await events.start('f1', 'Write it.')), session_id: 'full' });
+      assert.match(unmarked.systemMessage, /^Ringi: Claude Code ends a subagent/);
+    } finally {
+      fsPromises.writeFile = original;
+      syncBuiltinESMExports();
+    }
+    assert.equal(refused, 1);
+    const [recorded, ...others] = await readdir(directoryOf('full'));
+    assert.deepEqual(others, []);
+    const { phase, start } = JSON.parse(await readFile(join(directoryOf('full'), recorded), 'utf8'));
+    assert.equal(phase, 'running');
+    assert.equal(start.error, undefined);
 
     // The check stops by itself before a low limit.
     await write('e1\n');

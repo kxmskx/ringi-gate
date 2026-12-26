@@ -16,6 +16,8 @@ is published by hand, without provenance; later versions are published by
 - Fixed: when the middle of a long gate output was left out, a part of a private
   key could stay before the marker, in the log, the report and the message for
   the agent.
+- Fixed: when several subagents of Claude Code started at the same time, each gave
+  the message that the host's time limit is too short. Now a session gives it once.
 
 ## 2.6.0 — 2026-12-24
 

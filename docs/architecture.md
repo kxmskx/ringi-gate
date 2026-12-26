@@ -976,8 +976,17 @@ gate itself is changed to start with `...`, so it cannot pass for this marker.
 [Redaction](#redaction) comes before anything is cut. For an output over 128 KiB,
 where Ringi no longer has the middle, the text next to the cut is left out too,
 at the end up to the next line break: it could be half of a secret, or one whose
-name is in the missing part. Of an output of that size in a single line only the
-beginning is therefore kept, and of one without any whitespace nothing.
+name is in the missing part. The beginning also ends before long base64 text that
+stands at its end, however many lines that is: it could be a private key whose
+last line is in the missing part, and other base64, such as a hash, looks the
+same. The marker counts these bytes too. Of an output of that size in a single
+line only the beginning is therefore kept, and of one without any whitespace
+nothing.
+
+With `--verbose` a line appears on the screen when no secret can go on behind it.
+A line that ends with the name of a secret waits for the next one, and long
+base64 text, or a path that looks like it, for some 200 further characters: the
+end of a private key can still come.
 
 ### Redaction
 

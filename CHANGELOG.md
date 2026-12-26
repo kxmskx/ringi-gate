@@ -10,6 +10,12 @@ is published by hand, without provenance; later versions are published by
 - Fixed: with `--verbose`, a part of a gate's output over 128 KiB was shown twice,
   and the marker `…[log truncated: … bytes left out]…` counted lines that were on
   the screen. Now the marker stands only where a part is missing.
+- Fixed: with `--verbose`, a secret that a gate printed over more than one line
+  could be on the screen unredacted. Now a line waits while a secret can go on
+  behind it. The log and the report did not have this error.
+- Fixed: when the middle of a long gate output was left out, a part of a private
+  key could stay before the marker, in the log, the report and the message for
+  the agent.
 
 ## 2.6.0 — 2026-12-24
 

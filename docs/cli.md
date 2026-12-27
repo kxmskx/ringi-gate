@@ -16,10 +16,31 @@ seven commands:
   aggregates the required check and reviews a pull request with a model
   (see [ringi ci](#ringi-ci)).
 
-From version 0.1.0 the npm package `ringi-gate` installs the command
-(see [Installation from npm](../README.md#installation-from-npm)). The
-alternative is to run the entry point with Node.js from a checkout of
-ringi-gate, for example:
+## Installation
+
+The npm package `ringi-gate` installs the command `ringi`. It has no
+dependencies.
+
+```sh
+npm install --global ringi-gate     # recommended: outside the target repository
+npx ringi-gate --version            # or from the npm cache, also outside it
+npm install --save-dev ringi-gate   # possible; in a pnpm project: pnpm add --save-dev ringi-gate
+```
+
+Through `npx`, name the package (`npx ringi-gate doctor`): `npx ringi` outside a
+project that has `ringi-gate` installed looks for a different package named
+`ringi`.
+
+A dev dependency puts the runner's modules in `node_modules` of the target
+repository, where the writer can write. A run stops with `RUNNER_MODIFIED` when
+one of them changes during the run (see [`ringi run`](#ringi-run)), but it does
+not see a change made before the run, for example one that a writer left behind
+in an earlier run. `ringi doctor` shows `runner-location` as `warn` whenever the
+runner is inside the repository. Install a dev dependency with the package manager
+of the target repository.
+
+The alternative is to run the entry point with Node.js from a checkout of
+ringi-gate, from the root of the target repository:
 
 ```sh
 node /path/to/ringi-gate/bin/ringi.mjs doctor
@@ -40,6 +61,23 @@ the next run.
 `GIT_DIR` or `GIT_WORK_TREE` is set, every command refuses to run
 (`INVALID_CONFIGURATION`); unset them first.
 
+## What a repository needs
+
+- `package.json` with `packageManager` pinned to an exact pnpm version, that
+  pnpm version in the local Corepack cache, and dependencies installed with
+  pnpm; or an [npm project](profile.md#npm-projects) with `package-lock.json`
+  and dependencies installed with `npm ci`;
+- `AGENTS.md` and `CLAUDE.md` at the root;
+- `ringi.config.mjs` at the root (the profile; `ringi init` writes a first
+  one), committed together with the modules it imports;
+- a working branch (not `main` or `master`) with nothing staged;
+- on `PATH`: Node.js 24 or newer, `git` ([2.45 or newer](#git-version)), `pnpm`
+  and `corepack` (in an npm project only `npm`), the implementer's CLI (not for
+  `--review-only`), and the reviewer's CLI when the task requires independent
+  review. With the default profile setting these are `codex` and `claude`.
+
+[`ringi doctor`](#ringi-doctor) checks most of this.
+
 ## Git version
 
 Use Git 2.45 or newer. The committed-profile check of `ringi run` and
@@ -51,7 +89,9 @@ not check the Git version.
 The earlier entry point, `node scripts/agent-review-loop.mjs`, still works
 unchanged: it runs on the repository that contains its `scripts/` directory
 with the profile `scripts/agent-review-profile.mjs` (see
-[profile.md](profile.md#where-it-lives)).
+[profile.md](profile.md#where-it-lives)). Its usage message shows
+`pnpm agents:run -- path/to/task.md`, a script that this repository does not
+define; run the file with `node` instead.
 
 ## Global options and exit codes
 

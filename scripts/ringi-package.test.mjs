@@ -664,6 +664,8 @@ async function createStubBin(directory, versions = {}) {
   const programs = {
     git: script(`exec ${JSON.stringify(realGit)} "$@"`),
     node: script(`exec ${JSON.stringify(process.execPath)} "$@"`),
+    // The real one of Corepack, which doctor and run start.
+    pnpm: script(`exec ${JSON.stringify(which('pnpm'))} "$@"`),
   };
   for (const [name, version] of Object.entries(versions))
     programs[name] = script(
@@ -818,8 +820,7 @@ test('package installation: the packed tarball installs offline and ringi runs f
     git(project, ['add', 'ringi.config.mjs', EXAMPLE_TASK_PATH]);
     git(project, ['commit', '--quiet', '-m', 'Add ringi profile']);
 
-    // Doctor: without the agent CLIs only their checks are not ok (the
-    // reviewer check is not run when the implementer check fails).
+    // Doctor: without the agent CLIs only their checks are not ok.
     const doctor = (path) => {
       const child = ringi(['doctor', '--json'], path);
       return { child, result: JSON.parse(child.stdout) };
@@ -842,10 +843,11 @@ test('package installation: the packed tarball installs offline and ringi runs f
       'claude-md': 'ok',
       'profile-committed': 'ok',
       profile: 'ok',
+      dependencies: 'ok',
       providers: 'ok',
       'repository-layout': 'ok',
       'implementer-cli': 'fail',
-      'reviewer-cli': 'warn',
+      'reviewer-cli': 'fail',
     });
     assert.match(
       withoutAgents.result.checks.find(({ id }) => id === 'implementer-cli').hint,

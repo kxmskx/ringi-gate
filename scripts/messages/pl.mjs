@@ -214,8 +214,9 @@ export default Object.freeze({
     'pnpm-lock.yaml i zainstalowany node_modules/.pnpm/lock.yaml nie są bajtowo identyczne.',
   'deps.manifestsUnverifiable': 'Nie można zweryfikować spójności manifestów z {lockfile}',
   'deps.manifestsMismatch': 'Manifesty package.json nie są spójne z {lockfile} ({detail}).',
-  'deps.npmLockMissing':
-    'Brakuje package-lock.json albo Git go ignoruje.',
+  'deps.lockMissing': 'Brakuje {lockfile}.',
+  'deps.lockIgnored':
+    'Plik {lockfile} istnieje, ale Git go ignoruje, więc Ringi nie może porównać z nim zależności. Wykonaj git add -f :/{lockfile} i zacommituj plik; od tej chwili projekt go śledzi.',
   'deps.npmLockInvalid':
     'package-lock.json nie jest poprawnym lockfile w wersji 2 lub 3.',
   'deps.npmLockMismatch':
@@ -231,6 +232,8 @@ export default Object.freeze({
 
   'npm.lockfiles':
     'package.json nie ma pola packageManager, a obok package-lock.json jest {name}. Usuń nieużywany lockfile albo ustaw packageManager.',
+  'npm.orPnpm':
+    'package.json nie ma pola packageManager i nie ma pliku lockfile, więc nie wiadomo, czy projekt używa npm, czy pnpm. Przy npm wykonaj {npm} w katalogu głównym repozytorium. Przy pnpm przypnij w packageManager dokładną wersję, {minimum} albo nowszą.',
   'npm.hashSuffix':
     'Ringi nie sprawdza sumy npm, bo npm pochodzi z PATH. Zostaw w packageManager samą wersję: npm@<dokładna-wersja>.',
   'npm.pinExact':
@@ -259,6 +262,8 @@ export default Object.freeze({
   'pnpm.pinFormat': 'Pole packageManager musi mieć format pnpm@<dokładna-wersja>.',
   'pnpm.onlyPnpm': 'Workflow obsługuje jako packageManager wyłącznie pnpm i npm.',
   'pnpm.pinSemver': 'Pole packageManager musi przypinać dokładną wersję semver pnpm.',
+  'pnpm.unsupportedVersion':
+    'packageManager przypina pnpm {version}; najniższa wersja obsługiwana przez Ringi to {minimum}. Przy starszym pnpm Ringi nie ma pewności, że każda kontrola uruchamia swój skrypt i że zależności są zgodne z lockfile. Przypnij pnpm {minimum} albo nowszy i zainstaluj zależności ponownie.',
   'pnpm.integritySuffix':
     'Sufiks integralności packageManager musi mieć format obsługiwany przez Corepack: sha<algorytm>.<pełny-hash-hex>.',
   'pnpm.packageJsonRegular': 'package.json musi być zwykłym plikiem z przypiętą wersją pnpm.',

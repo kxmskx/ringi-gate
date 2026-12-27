@@ -29,13 +29,13 @@ are stand-in scripts, so no model ran and the cost and tokens are made up.
 You need:
 
 - macOS or Linux, Node.js 24 or newer and Git 2.45 or newer;
-- a project that uses npm (with `package-lock.json`) or pnpm (with an exact version in
-  `packageManager`, also in the local Corepack cache), with installed dependencies;
+- a project that uses npm (with `package-lock.json`) or pnpm 11.3.0 or newer (with an
+  exact version in `packageManager`, also in the local Corepack cache), with installed
+  dependencies;
 - `AGENTS.md` and `CLAUDE.md`, committed, in the root of the repository;
 - the CLIs of the two agents, signed in. By default the Codex CLI (`codex`) writes and
   the Claude Code CLI (`claude`) reviews. The hooks and `--review-only` need only the
-  reviewer (`ringi doctor` still reports a missing writer as `fail`, and then does
-  not check the reviewer).
+  reviewer (`ringi doctor` still reports a missing writer as `fail`).
 
 Details are in [What a repository needs](docs/cli.md#what-a-repository-needs). Run this
 in the root of your repository, on a branch other than `main` or `master`:

@@ -210,8 +210,9 @@ export default Object.freeze({
     'pnpm-lock.yaml and the installed node_modules/.pnpm/lock.yaml are not byte-identical.',
   'deps.manifestsUnverifiable': 'Cannot verify that the manifests match {lockfile}',
   'deps.manifestsMismatch': 'The package.json manifests do not match {lockfile} ({detail}).',
-  'deps.npmLockMissing':
-    'package-lock.json is missing or is ignored by Git.',
+  'deps.lockMissing': '{lockfile} is missing.',
+  'deps.lockIgnored':
+    '{lockfile} is there, but Git ignores it, so Ringi cannot compare the dependencies with it. Run git add -f :/{lockfile} and commit the file; from then on the project tracks it.',
   'deps.npmLockInvalid':
     'package-lock.json is not a valid lockfile of version 2 or 3.',
   'deps.npmLockMismatch':
@@ -227,6 +228,8 @@ export default Object.freeze({
 
   'npm.lockfiles':
     'package.json has no packageManager field, and next to package-lock.json there is {name}. Remove the lockfile that is not used, or set packageManager.',
+  'npm.orPnpm':
+    'package.json has no packageManager field and there is no lockfile, so it is unclear whether the project uses npm or pnpm. With npm, run {npm} in the root of the repository. With pnpm, pin an exact version, {minimum} or newer, in packageManager.',
   'npm.hashSuffix':
     'Ringi does not check the hash of npm, which comes from PATH. Keep only the version in packageManager: npm@<exact-version>.',
   'npm.pinExact':
@@ -255,6 +258,8 @@ export default Object.freeze({
   'pnpm.pinFormat': 'The packageManager field must have the form pnpm@<exact-version>.',
   'pnpm.onlyPnpm': 'The workflow supports only pnpm and npm as packageManager.',
   'pnpm.pinSemver': 'The packageManager field must pin an exact semver pnpm version.',
+  'pnpm.unsupportedVersion':
+    'packageManager pins pnpm {version}; the lowest version that Ringi supports is {minimum}. With an older pnpm Ringi cannot make sure that every check runs its script and that the dependencies match the lockfile. Pin pnpm {minimum} or newer and install the dependencies again.',
   'pnpm.integritySuffix':
     'The packageManager integrity suffix must have a form Corepack supports: sha<algorithm>.<full-hex-hash>.',
   'pnpm.packageJsonRegular': 'package.json must be a regular file with a pinned pnpm version.',

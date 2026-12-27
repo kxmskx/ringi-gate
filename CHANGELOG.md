@@ -5,6 +5,36 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## Unreleased
+
+- **The lowest supported pnpm is 11.3.0, and Ringi now says so.** Before, a run in a
+  project with an older pnpm always stopped with `DEPENDENCY_MANIFEST_MISMATCH` and
+  advice that did not help, while `ringi doctor` found nothing wrong. Now both name
+  the lowest version. Such a run, also one that a hook starts, now stops with
+  `INVALID_PACKAGE_MANAGER` instead of `DEPENDENCY_MANIFEST_MISMATCH`. pnpm 10 is not
+  supported, because its settings can make a check pass without its script, and
+  Ringi cannot close all of these ways
+  ([docs/profile.md](docs/profile.md#pnpm-settings)).
+  `ringi sabotage` still accepts an older pnpm, but its result is then less reliable
+  ([docs/sabotage.md](docs/sabotage.md#what-it-needs)); `ringi ci review` starts no
+  pnpm and accepts it too.
+- `ringi doctor` has a new check, `dependencies`: the same check of the package
+  manager, the gates and the installed dependencies as at the start of `ringi run`,
+  with the same code and advice. For it `doctor` starts the pinned pnpm, or npm,
+  offline; it still changes nothing in the repository. pnpm runs the pnpmfile of the
+  project, so `doctor` now runs it too, also one that is not committed.
+- Fixed: `ringi doctor` did not check the reviewer's CLI when the writer's CLI was
+  missing.
+- Fixed: for a missing `package-lock.json` or `pnpm-lock.yaml`, or one that Git
+  ignores, Ringi advised an install that does not help. Now a missing and an ignored
+  file have their own messages, with the commands that help.
+- Fixed: a project whose `package.json` has no `packageManager`, and that has no
+  lockfile and no `pnpm-workspace.yaml`, counted as a pnpm project, so `ringi init`
+  wrote pnpm gates into the profile of an npm project. Now `init` writes nothing, and
+  `init`, `doctor` and `run` say what to do with npm and with pnpm. The code of `run`
+  is `INVALID_PACKAGE_MANAGER`; without installed dependencies it was
+  `DEPENDENCIES_NOT_INSTALLED`.
+
 ## 2.6.1 — 2026-12-26
 
 A run that was stopped under 2.6.0 cannot be continued with `--resume` in 2.6.1, as

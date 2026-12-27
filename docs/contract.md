@@ -397,7 +397,7 @@ major change. Messages (`error`) are outside the contract.
 | `INVALID_IMPLEMENTER_EFFORT` | no | The implementer effort is not allowed. |
 | `INVALID_IMPLEMENTER_ENVIRONMENT` | no | The implementer's isolated environment cannot be prepared. |
 | `INVALID_IMPLEMENTER_MODEL` | no | The implementer model is not valid. |
-| `INVALID_PACKAGE_MANAGER` | no | `packageManager` is not an exact pnpm or npm version, or without the field it is unclear which package manager the project uses. |
+| `INVALID_PACKAGE_MANAGER` | no | `packageManager` is not an exact pnpm or npm version or names a pnpm below 11.3.0, or without the field it is unclear which package manager the project uses. |
 | `INVALID_PROCESS_ARGS` | no | A process would get arguments that are not plain strings. |
 | `INVALID_REVIEW_PROFILE` | no | The review profile is not one of the profile's. |
 | `INVALID_TASK` | no | The task file is not valid. |

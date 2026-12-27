@@ -181,8 +181,8 @@ so installing the tarball fetches nothing.
   `--version`, `init --dry-run`, `init`, a commit of the profile and task,
   `doctor --json` (`runner-location` is `warn` in both variants, because the
   runner lives in `node_modules` of the repository; without agent CLIs on
-  `PATH` every other check is `ok` except `implementer-cli`, `fail`, and
-  `reviewer-cli`, `warn` because it is not checked; with stand-in CLIs every
+  `PATH` every other check is `ok` except `implementer-cli` and
+  `reviewer-cli`, `fail`; with stand-in CLIs every
   other check is `ok`) and `run --dry-run` (`DRY_RUN_OK`, nothing changed in
   the repository). Finally a real run with a stand-in writer that changes
   `scripts/agent-review-loop-lib.mjs` in `node_modules` and then fails: the

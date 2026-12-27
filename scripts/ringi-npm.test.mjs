@@ -191,6 +191,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     });
   return {
     project,
+    git,
     commit,
     ringi,
     writerLog: async () => JSON.parse(await readFile(log, 'utf8')),
@@ -477,7 +478,13 @@ test('npm: the installed dependencies, the lockfile and the manifests must agree
         parts.lock.packages['node_modules/gone'] = { resolved: 'packages/gone', link: true };
       },
     ],
-    ['no lockfile', 'DEPENDENCY_STATE_STALE', (parts) => (parts.lock = null)],
+    ['no lockfile', 'DEPENDENCY_STATE_STALE', (parts) => (parts.lock = null), /lock\.json is missing\. .*: npm install --package-lock\./],
+    [
+      'no lockfile, nothing installed',
+      'DEPENDENCIES_NOT_INSTALLED',
+      (parts) => (parts.lock = parts.installed = null),
+      /lock\.json is missing\. .*: npm install --package-lock\./,
+    ],
     [
       'project without dependencies',
       'DRY_RUN_OK',
@@ -491,6 +498,26 @@ test('npm: the installed dependencies, the lockfile and the manifests must agree
       },
     ],
   ]));
+
+test('npm: doctor and run name a package-lock.json that Git ignores, and what they advise is enough', async (t) => {
+  const { git, ringi, report } = await createProject(t, (parts) => {
+    parts.files['.gitignore'] += 'package-lock.json\n';
+  });
+  const doctor = async () =>
+    JSON.parse((await ringi('doctor', '--json')).stdout).checks.find(({ id }) => id === 'dependencies');
+  const entry = await doctor();
+  assert.equal(entry.status, 'fail');
+  assert.equal(entry.code, 'DEPENDENCY_STATE_STALE');
+  assert.match(entry.message, /Git ignores it.* git add -f :\/package-lock\.json and commit/);
+  const refused = await report('--dry-run');
+  assert.equal(refused.code, entry.code);
+  assert.equal(refused.error, entry.message);
+  // From a directory below the root too.
+  git('-C', 'tasks', 'add', '-f', ':/package-lock.json');
+  git('commit', '--quiet', '-m', 'test: lockfile');
+  assert.equal((await doctor()).status, 'ok');
+  assert.equal((await report('--dry-run')).status, 'DRY_RUN_OK');
+});
 
 test('npm: packageManager decides the package manager, then a lone package-lock.json; anything unclear stops', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'ringi-npm-manager-'));
@@ -524,6 +551,39 @@ test('npm: packageManager decides the package manager, then a lone package-lock.
     ['no packageManager field', 'DRY_RUN_OK', (parts) => delete parts.manifest.packageManager],
     ['other npm version', 'NPM_VERSION_MISMATCH', (parts) => (parts.manifest.packageManager = 'npm@1.2.3')],
   ]);
+});
+
+test('npm: without packageManager, lockfile and pnpm-workspace.yaml init, doctor and run do not guess and say what to do', async (t) => {
+  const bare = (change = () => {}) =>
+    createProject(t, (parts) => {
+      delete parts.manifest.packageManager;
+      parts.lock = parts.installed = null;
+      change(parts);
+    });
+  const advice = /npm install --package-lock in the root of the repository\..* 11\.3\.0 or newer, in packageManager\./;
+  const { ringi, report } = await bare();
+  const entry = JSON.parse((await ringi('doctor', '--json')).stdout).checks.find(
+    ({ id }) => id === 'package-manager',
+  );
+  assert.equal(entry.code, 'INVALID_PACKAGE_MANAGER');
+  assert.match(entry.message, advice);
+  assert.doesNotMatch(entry.hint, /pnpm/);
+  const refused = await report('--dry-run');
+  assert.equal(refused.code, entry.code);
+  assert.equal(refused.error, entry.message);
+
+  const fresh = await bare((parts) => (parts.files['ringi.config.mjs'] = null));
+  const init = await fresh.ringi('init');
+  assert.equal(init.status, 1);
+  assert.match(init.stderr, advice);
+  await assert.rejects(readFile(join(fresh.project, 'ringi.config.mjs')), { code: 'ENOENT' });
+
+  // A trace of pnpm or of another package manager: as before.
+  for (const name of ['pnpm-lock.yaml', 'pnpm-workspace.yaml', 'npm-shrinkwrap.json', 'yarn.lock']) {
+    await writeFile(join(fresh.project, name), '');
+    assert.equal(await internal.readNpmProject(fresh.project), undefined, name);
+    await rm(join(fresh.project, name));
+  }
 });
 
 test('npm: the profile takes only npm test and npm run <script> [--workspace <package>]', async (t) => {

@@ -488,6 +488,11 @@ const PNPM_ENVIRONMENT = Object.freeze({
 // the script, dir runs the one of another package, resumeFrom leaves out
 // packages, recursive can run nothing for a gate without --filter.
 const PNPM_REFUSED_SETTINGS = ['ifPresent', 'dir', 'resumeFrom', 'recursive'];
+// The oldest pnpm that Ringi starts gates with. pnpm 10 also takes these
+// settings from every .npmrc, also below the root, reads none of the variables
+// above and lets pnpm-workspace.yaml win over the ones it reads. 11.3.0 is the
+// first version with --trust-lockfile (verifyInstalledDependencyState).
+const MINIMUM_PNPM_VERSION = '11.3.0';
 const NPM_LS_ARGS = Object.freeze([
   'ls',
   '--all',
@@ -518,6 +523,9 @@ const NPM_DEPENDENCY_FIELDS = [
 ];
 const PNPM_INSTALL_COMMAND = 'pnpm install --frozen-lockfile';
 const NPM_INSTALL_COMMAND = 'npm ci';
+// What writes a missing lockfile, also when the project's settings turn it off.
+const PNPM_LOCK_COMMAND = 'pnpm install --lockfile';
+const NPM_LOCK_COMMAND = 'npm install --package-lock';
 const MANIFEST_NAMES = ['package.json', 'package.yaml', 'package.json5'];
 const DEPENDENCY_INPUT_NAMES = new Set([
   ...MANIFEST_NAMES,
@@ -4503,13 +4511,38 @@ async function createIsolatedCheckEnvironment({
   return env;
 }
 
+const lockfileName = (npm) => (npm ? 'package-lock.json' : 'pnpm-lock.yaml');
+
+const lockfileExists = (repositoryRoot, npm) =>
+  lstat(join(repositoryRoot, lockfileName(npm))).then(
+    (metadata) => metadata.isFile(),
+    () => false,
+  );
+
+const missingLockfileMessage = (npm) =>
+  dependencyStateRepairMessage(
+    msg('deps.lockMissing', { lockfile: lockfileName(npm) }),
+    npm ? NPM_LOCK_COMMAND : PNPM_LOCK_COMMAND,
+  );
+
+// For a lockfile that is not among the inputs. Git does not list a file that
+// it ignores.
+async function unlistedLockfileError(repositoryRoot, npm) {
+  return new AgentWorkflowError(
+    (await lockfileExists(repositoryRoot, npm))
+      ? msg('deps.lockIgnored', { lockfile: lockfileName(npm) })
+      : missingLockfileMessage(npm),
+    { code: 'DEPENDENCY_STATE_STALE', stage: 'preflight' },
+  );
+}
+
 async function readDependencyMetadataEntry({
   repositoryRoot,
   path,
   required,
   stage,
   missingCode,
-  install = PNPM_INSTALL_COMMAND,
+  npm = false,
 }) {
   const parts = path.split('/');
   let current = repositoryRoot;
@@ -4521,8 +4554,13 @@ async function readDependencyMetadataEntry({
     } catch (error) {
       if (error?.code === 'ENOENT') {
         if (!required) return { path, exists: false };
+        // Without a lockfile, the install command that needs one fails.
         throw new AgentWorkflowError(
-          msg('deps.metadataMissing', { install }),
+          (await lockfileExists(repositoryRoot, npm))
+            ? msg('deps.metadataMissing', {
+                install: npm ? NPM_INSTALL_COMMAND : PNPM_INSTALL_COMMAND,
+              })
+            : missingLockfileMessage(npm),
           { code: missingCode, stage },
         );
       }
@@ -4602,7 +4640,7 @@ async function createDependencyMetadataFingerprint({
         required: !(await npmMayInstallNothing(repositoryRoot)),
         stage,
         missingCode,
-        install: NPM_INSTALL_COMMAND,
+        npm,
       }),
     );
   }
@@ -5012,7 +5050,7 @@ async function verifyInstalledNpmState({
   );
   const lockEntry = inputs.get('package-lock.json');
   if (lockEntry?.type !== 'file')
-    throw stop('DEPENDENCY_STATE_STALE', msg('deps.npmLockMissing'));
+    throw await unlistedLockfileError(repositoryRoot, true);
   const lock = parseJsonObject(lockEntry.content);
   if (![2, 3].includes(lock?.lockfileVersion) || !isPlainObject(lock.packages))
     throw new AgentWorkflowError(msg('deps.npmLockInvalid'), {
@@ -5162,8 +5200,9 @@ async function verifyInstalledDependencyState({
   const installedLock = dependencyMetadata.entries.find(
     (entry) => entry.path === 'node_modules/.pnpm/lock.yaml',
   );
+  if (repositoryLock?.type !== 'file')
+    throw await unlistedLockfileError(repositoryRoot, false);
   if (
-    repositoryLock?.type !== 'file' ||
     !installedLock?.exists ||
     repositoryLock.size !== installedLock.size ||
     repositoryLock.hash !== installedLock.sha256
@@ -5233,7 +5272,8 @@ async function verifyInstalledDependencyState({
 
 // The npm version a project asks for ({ specification, version }, both null
 // without a packageManager field), or undefined for a project that is not an
-// npm project: that one takes the pnpm path with its own checks.
+// npm project: that one takes the pnpm path with its own checks. Without the
+// field and without any trace of a package manager nothing is guessed.
 async function readNpmProject(repositoryRoot) {
   const stop = (message) =>
     new AgentWorkflowError(message, {
@@ -5253,11 +5293,19 @@ async function readNpmProject(repositoryRoot) {
   const { packageManager: specification = null } = packageJson;
   let version = null;
   if (!Object.hasOwn(packageJson, 'packageManager')) {
-    if (
-      !(await present('package-lock.json')) ||
-      (await present('pnpm-lock.yaml'))
-    )
-      return undefined;
+    if (!(await present('package-lock.json'))) {
+      for (const name of [
+        'pnpm-lock.yaml',
+        'pnpm-workspace.yaml',
+        'npm-shrinkwrap.json',
+        ...OTHER_LOCKFILES,
+      ])
+        if (await present(name)) return undefined;
+      throw stop(
+        msg('npm.orPnpm', { npm: NPM_LOCK_COMMAND, minimum: MINIMUM_PNPM_VERSION }),
+      );
+    }
+    if (await present('pnpm-lock.yaml')) return undefined;
     for (const name of OTHER_LOCKFILES)
       if (await present(name)) throw stop(msg('npm.lockfiles', { name }));
   } else {
@@ -5530,10 +5578,10 @@ async function assertPnpmGates({ runner, repositoryRoot, environment, profile })
     .filter((path) => typeof path === 'string' && path !== '');
 }
 
-// The preflight of an npm project outside a run (doctor): the npm of PATH,
-// the settings and, with a profile, its gates, in a temporary environment
-// that is removed. npm would write its logs to the home directory otherwise.
-async function checkNpmProject({ runner, repositoryRoot, source, profile }) {
+// The npm of PATH and the settings of an npm project outside a run (doctor),
+// in a temporary environment that is removed. npm would write its logs to the
+// home directory otherwise.
+async function checkNpmProject({ runner, repositoryRoot, source }) {
   const tempRoot = await mkdtemp(join(tmpdir(), 'ringi-npm-'));
   try {
     const { npm } = await createCheckEnvironment({
@@ -5541,9 +5589,49 @@ async function checkNpmProject({ runner, repositoryRoot, source, profile }) {
       repositoryRoot,
       tempRoot,
       source,
-      profile,
     });
     return npm;
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+}
+
+// What the preflight of a run checks of the package manager, the gates and the
+// installed dependencies, outside a run (doctor), with the same functions and
+// in a temporary directory that is removed.
+async function checkProjectDependencies({
+  runner,
+  repositoryRoot,
+  source,
+  profile,
+}) {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'ringi-dependencies-'));
+  try {
+    const npm = Boolean(await readNpmProject(repositoryRoot));
+    const dependencyMetadata = await createDependencyMetadataFingerprint({
+      repositoryRoot,
+      npm,
+    });
+    const dependencyInputs = await createDependencyInputFingerprint({
+      runner,
+      repositoryRoot,
+      npm,
+    });
+    const { environment } = await createCheckEnvironment({
+      runner,
+      repositoryRoot,
+      tempRoot,
+      source,
+      profile,
+    });
+    await verifyInstalledDependencyState({
+      runner,
+      repositoryRoot,
+      dependencyMetadata,
+      dependencyInputs,
+      environment,
+      tempRoot,
+    });
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
@@ -5626,6 +5714,22 @@ async function readPinnedPnpmVersion(repositoryRoot) {
     });
   }
   return parsePinnedPnpmSpecification(packageJson.packageManager);
+}
+
+// version: an exact one without build metadata (parsePinnedPnpmSpecification).
+// A pre-release of the lowest version comes before it.
+function assertSupportedPnpmVersion(version) {
+  const [release] = version.split('-', 1);
+  const lowest = MINIMUM_PNPM_VERSION.split('.').map(Number);
+  const difference = release
+    .split('.')
+    .map((number, index) => Number(number) - lowest[index])
+    .find((value) => value !== 0);
+  if (difference > 0 || (difference === undefined && release === version)) return;
+  throw new AgentWorkflowError(
+    msg('pnpm.unsupportedVersion', { version, minimum: MINIMUM_PNPM_VERSION }),
+    { code: 'INVALID_PACKAGE_MANAGER', stage: 'preflight' },
+  );
 }
 
 function resolveCorepackHome(source = process.env) {
@@ -6026,6 +6130,7 @@ async function createCheckEnvironment({
   source = process.env,
   profile,
   gitGatesOnly = false,
+  anyPnpmVersion = false,
   maxEntries,
   maxBytes,
 }) {
@@ -6053,6 +6158,7 @@ async function createCheckEnvironment({
       dockerHost,
       pinned,
     });
+  if (!anyPnpmVersion) assertSupportedPnpmVersion(pinned.version);
   const sourceHome = resolveCorepackHome(source);
   const codexCorepackHome = join(tempRoot, 'codex-environment', 'corepack');
   const checkCorepackHome = join(tempRoot, 'check-environment', 'corepack');
@@ -15818,6 +15924,9 @@ export const internal = {
   allowedPnpmInvocations,
   assertCheckPrograms,
   checkNpmProject,
+  checkProjectDependencies,
+  assertSupportedPnpmVersion,
+  MINIMUM_PNPM_VERSION,
   parsePinnedPnpmSpecification,
   readRepositoryManifest,
   inspectRepositoryPath,

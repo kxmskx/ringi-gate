@@ -445,6 +445,8 @@ async function measure({ runner, git, last, root, plan }) {
         tempRoot,
         source: { ...process.env, PATH: path, TMPDIR: tempRoot },
         profile,
+        // Only a run and doctor refuse an old pnpm (docs/sabotage.md).
+        anyPnpmVersion: true,
       });
       const outcome = await plantBugs({
         gate: createGate({

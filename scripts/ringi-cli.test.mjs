@@ -5,8 +5,9 @@
 // in the run test only.
 import './fixtures/test-setup.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import {
   chmod,
   copyFile,
@@ -23,6 +24,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   internal,
@@ -100,8 +102,10 @@ async function createProject({ branch = 'feat/ringi-test', files = {} } = {}) {
   return directory;
 }
 
-// Stand-in programs: git (the real one), and agent CLIs that only answer
-// --version.
+// Stand-in programs: git (the real one), a pnpm that finds nothing wrong, and
+// agent CLIs that only answer --version.
+const pnpmAnswer = ([command]) =>
+  command === '--version' ? PNPM_VERSION : command === 'config' ? '{}' : '';
 async function createStubBin(versions = {}) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'ringi-cli-bin-')));
   const script = (body) => `#!/bin/sh\n${body}\n`;
@@ -110,6 +114,13 @@ async function createStubBin(versions = {}) {
     script(`exec ${JSON.stringify(realGit)} "$@"`),
   );
   await chmod(join(directory, 'git'), 0o755);
+  await writeFile(
+    join(directory, 'pnpm'),
+    script(
+      `case "$1" in --version) echo ${pnpmAnswer(['--version'])};; config) echo '${pnpmAnswer(['config'])}';; esac`,
+    ),
+  );
+  await chmod(join(directory, 'pnpm'), 0o755);
   for (const [name, version] of Object.entries(versions)) {
     await writeFile(
       join(directory, name),
@@ -153,6 +164,11 @@ const healthyFiles = () => ({
     null,
     2,
   )}\n`,
+  'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
+  // What pnpm install leaves.
+  '.gitignore': 'node_modules/\n',
+  'node_modules/.modules.yaml': `packageManager: ${PACKAGE_MANAGER}\n`,
+  'node_modules/.pnpm/lock.yaml': 'lockfileVersion: 9.0\n',
   'AGENTS.md': '# Agents\n\nSynthetic rules.\n',
   'CLAUDE.md': '# Claude\n\nSynthetic rules.\n',
   'ringi.config.mjs': profileSource(inferGates({ scripts: { test: 'x' } })),
@@ -428,7 +444,7 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
   const corepack = await createCorepackHome();
   const emptyCorepack = await createCorepackHome({ version: null });
   const bin = await createStubBin({ codex: CODEX_VERSION, claude: CLAUDE_VERSION });
-  const binWithoutAgents = await createStubBin();
+  const binWithoutCodex = await createStubBin({ claude: CLAUDE_VERSION });
   const binWithoutClaude = await createStubBin({ codex: CODEX_VERSION });
   const env = (extra = {}) => ({
     PATH: `${bin}:/usr/bin:/bin`,
@@ -453,6 +469,7 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
     // Before the import of the profile (it was after it, as a warning).
     'profile-committed',
     'profile',
+    'dependencies',
     'providers',
     'repository-layout',
     'implementer-cli',
@@ -503,6 +520,12 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
       failed: ['corepack-cache'],
       code: 'PNPM_CACHE_MISSING',
     },
+    {
+      name: 'dependencies',
+      files: { 'node_modules/.pnpm/lock.yaml': 'lockfileVersion: 9.0\nstale: true\n' },
+      failed: ['dependencies'],
+      code: 'DEPENDENCY_STATE_STALE',
+    },
     { name: 'agents-md', remove: ['AGENTS.md'], failed: ['agents-md'] },
     { name: 'claude-md', remove: ['CLAUDE.md'], failed: ['claude-md'] },
     {
@@ -532,8 +555,9 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
       code: 'IMPLEMENTER_PREFLIGHT_FAILED',
     },
     {
+      // The reviewer is checked all the same.
       name: 'implementer-cli missing',
-      env: { PATH: `${binWithoutAgents}:/usr/bin:/bin` },
+      env: { PATH: `${binWithoutCodex}:/usr/bin:/bin` },
       failed: ['implementer-cli'],
       code: 'PROCESS_ERROR',
     },
@@ -559,7 +583,7 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
         assert.match(table.stdout, /^ok +implementer-cli +codex: codex-cli 0\.160\.0$/m);
         assert.match(table.stdout, /^ok +reviewer-cli +claude: 2\.1\.285 \(Claude Code\)$/m);
         assert.match(table.stdout, /^ok +runner-location +runner installed outside the repository$/m);
-        assert.match(table.stdout, /ringi doctor: 15 ok, 0 warn, 0 fail\n$/);
+        assert.match(table.stdout, /ringi doctor: 16 ok, 0 warn, 0 fail\n$/);
         assert.match(
           table.stdout,
           /^ok +profile-committed +ringi\.config\.mjs is committed and matches HEAD \(checked before the import\)$/m,
@@ -616,7 +640,7 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
         const table = ringi(project, ['doctor'], env(extra));
         assert.equal(table.status, 0, table.stderr);
         assert.match(table.stdout, /^warn +implementer-cli +codex: codex-cli 0\.165\.0 \(UNPROBED_VERSION: /m);
-        assert.match(table.stdout, /ringi doctor: 13 ok, 2 warn, 0 fail\n$/);
+        assert.match(table.stdout, /ringi doctor: 14 ok, 2 warn, 0 fail\n$/);
       } finally {
         await cleanup(project, unprobedBin);
       }
@@ -714,7 +738,7 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
             /^PROFILE_UNCOMMITTED: Not committed or different from HEAD \(untracked, changed in the working tree or in the index, flagged skip-worktree or assume-unchanged\): ringi\.config\.mjs\. .*ringi\.config\.mjs was not imported\.$/,
           );
           assert.match(entry.hint, /^Review the change \(git diff HEAD -- ringi\.config\.mjs\) and commit it/);
-          for (const id of ['profile', 'providers', 'repository-layout', 'implementer-cli', 'reviewer-cli'])
+          for (const id of ['profile', 'dependencies', 'providers', 'repository-layout', 'implementer-cli', 'reviewer-cli'])
             assert.equal(check(id).detail, 'not checked: profile-committed failed', id);
         };
         // Untracked.
@@ -834,7 +858,7 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
                 return { code: child.status, signal: null, stdout: child.stdout, stderr: child.stderr, timedOut: false };
               }
               const versions = { codex: CODEX_VERSION, claude: CLAUDE_VERSION };
-              return { code: 0, signal: null, stdout: `${versions[program]}\n`, stderr: '', timedOut: false };
+              return { code: 0, signal: null, stdout: `${versions[program] ?? pnpmAnswer(args)}\n`, stderr: '', timedOut: false };
             },
             isCancelled: () => false,
           },
@@ -851,7 +875,7 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
     });
     // Any claude version is accepted in both roles (one outside the role's
     // probedVersions, also an unreadable one, is a warning); a platform other
-    // than macOS or Linux fails implementer-cli (in process).
+    // than macOS or Linux fails both checks (in process).
     const claudeDoctor = async (check) => {
       const files = healthyFiles();
       files['ringi.config.mjs'] = claudeImplementer(files['ringi.config.mjs']);
@@ -872,7 +896,7 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
                 return { code: child.status, signal: null, stdout: child.stdout, stderr: child.stderr, timedOut: false };
               }
               const versions = { codex: CODEX_VERSION, claude };
-              return { code: 0, signal: null, stdout: `${versions[program]}\n`, stderr: '', timedOut: false };
+              return { code: 0, signal: null, stdout: `${versions[program] ?? pnpmAnswer(args)}\n`, stderr: '', timedOut: false };
             },
             isCancelled: () => false,
           },
@@ -914,20 +938,185 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
           assert.deepEqual(statuses(result), expected, version);
         }
       }));
-    await t.test('claude: an unsupported platform fails implementer-cli (in process)', () =>
+    await t.test('claude: an unsupported platform fails implementer-cli and reviewer-cli (in process)', () =>
       claudeDoctor(async (doctorRun) => {
         const refused = await doctorRun(CLAUDE_VERSION, 'freebsd');
         assert.equal(refused.status, 'fail');
         assert.deepEqual(
           refused.checks.filter(({ status }) => status === 'fail').map(({ id }) => id),
-          ['implementer-cli'],
+          ['implementer-cli', 'reviewer-cli'],
         );
         const check = refused.checks.find(({ id }) => id === 'implementer-cli');
         assert.equal(check.code, 'IMPLEMENTER_PREFLIGHT_FAILED');
         assert.match(check.hint, /^Use a claude version and platform the implementer accepts;/);
       }));
   } finally {
-    await cleanup(corepack, emptyCorepack, bin, binWithoutAgents, binWithoutClaude);
+    await cleanup(corepack, emptyCorepack, bin, binWithoutCodex, binWithoutClaude);
+  }
+});
+
+test('ringi doctor: a pnpm-lock.yaml that is missing or that Git ignores is named, with the command that helps', async () => {
+  const project = await createProject({ files: healthyFiles() });
+  const bin = await createStubBin({ codex: CODEX_VERSION, claude: CLAUDE_VERSION });
+  const corepack = await createCorepackHome();
+  const env = {
+    PATH: `${bin}:/usr/bin:/bin`,
+    HOME: process.env.HOME,
+    COREPACK_HOME: corepack,
+    NO_COLOR: '1',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  };
+  const dependencies = () =>
+    JSON.parse(ringi(project, ['doctor', '--json'], env).stdout).checks.find(
+      ({ id }) => id === 'dependencies',
+    );
+  const missing = /^pnpm-lock\.yaml is missing\. .*: pnpm install --lockfile\./;
+  try {
+    await writeFiles(project, { '.gitignore': 'node_modules/\npnpm-lock.yaml\n' });
+    git(project, ['rm', '--quiet', '--cached', 'pnpm-lock.yaml']);
+    git(project, ['commit', '--quiet', '-am', 'test: ignored lockfile']);
+    const ignored = dependencies();
+    assert.equal(ignored.code, 'DEPENDENCY_STATE_STALE');
+    assert.match(ignored.message, /^pnpm-lock\.yaml is there, but Git ignores it.* git add -f :\/pnpm-lock\.yaml /);
+    await rm(join(project, 'pnpm-lock.yaml'));
+    const gone = dependencies();
+    assert.equal(gone.code, 'DEPENDENCY_STATE_STALE');
+    assert.match(gone.message, missing);
+    await rm(join(project, 'node_modules'), { recursive: true });
+    const clone = dependencies();
+    assert.equal(clone.code, 'DEPENDENCIES_NOT_INSTALLED');
+    assert.match(clone.message, missing);
+  } finally {
+    await cleanup(project, bin, corepack);
+  }
+});
+
+test('ringi doctor: a signal while pnpm hangs ends pnpm and removes the temporary files, then ends doctor', async () => {
+  const project = await createProject({ files: healthyFiles() });
+  const bin = await createStubBin({ codex: CODEX_VERSION, claude: CLAUDE_VERSION });
+  const corepack = await createCorepackHome();
+  await writeFile(
+    join(bin, 'pnpm'),
+    `#!/bin/sh\nif [ "$1" = --version ]; then echo ${PNPM_VERSION}; exit; fi\ntrap '' INT TERM HUP\necho $$ > "$TMPDIR/../../../pid"\nwhile :; do sleep 1; done\n`,
+  );
+  try {
+    await Promise.all(
+      ['SIGINT', 'SIGTERM', 'SIGHUP'].map(async (signal) => {
+        const directory = await realpath(await mkdtemp(join(tmpdir(), 'ringi-cli-signal-')));
+        const child = spawn(process.execPath, [ringiBin, 'doctor'], {
+          cwd: project,
+          env: {
+            PATH: `${bin}:/usr/bin:/bin`,
+            HOME: process.env.HOME,
+            COREPACK_HOME: corepack,
+            TMPDIR: directory,
+            GIT_CONFIG_NOSYSTEM: '1',
+            GIT_CONFIG_GLOBAL: '/dev/null',
+          },
+          stdio: 'ignore',
+        });
+        const ended = once(child, 'exit');
+        let pid;
+        try {
+          while (!pid && child.exitCode === null) {
+            await delay(50);
+            pid = Number(await readFile(join(directory, 'pid'), 'utf8').catch(() => ''));
+          }
+          assert.ok(pid, 'pnpm did not start');
+          child.kill(signal);
+          assert.deepEqual(await ended, [null, signal]);
+          assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+          assert.deepEqual(
+            (await readdir(directory)).filter((name) => name.startsWith('ringi-')),
+            [],
+          );
+        } finally {
+          child.kill('SIGKILL');
+          if (pid)
+            try {
+              process.kill(-pid, 'SIGKILL');
+            } catch {
+              // It has ended.
+            }
+          await cleanup(directory);
+        }
+      }),
+    );
+  } finally {
+    await cleanup(project, bin, corepack);
+  }
+});
+
+test('a pnpm below 11.3.0 is refused by doctor and run with the same message, before pnpm starts; sabotage and checks of Git alone accept it', async () => {
+  const project = await createProject({
+    files: { ...healthyFiles(), [EXAMPLE_TASK_PATH]: EXAMPLE_TASK },
+  });
+  const tempRoot = await mkdtemp(join(tmpdir(), 'ringi-cli-pnpm-'));
+  const bin = await createStubBin({ codex: CODEX_VERSION, claude: CLAUDE_VERSION });
+  const corepack = await createCorepackHome();
+  const env = {
+    PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    HOME: process.env.HOME,
+    COREPACK_HOME: corepack,
+    NO_COLOR: '1',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  };
+  const started = join(tempRoot, 'started');
+  try {
+    // This pnpm would accept everything.
+    await writeFile(
+      join(bin, 'pnpm'),
+      `#!/bin/sh\necho >> ${JSON.stringify(started)}\ncase "$1" in --version) sed -n 's/.*"pnpm@\\(.*\\)".*/\\1/p' package.json;; config) echo '{}';; esac\n`,
+    );
+    for (const [version, supported] of [
+      ['9.15.9', false],
+      ['10.33.4', false],
+      ['11.2.9', false],
+      ['11.3.0-rc.1', false],
+      ['11.3.0', true],
+      ['11.4.0-rc.1', true],
+    ]) {
+      const manifest = healthyFiles()['package.json'].replace(PNPM_VERSION, version);
+      await writeFiles(project, { 'package.json': manifest });
+      git(project, ['commit', '--quiet', '-am', `test: pnpm ${version}`]);
+      await mkdir(join(corepack, 'v1', 'pnpm', version), { recursive: true });
+      await writeFile(join(corepack, 'v1', 'pnpm', version, '.corepack'), '{}');
+      const doctor = JSON.parse(ringi(project, ['doctor', '--json'], env).stdout);
+      const run = JSON.parse(
+        ringi(project, ['run', EXAMPLE_TASK_PATH, '--dry-run', '--json'], env).stdout,
+      );
+      if (supported) {
+        assert.equal(doctor.status, 'ok', JSON.stringify(doctor.checks));
+        assert.equal(run.status, 'DRY_RUN_OK', run.error);
+        continue;
+      }
+      const entry = doctor.checks.find(({ status }) => status === 'fail');
+      assert.equal(entry?.id, 'package-manager', version);
+      assert.equal(entry.code, 'INVALID_PACKAGE_MANAGER');
+      assert.match(entry.message, /the lowest version that Ringi supports is 11\.3\.0/);
+      assert.equal(run.code, entry.code);
+      assert.equal(run.error, entry.message);
+      await assert.rejects(lstat(started), /ENOENT/);
+      const { gitGatesOnly } = await internal.createCheckEnvironment({
+        repositoryRoot: project,
+        tempRoot,
+        gitGatesOnly: true,
+      });
+      assert.equal(gitGatesOnly, true);
+      if (version !== '10.33.4') continue;
+      // As in 2.6.1. This pnpm runs no script, so the bug survives.
+      const changed = join(project, 'flag.mjs');
+      await writeFile(changed, 'export const flag = true;\n');
+      const sabotage = ringi(project, ['sabotage', EXAMPLE_TASK_PATH, '--json'], env);
+      assert.equal(sabotage.status, 0, sabotage.stderr);
+      assert.deepEqual(JSON.parse(sabotage.stdout).mutations.map(({ result }) => result), ['survived']);
+      await rm(changed);
+      await rm(started);
+    }
+  } finally {
+    await cleanup(project, tempRoot, bin, corepack);
   }
 });
 

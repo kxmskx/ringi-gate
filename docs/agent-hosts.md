@@ -63,7 +63,7 @@ not on `PATH`), the host may show nothing.
 
 The requirements of a run apply: a working branch other than `main` or
 `master`, nothing staged, `AGENTS.md` and `CLAUDE.md`, installed dependencies
-(see [Running the runner on a project](../README.md#running-the-runner-on-a-project)).
+(see [What a repository needs](cli.md#what-a-repository-needs)).
 When one is missing, the verdict is `NO VERDICT`.
 
 ### What the hooks do
@@ -516,7 +516,7 @@ the subagent from the repository.
 
 The requirements of a run apply to the subagent's working tree as to any
 other; among them (the full list is in
-[Running the runner on a project](../README.md#running-the-runner-on-a-project)):
+[What a repository needs](cli.md#what-a-repository-needs)):
 a working branch other than `main` or `master`, the committed profile in
 its `HEAD`, `AGENTS.md` and `CLAUDE.md`, the reviewer's CLI on `PATH`, and
 dependencies installed with pnpm or npm. A new linked worktree has no installed

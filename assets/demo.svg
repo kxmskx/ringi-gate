@@ -1,63 +1,41 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 904" width="720" height="904" role="img" aria-label="Terminal: the Ringi Gate runner CLI with --dry-run prints a JSON plan with status DRY_RUN_OK" xml:space="preserve">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 530" width="720" height="530" role="img" aria-label="Terminal: ringi run ends with APPROVE in round 2 of 3, followed by the time, the cost and one observation of the reviewer" xml:space="preserve">
 <style>
 text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:13px;fill:#c9d1d9;white-space:pre}
-.k{fill:#79c0ff}.s{fill:#a5d6ff}.n{fill:#ffa657}.ok{fill:#3fb950;font-weight:bold}.d{fill:#8b949e}.c{fill:#e6edf3}
+.ok{fill:#3fb950;font-weight:bold}.g{fill:#3fb950}.d{fill:#8b949e}.c{fill:#e6edf3}
 .t{font-size:12px;fill:#8b949e}
 </style>
-<rect x="0.5" y="0.5" width="719" height="903" rx="8" fill="#0d1117" stroke="#6e7781"/>
+<rect x="0.5" y="0.5" width="719" height="529" rx="8" fill="#0d1117" stroke="#6e7781"/>
 <path d="M0.5 32V8.5a8 8 0 0 1 8-8h703a8 8 0 0 1 8 8V32z" fill="#161b22"/>
 <line x1="0.5" y1="32" x2="719.5" y2="32" stroke="#30363d"/>
 <circle cx="20" cy="16" r="5" fill="none" stroke="#6e7781" stroke-width="2"/>
 <circle cx="28" cy="16" r="5" fill="none" stroke="#6e7781" stroke-width="2"/>
-<text class="t" x="44" y="20">synthetic repository built from examples/ · agent CLIs stubbed for --version</text>
-<text x="20" y="58"><tspan class="ok">$</tspan> <tspan class="c">node scripts/agent-review-loop.mjs tasks/add-health-endpoint.md --dry-run</tspan></text>
-<text x="20" y="84">{</text>
-<text x="20" y="101">  <tspan class="k">"schemaVersion"</tspan>: <tspan class="n">1</tspan>,</text>
-<text x="20" y="118">  <tspan class="k">"runId"</tspan>: <tspan class="s">"2026-10-16T18-49-08-662Z--e0bc2ff0"</tspan>,</text>
-<text x="20" y="135">  <tspan class="k">"dryRun"</tspan>: <tspan class="n">true</tspan>,</text>
-<text x="20" y="152">  <tspan class="k">"status"</tspan>: <tspan class="ok">"DRY_RUN_OK"</tspan>,</text>
-<text x="20" y="169">  <tspan class="k">"taskMode"</tspan>: <tspan class="s">"implementation"</tspan>,</text>
-<text x="20" y="186">  <tspan class="k">"taskSchemaVersion"</tspan>: <tspan class="n">1</tspan>,</text>
-<text x="20" y="203">  <tspan class="k">"branch"</tspan>: <tspan class="s">"feat/health-endpoint"</tspan>,</text>
-<text x="20" y="220">  <tspan class="k">"head"</tspan>: <tspan class="s">"c45b2045e97b1abd6d735a2109f1c62b2aecf938"</tspan>,</text>
-<text x="20" y="237">  <tspan class="k">"task"</tspan>: {</text>
-<text x="20" y="254">    <tspan class="k">"path"</tspan>: <tspan class="s">"tasks/add-health-endpoint.md"</tspan>,</text>
-<text x="20" y="271" class="d">    …</text>
-<text x="20" y="288">  <tspan class="k">"quality"</tspan>: {</text>
-<text x="20" y="305">    <tspan class="k">"taskClass"</tspan>: <tspan class="s">"implementation"</tspan>,</text>
-<text x="20" y="322">    <tspan class="k">"docs"</tspan>: <tspan class="n">false</tspan>,</text>
-<text x="20" y="339">    <tspan class="k">"independentReviewRequired"</tspan>: <tspan class="n">true</tspan>,</text>
-<text x="20" y="356">    <tspan class="k">"reason"</tspan>: <tspan class="s">"Code changes require independent review."</tspan>,</text>
-<text x="20" y="373">    <tspan class="k">"policy"</tspan>: <tspan class="n">null</tspan>,</text>
-<text x="20" y="390">    <tspan class="k">"remainingAssurance"</tspan>: <tspan class="s">"Human checkpoint before publication."</tspan>,</text>
-<text x="20" y="407">    <tspan class="k">"effectiveGates"</tspan>: [</text>
-<text x="20" y="424">      <tspan class="s">"pnpm lint"</tspan>,</text>
-<text x="20" y="441">      <tspan class="s">"git diff --check"</tspan>,</text>
-<text x="20" y="458">      <tspan class="s">"pnpm test"</tspan>,</text>
-<text x="20" y="475">      <tspan class="s">"pnpm --filter @example/api run test:integration"</tspan></text>
-<text x="20" y="492">    ]</text>
-<text x="20" y="509">  },</text>
-<text x="20" y="526" class="d">  …</text>
-<text x="20" y="543">  <tspan class="k">"agents"</tspan>: {</text>
-<text x="20" y="560">    <tspan class="k">"codex"</tspan>: <tspan class="s">"codex (stub for demo) 0.0.0"</tspan>,</text>
-<text x="20" y="577">    <tspan class="k">"claude"</tspan>: <tspan class="s">"claude (stub for demo) 0.0.0"</tspan>,</text>
-<text x="20" y="594" class="d">    …</text>
-<text x="20" y="611">  <tspan class="k">"packageManager"</tspan>: {</text>
-<text x="20" y="628">    <tspan class="k">"required"</tspan>: <tspan class="s">"pnpm@11.20.0"</tspan>,</text>
-<text x="20" y="645">    <tspan class="k">"verifiedPnpm"</tspan>: <tspan class="s">"11.20.0"</tspan>,</text>
-<text x="20" y="662">    <tspan class="k">"corepackNetwork"</tspan>: <tspan class="s">"disabled"</tspan>,</text>
-<text x="20" y="679" class="d">    …</text>
-<text x="20" y="696">  <tspan class="k">"sequence"</tspan>: [</text>
-<text x="20" y="713">    <tspan class="s">"Codex implementacja"</tspan>,</text>
-<text x="20" y="730">    <tspan class="s">"deterministyczne kontrole"</tspan>,</text>
-<text x="20" y="747">    <tspan class="s">"izolowana kopia read-only"</tspan>,</text>
-<text x="20" y="764">    <tspan class="s">"Claude review diff-first"</tspan>,</text>
-<text x="20" y="781">    <tspan class="s">"korekta Codex po każdym findingu BLOCKER/HIGH/MEDIUM/LOW"</tspan></text>
-<text x="20" y="798">  ],</text>
-<text x="20" y="815">  <tspan class="k">"maxRounds"</tspan>: <tspan class="n">3</tspan>,</text>
-<text x="20" y="832">  <tspan class="k">"mutations"</tspan>: <tspan class="s">"brak"</tspan></text>
-<text x="20" y="849">}</text>
-<line x1="0.5" y1="866" x2="719.5" y2="866" stroke="#30363d"/>
-<text class="t" x="20" y="889">Real output, shortened (…). No agent ran; exit code 0. Plan texts are in Polish.</text>
+<text class="t" x="44" y="20">synthetic repository · stand-in agents, no model · ringi 2.6.1</text>
+<text x="24" y="58" textLength="265.2"><tspan class="ok">$</tspan> <tspan class="c">ringi run tasks/free-shipping.md</tspan></text>
+<text x="24" y="84" textLength="663.0"><tspan class="d">┌───────────────────────────────────────────────────────────────────────────────────┐</tspan></text>
+<text x="24" y="101" textLength="663.0"><tspan class="d">│</tspan> <tspan class="c">RINGI</tspan>                                                                             <tspan class="d">│</tspan></text>
+<text x="24" y="118" textLength="663.0"><tspan class="d">│</tspan> <tspan class="g">✓</tspan> <tspan class="ok">APPROVE</tspan> · 0m 15s                                                                <tspan class="d">│</tspan></text>
+<text x="24" y="135" textLength="663.0"><tspan class="d">│</tspan> Mode implementation · round 2/3 · branch feat/shipping                            <tspan class="d">│</tspan></text>
+<text x="24" y="152" textLength="663.0"><tspan class="d">│</tspan> Class implementation · review REQUIRED                                            <tspan class="d">│</tspan></text>
+<text x="24" y="169" textLength="663.0"><tspan class="d">│</tspan> Gates npm run lint, npm run test, git diff --check                                <tspan class="d">│</tspan></text>
+<text x="24" y="186" textLength="663.0"><tspan class="d">│</tspan>                                                                                   <tspan class="d">│</tspan></text>
+<text x="24" y="203" textLength="663.0"><tspan class="d">│</tspan> <tspan class="g">PREFLIGHT</tspan>       <tspan class="g">gpt-6.1-sol</tspan>     <tspan class="g">GATES</tspan>           <tspan class="g">SNAPSHOT</tspan>        <tspan class="g">REVIEWER</tspan>          <tspan class="d">│</tspan></text>
+<text x="24" y="220" textLength="663.0"><tspan class="d">│</tspan> <tspan class="g">✓ PASS</tspan>          <tspan class="g">✓ PASS</tspan>          <tspan class="g">✓ PASS</tspan>          <tspan class="g">✓ PASS</tspan>          <tspan class="g">✓ PASS</tspan>            <tspan class="d">│</tspan></text>
+<text x="24" y="237" textLength="663.0"><tspan class="d">│</tspan>                                                                                   <tspan class="d">│</tspan></text>
+<text x="24" y="254" textLength="663.0"><tspan class="d">│</tspan> ZERO_FINDINGS · threshold B/H/M/L=0 · PASS                                        <tspan class="d">│</tspan></text>
+<text x="24" y="271" textLength="663.0"><tspan class="d">│</tspan> B:0 H:0 M:0 L:0 · review result                                                   <tspan class="d">│</tspan></text>
+<text x="24" y="288" textLength="663.0"><tspan class="d">│</tspan> GATES 3/3 · PASS 3 · active —                                                     <tspan class="d">│</tspan></text>
+<text x="24" y="305" textLength="663.0"><tspan class="d">│</tspan> Code — · workflow                                                                 <tspan class="d">│</tspan></text>
+<text x="24" y="322" textLength="663.0"><tspan class="d">│</tspan> Implementer plan gpt-6.1-sol/high · effective gpt-6.1-sol/high                    <tspan class="d">│</tspan></text>
+<text x="24" y="339" textLength="663.0"><tspan class="d">│</tspan> Class implementation · gates npm run lint, npm run test, git diff --check         <tspan class="d">│</tspan></text>
+<text x="24" y="356" textLength="663.0"><tspan class="d">│</tspan> Review effective claude-fable-5/high                                              <tspan class="d">│</tspan></text>
+<text x="24" y="373" textLength="663.0"><tspan class="d">│</tspan> Review critical · attempts 2                                                      <tspan class="d">│</tspan></text>
+<text x="24" y="390" textLength="663.0"><tspan class="d">│</tspan> fallback allowed yes · used no                                                    <tspan class="d">│</tspan></text>
+<text x="24" y="407" textLength="663.0"><tspan class="d">│</tspan> Report .agent-review-loop/runs/2026-12-27T09-16-09-125Z--8c84b3aa/report.json     <tspan class="d">│</tspan></text>
+<text x="24" y="424" textLength="663.0"><tspan class="d">└───────────────────────────────────────────────────────────────────────────────────┘</tspan></text>
+<text x="24" y="441" textLength="670.8">Took 0m 15s (gates 1.8s, review 5.4s); writer and reviewer: at least 0.20 USD, 130,000</text>
+<text x="24" y="458" textLength="429.0"> input and 6,000 output tokens by the CLI's own figures</text>
+<text x="24" y="475" textLength="647.4">Seen by the reviewer, not reported as findings: 1. This does not change the result.</text>
+<text x="24" y="492" textLength="670.8">  1. src/shipping.js (line 1): A negative total is accepted. Reason: The task does not</text>
+<text x="24" y="509" textLength="257.4"> say what a negative total means.</text>
 </svg>

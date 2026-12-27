@@ -36,6 +36,20 @@ current directory, with that repository's `ringi.config.mjs` (see
 [cli.md](cli.md)). From version 0.1.0 the command is installed from the npm
 package `ringi-gate`; it also runs from a checkout.
 
+## How Ringi differs
+
+A comparison with two common ways of running coding agents. The first two
+columns describe typical setups, not any specific product.
+
+| | A prompt or skill for one agent | An autonomous orchestrator | Ringi |
+| --- | --- | --- | --- |
+| Who checks the work | Usually the same agent, by following its instructions | Often other agents, under the orchestrator's control | A separate reviewer on a read-only copy; the runner, not the reviewer's verdict, sets `APPROVE` |
+| Tests and linters | Run by the agent, which reports the result | Varies; often run by agents | Run by the runner itself after the implementer, only as declared in the profile |
+| Unexpected state | The agent decides how to continue | Often retried or worked around | The run stops with a stable code; nothing is repaired or reverted |
+| Agents at a time | One | Many, often in parallel | One implementer per round and one reviewer after it; with [review lanes](#review-lanes) up to 4 reviewers in parallel |
+| Git and publication | Whatever the agent is allowed to do | Often opens or merges pull requests | Never commits, pushes or merges; never sets `publicationApproved` to `true` |
+| Configuration | Prose instructions | Workflow definitions or code | A data profile validated fail-closed; unknown keys are rejected |
+
 ## Presentation boundary
 
 `ringi run` and `scripts/agent-review-loop.mjs` parse their arguments and

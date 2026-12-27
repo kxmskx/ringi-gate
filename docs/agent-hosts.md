@@ -36,8 +36,8 @@ not on `PATH`), the host may show nothing.
 
 ### Setup
 
-1. Add the gates to `ringi.config.mjs` (see [profile.md](profile.md#hosts))
-   and commit it:
+1. Add the gates to `ringi.config.mjs`, if `hosts` is not there yet (see
+   [profile.md](profile.md#hosts)), and commit it:
 
    ```js
    hosts: { checks: ['pnpm run test'] },
@@ -79,7 +79,9 @@ The last two also look for subagents that started, changed files and have no
 verdict, because the host does not show a hook that crashed or ran out of
 time. Each verdict is given once. A subagent that still runs is not reported.
 One `Stop` gives one message for up to 30 subagents; the rest follow with the
-next one. A long entry is cut, and says so.
+next one. A long entry is cut, and says so. A message about one subagent or turn that
+is longer than 9,500 characters is cut in the middle: its first line and its last
+lines, which say what the verdict means, stay.
 
 | Result | Answer |
 | --- | --- |

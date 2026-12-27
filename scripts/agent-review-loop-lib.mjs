@@ -1603,13 +1603,22 @@ const KEY_GAP = 200;
 // has 13 KB.
 const MAX_KEY_LENGTH = 16 * 1024;
 
+// Where the last run of a key that starts text ends; 0 without one. Runs of more
+// than maxLength characters together are no key any more, and it stops there.
+function keyRunsEnd(text, maxLength = Infinity) {
+  let end = 0;
+  let length = 0;
+  for (const { 0: run, index } of text.matchAll(KEY_RUN)) {
+    if (index - end > KEY_GAP || length > maxLength) break;
+    end = index + run.length;
+    length += run.length;
+  }
+  return end;
+}
+
 // Where the body of a key that starts text ends; 0 without a body.
 function keyBodyEnd(text) {
-  let end = 0;
-  for (const { 0: run, index } of text.matchAll(KEY_RUN)) {
-    if (index - end > KEY_GAP) break;
-    end = index + run.length;
-  }
+  const end = keyRunsEnd(text);
   if (end === 0) return 0;
   KEY_LAST_LINE.lastIndex = end;
   return end + (KEY_LAST_LINE.exec(text)?.[0].length ?? 0);
@@ -1906,6 +1915,27 @@ export function cutMiddle(text, maxBytes) {
   return joinEnds(head, bytes, tail);
 }
 
+// Where the text before a private key ends that is still open at the end of a
+// text cut off there: its END is missing or cut too. undefined without one.
+function openKeyStart(text) {
+  const marker = [...text.matchAll(KEY_MARKER)].at(-1);
+  if (marker?.[1] !== 'BEGIN') return undefined;
+  const rest = text.slice(marker.index + marker[0].length);
+  return rest.length - keyBodyEnd(rest) <= KEY_GAP ? marker.index : undefined;
+}
+
+// What the start of an end can still hold of a private key whose BEGIN was cut
+// off and whose END is missing: its lines and the one after them, which can be
+// its short last line behind the prefix of a log. Other base64 there looks the
+// same and goes with it, but not more than the longest key has: a long list of
+// test names must not take the failure after it along. 0 without such lines.
+function openKeyEnd(text) {
+  const end = keyRunsEnd(text, MAX_KEY_LENGTH);
+  return end === 0
+    ? 0
+    : end + text.slice(end).match(/^[^\r\n]*[\r\n]*[^\r\n]*/)[0].length;
+}
+
 const isLineBreak = (byte) => byte === 0x0a || byte === 0x0d;
 
 // The first and the last bytes of an output of any length, in constant
@@ -1914,12 +1944,12 @@ function createEndsBuffer(maxBytes) {
   const head = Buffer.alloc(Math.floor(maxBytes * HEAD_SHARE));
   const ring = Buffer.alloc(maxBytes - head.length);
   let bytes = 0;
+  // The terminal view removes these, also from the middle of a marker.
+  const readable = (part) =>
+    part.toString('utf8').replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
   // What a gate prints itself cannot pass for the marker.
   const cleaned = (part) =>
-    redactSensitive(
-      // The terminal view removes these, also from the middle of a marker.
-      part.toString('utf8').replace(/[\u202a-\u202e\u2066-\u2069]/g, ''),
-    ).replace(
+    redactSensitive(typeof part === 'string' ? part : readable(part)).replace(
       CUT_MARKER,
       (marker) => `...${marker.slice(1)}`,
     );
@@ -1945,25 +1975,29 @@ function createEndsBuffer(maxBytes) {
             ? head.subarray(0, bytes)
             : Buffer.concat([head, ring.subarray(0, inRing)]),
         );
-      const first = cleaned(head);
+      const start = cleanControlCharacters(readable(head));
+      const openKey = openKeyStart(start);
+      const first = cleaned(start.slice(0, openKey));
       const last = cleaned(lastBytes());
       // redactSensitive did not see what was left out, so a secret can be open
-      // on both sides of the cut. In the beginning redactSensitive took a value
-      // in quotes and a private key with its BEGIN up to the cut. The lines of a
-      // key without its BEGIN are still there, because END was left out, so the
-      // beginning ends before them; also before one such line, which can be the
-      // first of a key, so other base64 at this place is left out with it. Any
-      // other secret has no whitespace in it, so the last, perhaps halved word
-      // goes. In the end only a pattern that began before the cut was not seen.
+      // on both sides of the cut. The beginning ends before a private key that is
+      // still open there. redactSensitive took a value in quotes up to the cut.
+      // The lines of a key without its BEGIN are still there, because END was left
+      // out, so the beginning ends before them; also before one such line, which
+      // can be the first of a key, so other base64 at this place is left out with
+      // it. Any other secret has no whitespace in it, so the last, perhaps halved
+      // word goes. In the end only a pattern that began before the cut was not seen.
       // "Authorization : Basic <secret>" is the longest one, so the end starts
       // after the fourth word, and then with a new line, because a value in
       // quotes can have more words, but not a line break. The lines of a private
-      // key without its BEGIN are redacted up to END.
+      // key without its BEGIN are redacted up to END; without END too, the end
+      // starts after them (openKeyEnd).
       let beginning = first.slice(0, lastBreak(first));
       const key = keyBodyStart(beginning);
       if (key < beginning.length) beginning = beginning.slice(0, key).trimEnd();
       const [open] = last.match(/^\S*(?:\s+\S+){0,3}/);
-      const [end] = last.slice(open.length).match(/(?<=[\r\n])[^\r\n][^]*|$/);
+      const from = Math.max(open.length, openKeyEnd(last));
+      const [end] = last.slice(from).match(/(?<=[\r\n])[^\r\n][^]*|$/);
       const left =
         bytes - Buffer.byteLength(beginning) - Buffer.byteLength(end);
       return joinEnds(beginning, left, end);
@@ -1991,8 +2025,14 @@ function createEndsBuffer(maxBytes) {
       let same = 0;
       while (same < before.length && before[same] === all[same]) same += 1;
       const left = lost + from - shown;
-      const end = all.slice(same);
-      return left > 0 ? joinEnds('', left, end) : end;
+      if (left <= 0) return all.slice(same);
+      // The lines of a private key without its BEGIN and END, as in finish().
+      const rest = all.slice(same);
+      const key = openKeyEnd(all) - same;
+      const [end] =
+        key > 0 ? rest.slice(key).match(/(?<=[\r\n])[^\r\n][^]*|$/) : [rest];
+      const more = Buffer.byteLength(rest) - Buffer.byteLength(end);
+      return joinEnds('', left + more, end);
     },
   };
 }

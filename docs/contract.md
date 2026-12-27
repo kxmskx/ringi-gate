@@ -41,7 +41,8 @@ The `ringi` command and its exit codes are described in [cli.md](cli.md).
 
 <!-- contract:cli-commands -->
 - `init`: [cli.md](cli.md#ringi-init); exit code `0`, `1` outside a
-  repository root, `2` for an unknown option or host.
+  repository root or when it is unclear which package manager the project uses,
+  `2` for an unknown option or host.
 - `doctor`: [cli.md](cli.md#ringi-doctor); `0` when no check fails, `1`
   when one fails, `2` for an unknown option. The JSON output has its own
   `schemaVersion: 1`.

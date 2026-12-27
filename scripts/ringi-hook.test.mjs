@@ -356,6 +356,42 @@ test('ringi hook: the failure at the end of a long gate output reaches the agent
   }
 });
 
+test('ringi hook: a message too long for the host is cut in the middle: its first and last lines stay, and it says where the reports are', async () => {
+  const fixture = await createFixture();
+  const { events, handle, project, write } = fixture;
+  const error = Array.from({ length: 850 }, (_, index) => `ok ${index}`).join('\n');
+  const runReview = async () => {
+    const failure = new AgentWorkflowError('red', { code: 'CHECK_FAILED', stage: 'checks' });
+    failure.report = { code: 'CHECK_FAILED', error };
+    throw failure;
+  };
+  // Files that were changed before the subagent: the message names them all.
+  const names = Array.from({ length: 10 }, (_, index) => `${index}${'x'.repeat(230)}`);
+  const writeAll = (text) => Promise.all(names.map((name) => writeFile(join(project, name), text)));
+  try {
+    for (const [agent, deliver] of [
+      ['l1', async () => (await handle(events.idle())).reason],
+      ['l2', async () => (await handle(events.returned('l2'))).hookSpecificOutput.additionalContext],
+    ]) {
+      await writeAll(`before ${agent}`);
+      await handle(await events.start(agent, 'Write it.'));
+      await writeAll(`after ${agent}`);
+      for (const [index, active] of [false, true].entries()) {
+        await write(`${agent} ${index}\n`);
+        await handle(events.stop(agent, { active }), { runReview });
+      }
+      const text = await deliver();
+      assert.ok(text.length > 9_000 && text.length <= 9_500, String(text.length));
+      assert.match(text, /^Ringi: NEEDS YOU\nSubagent /);
+      assert.match(text, /^…\[log truncated: \d+ bytes left out\]…\n… \(cut; the reports are in \.agent-review-loop\/runs\/\)$/m);
+      assert.match(text, /^Checked state: fingerprint [0-9a-f]{12} of /m);
+      assert.match(text, /\nThis is not an approval: a person decides\. Show the findings to the user\.$/);
+    }
+  } finally {
+    await fixture.remove();
+  }
+});
+
 test('ringi hook: NO VERDICT for invalid JSON, a commit of the subagent, the time limit and a hook that gave no answer', async () => {
   const fixture = await createFixture();
   const { events, hook, handle, write, git } = fixture;

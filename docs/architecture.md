@@ -599,8 +599,8 @@ stays a finding.
   reviewer gets them, and they are not in a checkpoint.
 - **You see it, also after `APPROVE`:** in the report
   (`rounds[].reviewer.output.notReported` and, of the last review of the run,
-  `findings.notReported`), after the summary in the terminal (up to 10 entries,
-  shortened) and in the messages of the [hooks](agent-hosts.md).
+  `findings.notReported`), at the end in the terminal, after the open findings (up
+  to 10 entries, shortened) and in the messages of the [hooks](agent-hosts.md).
   `ringi ci review` gives only the number.
 - **It proves nothing.** The list is what the model says about itself. An empty
   list does not mean that the reviewer saw nothing, and an entry can be wrong.
@@ -992,9 +992,10 @@ gate itself is changed to start with `...`, so it cannot pass for this marker.
 where Ringi no longer has the middle, the text next to the cut is left out too,
 at the end up to the next line break: it could be half of a secret, or one whose
 name is in the missing part. The beginning also ends before long base64 text that
-stands at its end, however many lines that is: it could be a private key whose
-last line is in the missing part, and other base64, such as a hash, looks the
-same. The marker counts these bytes too. Of an output of that size in a single
+stands at its end, however many lines that is, and the end starts after such text at
+its start, up to some 16 KiB of it, and one more line: it could be a private key
+whose last or first line is in the missing part, and other base64, such as a hash,
+looks the same. The marker counts these bytes too. Of an output of that size in a single
 line only the beginning is therefore kept, and of one without any whitespace
 nothing.
 

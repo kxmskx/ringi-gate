@@ -5,6 +5,45 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## 2.6.3 — 2026-12-28
+
+- **Security: a saved Codex rule let commands of the writer run outside the
+  sandbox.** When you allow a command in Codex for good ("always allow"), Codex saves
+  a rule in `~/.codex/rules/`. The Codex writer of `ringi run` still read these rules,
+  so a command that matched one ran without the sandbox, also in a task that only
+  analyses. In our tests it wrote outside the project and reached a server on the same
+  computer; other network addresses were not tried. No version of Ringi
+  before 2.6.3 is safe from this.
+  - Affected: `ringi run` with `codex` as the writer (the default), if you have such
+    rules. Not affected: `claude` as the writer, the reviewer, and the hooks, which
+    start no writer.
+  - What to do: update to 2.6.3. Until then, remove the `allow` rules in
+    `~/.codex/rules/`.
+  - What changes: these commands now run in the sandbox too, like every other command
+    of the writer, so one that needs the network or a place outside the project
+    fails. Your rules still work in Codex itself. Ringi passes `--ignore-rules`; a
+    Codex CLI that does not know this option refuses to start, and the run stops.
+    0.160.0, 0.164.0, 0.179.0 and 0.180.0 know it.
+- `codex exec` of 0.179.0 and 0.180.0 ignores `-a never`, so the writer was told to ask
+  a person when it wanted to leave the sandbox. Nobody could answer, and Codex refused,
+  unless a saved rule matched. Ringi now also sets `approval_policy="never"`. In the
+  argv of a provider module for `codex` this value is now allowed; any other value is
+  still refused ([docs/providers.md](docs/providers.md#forbidden-arguments)).
+- **Newer agent versions are checked.** On macOS we repeated the checks with real
+  agents for Codex 0.179.0 and 0.180.0 and for Claude Code 2.1.355 and 2.1.358, with
+  the fix above. What could be observed held, so `ringi run` and `ringi doctor` no
+  longer show `UNPROBED_VERSION` for them. The documents say what could not be
+  observed ([docs/providers.md](docs/providers.md#stability)). On the Ubuntu machines
+  of GitHub Actions a run with `codex` as the writer still stops before the writer
+  starts.
+- New checks of the real agent CLIs for people who work on Ringi, not in the npm
+  package: `cli-check.mjs` repeats the recorded rounds, and `codex-rules-check.mjs`
+  tests the rules above without a model
+  ([docs/testing.md](docs/testing.md#probing-new-cli-versions-before-a-release)).
+
+A run that was stopped under 2.6.2 cannot be continued with `--resume` in 2.6.3, as
+with every new version: start it again.
+
 ## 2.6.2 — 2026-12-28
 
 A run that was stopped under 2.6.1 cannot be continued with `--resume` in 2.6.2, as

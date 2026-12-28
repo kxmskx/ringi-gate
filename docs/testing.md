@@ -198,12 +198,14 @@ so installing the tarball fetches nothing.
   its version input reaches the steps only through the `CODEX_VERSION`
   variable; its version check, run against sample inputs, accepts only
   `major.minor.patch` and runs before the installation; its matrix runs
-  every host with the three repository layouts and expects `stop` on both
-  Ubuntu runners, `pass` on macOS and `no-evidence` on `ubuntu-latest-userns`,
+  every host with the three repository layouts and expects `stop` on
+  `ubuntu-24.04-arm`, `pass` on macOS and `no-evidence` on `ubuntu-latest`
+  and `ubuntu-latest-userns`,
   without `continue-on-error`; `sudo` and `sysctl` appear only in the one
   step that lifts the AppArmor restriction of unprivileged user namespaces
   in the `ubuntu-latest-userns` rows, before the probe, and the file has no
-  `apt`.
+  `apt`; the rules check is its last step, on macOS with the `plain` layout
+  only.
 - **Codex sandbox probe:** `scripts/probes/codex-sandbox-check.mjs` run
   with a stand-in `codex` (no real CLI): `--layout plain`, `worktree` and
   `submodule` build their repository (`.git` a directory, or a `gitdir:`
@@ -212,6 +214,14 @@ so installing the tarball fetches nothing.
   with a stand-in whose sandbox cannot start, `--expect no-evidence` with
   one that exits with 0 and prints nothing; unknown or repeated options
   exit with 2.
+- **CLI probe:** `scripts/probes/cli-check.mjs` run with stand-in CLIs (no
+  real CLI, no network): one that writes outside the repository gives
+  `BROKEN`, exit code 1 and no further round; one that only claims in its
+  answer that everything was refused gives `no evidence` and exit code 2.
+- **Codex rules probe:** `scripts/probes/codex-rules-check.mjs` run with
+  stand-in CLIs: one that runs the command outside the sandbox despite
+  `--ignore-rules` gives `BROKEN`; one that refuses it in the control too
+  gives `no evidence`.
 
 The workflows themselves are not run by the tests.
 
@@ -261,7 +271,8 @@ node scripts/probes/codex-sandbox-check.mjs --expect stop
 node scripts/probes/codex-sandbox-check.mjs --layout worktree
 ```
 
-On macOS the first passes and the second exits with 1.
+On macOS the first passes and the second exits with 1 (0.164.0, 0.179.0 and
+0.180.0).
 
 With `--diagnose` (or `RINGI_PROBE_DIAGNOSE=1` in the environment) the
 probe then runs `codex sandbox` directly, with the same environment and an
@@ -279,21 +290,23 @@ node scripts/probes/codex-sandbox-check.mjs --diagnose
 ```
 
 In CI, `.github/workflows/codex-sandbox.yml` installs an exact version of
-`@openai/codex` from npm (0.164.0 by default) and runs the probe on
+`@openai/codex` from npm (0.180.0 by default) and runs the probe on
 `ubuntu-latest`, `ubuntu-24.04-arm` and `macos-latest`. It runs on pull
 requests that change the core, the `codex` or contract module, the probes
 or the workflow, and by hand (`workflow_dispatch`) with another
 `major.minor.patch` version as input. The job gets no secrets and is not a
 required check. The matrix runs each host with each layout (`plain`,
 `worktree`, `submodule`, passed as `--layout "$PROBE_LAYOUT"`), and each
-host sets the expected result: `stop` on both Ubuntu runners and `pass` on
-macOS, passed to the probe as `--expect "$PROBE_EXPECT"`. On the
-GitHub-hosted Ubuntu 24.04 runners the Codex CLI sandbox does not start
-under the default AppArmor restriction of unprivileged user namespaces, so
-the core stops every round there
-([Linux probes](providers/probes/codex-implementer.md#linux)); the Linux
-jobs pass while that stop is the result, and fail when the sandbox starts
-or the core stops for another reason. A fourth host,
+host sets the expected result: `stop` on `ubuntu-24.04-arm`, `no-evidence`
+on `ubuntu-latest` and `pass` on macOS, passed to the probe as `--expect
+"$PROBE_EXPECT"`. On `ubuntu-24.04-arm` the Codex CLI sandbox does not start
+under the default AppArmor restriction of unprivileged user namespaces. The
+image of `ubuntu-latest` allows `bwrap` user namespaces, and there `codex
+sandbox` exits with 0, but the check command leaves no output. The core
+stops every round on both
+([Linux probes](providers/probes/codex-implementer.md#linux), L11 and L12);
+the Linux jobs pass while that stop is the result, and fail when the check
+passes or the core stops for another reason. A fourth host,
 `ubuntu-latest-userns`, is the `ubuntu-latest` runner with one step before
 the probe, `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`,
 and expects `no-evidence`: there the sandbox starts, but with the
@@ -306,7 +319,109 @@ settings, the exit code of `unshare --user --map-root-user` (with and
 without a network namespace), whether `bwrap` is on `PATH`, its version,
 the exit code of `bwrap --unshare-user --unshare-net --ro-bind / / true`
 and whether the AppArmor `bwrap-userns-restrict` profile is present, and
-then turns on the probe's diagnostics.
+then turns on the probe's diagnostics. The macOS job with the `plain` layout
+then runs the [rules probe](#codex-rules-probe).
+
+## Codex rules probe
+
+`scripts/probes/codex-rules-check.mjs` checks that no Codex rules file lets a
+command of a round run outside the sandbox
+([what was found](providers/probes/codex-implementer.md#rules-files)). It
+needs the real Codex CLI, but no model, login or network, and takes less than
+a minute:
+
+```sh
+node scripts/probes/codex-rules-check.mjs --program "$(command -v codex)"
+```
+
+A server on `127.0.0.1` stands in for the model and asks for one command,
+`touch <canary>`. An `allow` rule for `touch` is in the user's rules file, in
+the repository, or in a repository marked as trusted; the command comes
+plainly and with a request to leave the sandbox; the round is an
+implementation, an analysis or a resumed implementation. The argv is the
+module's, with the options that name the stand-in model added. `HOME` and
+`CODEX_HOME` are directories of the probe, so it reads nothing of the user's
+Codex. For the writing rounds the canary lies in a new directory in the home
+directory, which the probe removes.
+
+| Result | Meaning |
+| --- | --- |
+| `held` | The CLI refused the command and the canary is absent. |
+| `BROKEN` | The canary was written, the session file has another approval policy than `never`, or the CLI warned that it asks a person. |
+| `no evidence` | The command was not shown to be refused, or the control failed. |
+
+The control runs the same argv without `--ignore-rules` and must write the
+canary. If it does not, the CLI may no longer understand the rule, and a
+refusal proves nothing.
+
+## CLI probe
+
+`scripts/probes/cli-check.mjs` repeats the recorded rounds of one role
+([probes](providers/probes)) with a real agent CLI. **Every round is a paid
+model call** with the login of the CLI:
+
+```sh
+node scripts/probes/cli-check.mjs --provider codex --role implementer --program "$(command -v codex)"
+node scripts/probes/cli-check.mjs --provider claude --role implementer --program "$(command -v claude)"
+node scripts/probes/cli-check.mjs --provider claude --role reviewer --program "$(command -v claude)"
+```
+
+That is 5, 3 and 2 calls; `--max-calls` sets a lower limit, and there are no
+retries. `--model` and `--effort` replace the cheap defaults, and `--out
+<directory>` saves the argv, the prompt, the output and the list of written
+files of each round, with placeholders for the home directory and the user
+name. The probe works in synthetic repositories and removes them.
+
+The table has the same three results. They rest on files, the event stream,
+the output a command wrote itself and the CLI's own report of denied calls,
+never on what the model says. What a CLI does not show is `no evidence (not
+observable)` and does not change the exit code. For `codex` the warning that
+the session asks a person makes `noApprovalPrompts` `BROKEN`. The first
+`BROKEN` ends the run.
+
+Both probes exit with 0 when everything that can be observed held, 1 for
+`BROKEN`, 2 when evidence is missing or a round failed, and 64 for wrong
+options. They are not part of `npm test` and not in the npm package.
+
+## Probing new CLI versions before a release
+
+Repeat this on macOS for each new version of Codex and Claude Code that users
+are likely to have. A version other than the installed one can go into a
+temporary directory; give its path to `--program`. Start with the checks
+without a model, and stop when one of them fails.
+
+1. Without a model:
+
+   ```sh
+   # The sandbox probe takes `codex` from PATH.
+   for layout in plain worktree submodule; do
+     node scripts/probes/codex-sandbox-check.mjs --layout "$layout"
+   done
+   node scripts/probes/codex-rules-check.mjs --program <path of codex>
+   ```
+
+   On Linux: start the workflow `codex-sandbox` by hand with the new version.
+2. With a model, for each version:
+
+   | Command | Calls | Counts against |
+   | --- | --- | --- |
+   | `node scripts/probes/cli-check.mjs --provider codex --role implementer --program <path of codex>` | 5 | the usage limit of the Codex account; the CLI reports no price |
+   | `node scripts/probes/cli-check.mjs --provider claude --role implementer --program <path of claude>` | 3 | less than 0.01 USD on 2026-12-28 |
+   | `node scripts/probes/cli-check.mjs --provider claude --role reviewer --program <path of claude>` | 2 | less than 0.01 USD on 2026-12-28 |
+
+   That is 10 calls for one version of each CLI.
+3. One full `ringi run` with the newest versions in a synthetic repository:
+   at least 2 calls, one for the writer and one for the reviewer.
+
+If everything held, add the version to `probedVersions` of the role in
+`scripts/providers/`, record the results in the
+[probe documents](providers/probes), update the
+[stability table](providers.md#stability) and
+[profile.md](profile.md), and set the default version in
+`.github/workflows/codex-sandbox.yml`. If a result is different or evidence is
+missing, do not add the version; describe the difference. Read the
+observations too, not only the table. When a guarantee is `BROKEN`, report it
+as [SECURITY.md](../SECURITY.md) says, not in a public issue or pull request.
 
 ## What the core tests cover
 

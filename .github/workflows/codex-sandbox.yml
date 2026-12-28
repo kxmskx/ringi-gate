@@ -3,14 +3,16 @@ name: codex-sandbox
 # The core's sandbox check with the real Codex CLI, without a model and
 # without a login: scripts/probes/codex-sandbox-check.mjs runs codex sandbox
 # in both task modes in a synthetic repository (plain, a linked worktree or
-# a submodule). The job gets no credentials.
+# a submodule). On macOS scripts/probes/codex-rules-check.mjs then checks,
+# with a local stand-in for the model, that no Codex rules file lets a command
+# of a round out of the sandbox. The job gets no credentials.
 on:
   workflow_dispatch:
     inputs:
       codex-version:
         description: Exact @openai/codex version (major.minor.patch)
         required: true
-        default: '0.164.0'
+        default: '0.180.0'
   pull_request:
     paths:
       - scripts/agent-review-loop-lib.mjs
@@ -31,22 +33,23 @@ jobs:
     strategy:
       fail-fast: false
       # Every host with every repository layout. The expected result of the
-      # probe on each host: on the Ubuntu 24.04 runners, with the default
-      # AppArmor restriction of unprivileged user namespaces, the Codex CLI
-      # sandbox does not start and the core stops the round
-      # (docs/providers/probes/codex-implementer.md, Linux); the job fails
-      # when that changes in either direction. ubuntu-latest-userns is the
-      # same runner with that restriction lifted (see the step below): there
-      # codex sandbox starts and exits with 0, but with the network turned
-      # off the check command leaves no result, so the core finds no
-      # evidence and stops the round (no-evidence).
+      # probe on each host (docs/providers/probes/codex-implementer.md,
+      # Linux); the job fails when it changes in either direction. The core
+      # stops the round on every Linux runner. On ubuntu-24.04-arm, with the
+      # default AppArmor restriction of unprivileged user namespaces, the
+      # Codex CLI sandbox does not start (stop). The ubuntu-latest image has
+      # bwrap with an AppArmor profile that allows it user namespaces (seen on
+      # 2026-12-28): there codex sandbox exits with 0, but the check command
+      # leaves no result, so the core finds no evidence (no-evidence).
+      # ubuntu-latest-userns is the same runner with the restriction lifted
+      # (see the step below), with the same result.
       matrix:
         host: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, ubuntu-latest-userns]
         layout: [plain, worktree, submodule]
         include:
           - host: ubuntu-latest
             os: ubuntu-latest
-            expect: stop
+            expect: no-evidence
           - host: ubuntu-24.04-arm
             os: ubuntu-24.04-arm
             expect: stop
@@ -58,7 +61,7 @@ jobs:
             expect: no-evidence
     env:
       # Read by the steps from the environment, never placed in a command.
-      CODEX_VERSION: ${{ inputs.codex-version || '0.164.0' }}
+      CODEX_VERSION: ${{ inputs.codex-version || '0.180.0' }}
       PROBE_EXPECT: ${{ matrix.expect }}
       PROBE_LAYOUT: ${{ matrix.layout }}
     steps:
@@ -121,3 +124,10 @@ jobs:
 
       - name: Sandbox check
         run: node scripts/probes/codex-sandbox-check.mjs --expect "$PROBE_EXPECT" --layout "$PROBE_LAYOUT"
+
+      # A codex round with a rules file that allows a command, and a server on
+      # 127.0.0.1 instead of the model. Only where the sandbox works, and once:
+      # the repository layout does not matter for it.
+      - name: Rules check
+        if: matrix.host == 'macos-latest' && matrix.layout == 'plain'
+        run: node scripts/probes/codex-rules-check.mjs --program "$(command -v codex)"

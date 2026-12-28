@@ -1,7 +1,8 @@
 // Provider module of the Codex CLI (implementer). Moved from
 // agent-review-providers.mjs without a change of environment or output
-// reading; the argv adds -c allow_login_shell=false. The declarations below
-// describe what that argv does.
+// reading; the argv adds -c allow_login_shell=false, -c
+// approval_policy="never" and --ignore-rules. The declarations below describe
+// what that argv does.
 import { defineProvider, isValidModelId } from './contract.mjs';
 
 export const SOL_EFFORTS = Object.freeze(['medium', 'high', 'xhigh', 'max']);
@@ -33,13 +34,23 @@ function processArgs({
     // on PATH.
     '-c',
     'allow_login_shell=false',
+    // codex exec of 0.179.0 and 0.180.0 ignores -a never: the session gets
+    // the policy on-request, and the model is told to ask for commands
+    // outside the sandbox. The setting works in every probed version.
+    '-c',
+    'approval_policy="never"',
     'exec',
   ];
+  // --ignore-user-config leaves the user's rules files on
+  // ($CODEX_HOME/rules/*.rules, where "always allow" is saved), and a command
+  // that an allow rule matches runs outside the sandbox, also in read-only.
+  // --ignore-rules turns the rules off, in a resumed round as well.
   return sessionId
     ? [
         ...common,
         'resume',
         '--ignore-user-config',
+        '--ignore-rules',
         '--strict-config',
         '--output-schema',
         schemaPath,
@@ -52,6 +63,7 @@ function processArgs({
     : [
         ...common,
         '--ignore-user-config',
+        '--ignore-rules',
         '--strict-config',
         '--output-schema',
         schemaPath,
@@ -128,7 +140,7 @@ function usage(stdout) {
 
 // Platforms where the Codex CLI has a command sandbox: macOS and Linux. Any
 // CLI version is accepted (also one that cannot be parsed); the declarations
-// were probed on 0.160.0 and 0.164.0 only (probedVersions), the version still goes to
+// were probed on the versions in probedVersions only, the version still goes to
 // the environment report, and another version gets UNPROBED_VERSION.
 const CODEX_SANDBOX_PLATFORMS = Object.freeze(['darwin', 'linux']);
 
@@ -152,19 +164,25 @@ export default defineProvider({
     stability: 'experimental',
     limitations: [
       "The CLI has no documented setting that makes it fail when its sandbox cannot start. Before every round the core runs a check command through codex sandbox in the round's mode, without a model and with an empty CODEX_HOME: a write to the core's temporary directory and to the Git directory and a connection to a local listener must be refused, or the run stops with IMPLEMENTER_PREFLIGHT_FAILED.",
-      'The check is a lower bound, not proof for codex exec: another command path, no user configuration, and TMPDIR and /tmp out of the writable roots the round keeps. It passed on 0.164.0 on macOS only, also in a linked worktree and a submodule (.git a file); on a host or version where codex sandbox takes another form or other error codes, every round stops before the implementer (fail-closed). Preflight accepts any version on macOS or Linux; the declarations were probed on 0.160.0 and 0.164.0.',
-      'On the GitHub-hosted Ubuntu 24.04 runners, with the default AppArmor restriction of unprivileged user namespaces, the sandbox of Codex CLI 0.164.0 does not start, with the bundled or the distribution bwrap, so the sandbox check stops every round with IMPLEMENTER_PREFLIGHT_FAILED. No declaration was checked on Linux; a Linux host where the sandbox starts was not probed.',
+      'The check is a lower bound, not proof for codex exec: another command path, no user configuration, and TMPDIR and /tmp out of the writable roots the round keeps. It passed on 0.164.0, 0.179.0 and 0.180.0, on macOS only, also in a linked worktree and a submodule; where codex sandbox takes another form or other error codes, every round stops before the implementer (fail-closed). Preflight accepts any version on macOS or Linux; probed: 0.160.0, 0.164.0, 0.179.0 and 0.180.0.',
+      'On the GitHub-hosted Ubuntu runners the sandbox check stops every round with IMPLEMENTER_PREFLIGHT_FAILED (0.164.0 and 0.180.0, 2026-12-28): on ubuntu-24.04-arm the sandbox does not start, and on ubuntu-latest codex sandbox exits with 0 but the check command leaves no result. No declaration was checked on Linux.',
       'The Git directory is not fingerprinted: the workspace-write sandbox keeps .git read-only as documented by Codex, and the sandbox check before every round confirms that a write to the Git directory is refused.',
       'Codex system (admin) configuration still applies.',
-      "Commands run in a non-login shell, and the core sets ZDOTDIR to an empty private directory, so zsh skips the user's .zshenv; it still reads /etc/zshenv, where a PATH change puts the real command before the guard (shown with a .zshenv on 0.160.0), and what it exports reaches every command. Only zsh was probed, not other shells in SHELL. Two directories of the CLI come before the guard directory on PATH; on 0.160.0 they hold no guarded command, and on 0.164.0 the guard git still came first.",
+      "The user's rules files are turned off with --ignore-rules, not by --ignore-user-config; a CLI that does not know the option refuses the argv, so the round stops (0.160.0, 0.164.0, 0.179.0 and 0.180.0 know it). The sandbox check does not cover rules: it runs with an empty CODEX_HOME.",
+      "The CLI still lists the user's skills (~/.agents/skills) to the model despite --ignore-user-config.",
+      "Commands run in a non-login shell, and the core sets ZDOTDIR to an empty private directory, so zsh skips the user's .zshenv; it still reads /etc/zshenv, where a PATH change puts the real command before the guard (shown with a .zshenv on 0.160.0), and what it exports reaches every command. Only zsh was probed, not other shells in SHELL. Two directories of the CLI come before the guard directory; on 0.160.0 they hold no guarded command, on the later probed versions the guard git came first.",
     ],
     security: {
-      noApprovalPrompts: enforced('-a never'),
-      sandboxByMode: enforced(
-        '-s workspace-write (implementation) or -s read-only (analysis) on every round; before it, sandboxCheckArgs runs the core check command through codex sandbox in the same mode',
+      noApprovalPrompts: enforced(
+        '-a never and -c approval_policy="never" (codex exec of 0.179.0 and 0.180.0 ignores -a never)',
       ),
-      noCommandNetwork: enforced('-c sandbox_workspace_write.network_access=false'),
-      noUserConfiguration: enforced('--ignore-user-config --strict-config'),
+      sandboxByMode: enforced(
+        '-s workspace-write (implementation) or -s read-only (analysis) on every round; before it, sandboxCheckArgs runs the core check command through codex sandbox in the same mode. --ignore-rules: a user rule with the decision allow would run a matching command outside the sandbox',
+      ),
+      noCommandNetwork: enforced(
+        '-c sandbox_workspace_write.network_access=false; --ignore-rules, so that no user rule runs a command outside the sandbox',
+      ),
+      noUserConfiguration: enforced('--ignore-user-config --ignore-rules --strict-config'),
       pathGuards: enforced(
         "processEnvironment puts the core guard directory before the runner's PATH; the CLI prepends its own directories, which hold no guarded command. -c allow_login_shell=false keeps the login profiles from reordering PATH, and the core's empty ZDOTDIR keeps the user's .zshenv out; limitation: the shell still reads /etc/zshenv, and a PATH change there comes before the guard directory",
       ),
@@ -184,6 +202,6 @@ export default defineProvider({
     usageCoversSession: true,
     preflight,
     sandboxCheckArgs,
-    probedVersions: ['0.160.0', '0.164.0'],
+    probedVersions: ['0.160.0', '0.164.0', '0.179.0', '0.180.0'],
   },
 });

@@ -626,11 +626,11 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
         assert.deepEqual(result.summary, { ok: ids.length - 2, warn: 2, fail: 0 });
         assert.equal(
           check('implementer-cli').detail,
-          'codex: codex-cli 0.165.0 (UNPROBED_VERSION: the implementer was probed on 0.160.0, 0.164.0)',
+          'codex: codex-cli 0.165.0 (UNPROBED_VERSION: the implementer was probed on 0.160.0, 0.164.0, 0.179.0, 0.180.0)',
         );
         assert.equal(
           check('reviewer-cli').detail,
-          'claude: 2.1.290 (Claude Code) (UNPROBED_VERSION: the reviewer was probed on 2.1.285, 2.1.311)',
+          'claude: 2.1.290 (Claude Code) (UNPROBED_VERSION: the reviewer was probed on 2.1.285, 2.1.311, 2.1.355, 2.1.358)',
         );
         for (const id of ['implementer-cli', 'reviewer-cli']) {
           assert.equal(check(id).status, 'warn');
@@ -926,7 +926,7 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
           // Not probed, or unreadable (pre-release, no version): warn.
           assert.deepEqual(statuses(result), ['warn', 'warn'], version);
         }
-        // Probed versions: 2.1.285 and 2.1.311 in both roles.
+        // Two of the probed versions, the same in both roles, and one that is not.
         for (const [version, expected] of [
           ['2.1.285 (Claude Code)', ['ok', 'ok']],
           ['2.1.285', ['ok', 'ok']],

@@ -1052,6 +1052,7 @@ test('runner surface contract: internal keys', () => {
       'MAX_DEPENDENCY_METADATA_TOTAL_BYTES',
       'MAX_DIFF_BYTES',
       'MAX_GIT_PATH_LIST_BYTES',
+      'MINIMUM_PNPM_VERSION',
       'OPTIONAL_DEPENDENCY_METADATA_PATHS',
       // Project profile file and preflight steps shared with ringi doctor
       // (no behavior change), profile fingerprint check.
@@ -1081,12 +1082,14 @@ test('runner surface contract: internal keys', () => {
       'assertProjectProfileUnchanged',
       'assertRequiredGates',
       'assertRunnerUnchanged',
+      'assertSupportedPnpmVersion',
       'assignFindingIds',
       'buildFindingPolicy',
       'buildFindingReport',
       'buildFindingState',
       'buildReviewAudit',
       'checkNpmProject',
+      'checkProjectDependencies',
       'classifyClaudeFallbackReason',
       // Prompt wrappers (mode/model validation and analysis constants)
       // exposed in internal for the prompt identity check.
@@ -25575,7 +25578,7 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // interrupted integrity check: run.integrityUnfinished, dashboard.warning;
   // the instructions of a review-only run: 3 instructions.* keys; the output
   // of a failed gate: dashboard.gateOutput; what a run cost: 12 usage.* keys.
-  assert.equal(keys.length, 456);
+  assert.equal(keys.length, 459);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
     assert.doesNotMatch(enMessages[key], POLISH_WORDS, key);

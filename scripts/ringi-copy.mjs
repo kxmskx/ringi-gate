@@ -101,16 +101,16 @@ export function killGroup(child) {
 }
 
 // Until the returned function is called, a signal ends the work in the copy
-// but not this process: the first one calls onInterrupt and cancels the
+// but not this process: the first one calls onInterrupt(signal) and cancels the
 // running process, further ones change nothing, because the removal of the
 // copy is already due. directory(): what to remove when the process ends all
 // the same. stop: the same as a signal, for an interrupt from elsewhere.
 export function guardCopy({ runner, last, directory, onInterrupt }) {
   let stopping = false;
-  const stop = () => {
+  const stop = (signal) => {
     if (stopping) return;
     stopping = true;
-    onInterrupt();
+    onInterrupt(signal);
     runner.cancel();
     // The runner kills the process group within 3 seconds. A process that
     // left the group could still hold the pipes open and block the end.

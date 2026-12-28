@@ -63,6 +63,9 @@ run, the estimated time are on standard error.
   [routing](profile.md#routing) would add are not run.
 - A committed `ringi.config.mjs`, the pinned pnpm in the local Corepack
   cache (in an npm project the npm on `PATH`) and installed dependencies, as for [`ringi run`](cli.md#ringi-run).
+  A pnpm below 11.3.0, which a run refuses, is accepted here, but with it a gate can
+  pass without its script ([why](profile.md#pnpm-settings)), so the result is less
+  reliable.
 - Read permission for every file of the repository, also the ignored ones:
   all of them are copied.
 

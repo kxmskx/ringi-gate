@@ -2,8 +2,9 @@
 // the runner's own preflight functions (agent-review-loop-lib.mjs); no logic
 // of the runner is copied here. It starts no agent round, calls no model,
 // uses no network and changes nothing: the only processes are read-only Git
-// commands, the agent CLIs' version commands and, in an npm project, npm's
-// own version and settings, as in the run's preflight.
+// commands, the agent CLIs' version commands and the package manager's own
+// checks of the run's preflight, offline and with temporary files outside the
+// repository.
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import {
@@ -101,14 +102,12 @@ export async function assertProfileCommitted({ runner, root, projectProfile }) {
 }
 
 function failure(error) {
-  return error instanceof AgentWorkflowError
-    ? { code: error.code, message: redactSensitive(error.message).slice(0, 500) }
-    : {
-        code: 'UNEXPECTED_ERROR',
-        message: redactSensitive(
-          error instanceof Error ? error.message : String(error),
-        ).slice(0, 500),
-      };
+  return {
+    code: error instanceof AgentWorkflowError ? error.code : 'UNEXPECTED_ERROR',
+    message: redactSensitive(
+      error instanceof Error ? error.message : String(error),
+    ).slice(0, 2_000),
+  };
 }
 
 export async function runDoctor({
@@ -119,6 +118,8 @@ export async function runDoctor({
   platform = process.platform,
   // The directory of the runner installation (bin/, scripts/).
   runnerRoot = internal.RUNNER_ROOT,
+  // Runs a check that starts the package manager and has temporary files.
+  guarded = (check) => check(),
 } = {}) {
   const checks = [];
   const add = (id, status, detail, hint = null, error = undefined) =>
@@ -178,6 +179,7 @@ export async function runDoctor({
     'claude-md',
     'profile-committed',
     'profile',
+    'dependencies',
     'providers',
     'repository-layout',
     'implementer-cli',
@@ -236,12 +238,17 @@ export async function runDoctor({
     'package-manager',
     async () => {
       const value = await internal.readPackageManager(root);
-      if (value.manager !== 'npm') return value;
-      const { version } = await internal.checkNpmProject({
-        runner,
-        repositoryRoot: root,
-        source: environment,
-      });
+      if (value.manager !== 'npm') {
+        internal.assertSupportedPnpmVersion(value.version);
+        return value;
+      }
+      const { version } = await guarded(() =>
+        internal.checkNpmProject({
+          runner,
+          repositoryRoot: root,
+          source: environment,
+        }),
+      );
       return { ...value, found: version };
     },
     (value) =>
@@ -255,7 +262,9 @@ export async function runDoctor({
           ? 'Change the npm settings of the project (.npmrc).'
           : details.code === 'MISSING_EXECUTABLE'
             ? 'Install npm (it comes with Node.js) and check PATH.'
-            : 'Pin the package manager in package.json: "packageManager": "pnpm@<exact version>" or "npm@<exact version>".',
+            : /npm install/.test(details.message)
+              ? 'Do what the message says for the package manager of the project.'
+              : `Pin the package manager in package.json: "packageManager": "pnpm@<exact version>" (${internal.MINIMUM_PNPM_VERSION} or newer) or "npm@<exact version>".`,
   );
   // An npm project needs no Corepack, so it has no such entry.
   if (pinned?.value.manager === 'npm')
@@ -279,6 +288,12 @@ export async function runDoctor({
   } else {
     notChecked('corepack-cache', 'package-manager');
   }
+  // The check that the dependencies need and that failed, or undefined.
+  const managerFailure = !pinned
+    ? 'package-manager'
+    : checks.at(-1).status === 'fail'
+      ? 'corepack-cache'
+      : undefined;
 
   for (const [id, name] of [
     ['agents-md', 'AGENTS.md'],
@@ -321,6 +336,7 @@ export async function runDoctor({
   if (!committed) {
     for (const id of [
       'profile',
+      'dependencies',
       'providers',
       'repository-layout',
       'implementer-cli',
@@ -350,16 +366,8 @@ export async function runDoctor({
         projectProfile: value.projectProfile,
       });
       // As in a run: every gate runs with the project's package manager.
-      if (pinned) {
+      if (pinned)
         internal.assertCheckPrograms(value.profile, pinned.value.manager);
-        if (pinned.value.manager === 'npm')
-          await internal.checkNpmProject({
-            runner,
-            repositoryRoot: root,
-            source: environment,
-            profile: value.profile,
-          });
-      }
       return value;
     },
     ({ projectProfile }) =>
@@ -373,6 +381,7 @@ export async function runDoctor({
   );
   if (!loaded) {
     const error = checks.at(-1);
+    notChecked('dependencies', 'profile');
     if (error.code === 'PROVIDER_ROLE_NOT_ALLOWED') {
       add(
         'providers',
@@ -388,6 +397,22 @@ export async function runDoctor({
       notChecked(id, 'profile');
     return finish(checks);
   }
+  if (managerFailure) notChecked('dependencies', managerFailure);
+  else
+    await attempt(
+      'dependencies',
+      () =>
+        guarded(() =>
+          internal.checkProjectDependencies({
+            runner,
+            repositoryRoot: root,
+            source: environment,
+            profile: loaded.value.profile,
+          }),
+        ),
+      () => 'installed as the lockfile says; the gates can run',
+      'Do what the message says; ringi run stops with the same code.',
+    );
   const resolved = internal.resolveRunnerProfile(loaded.value.profile);
   const roles = await attempt(
     'providers',
@@ -415,14 +440,16 @@ export async function runDoctor({
     () => `layout accepted for implementer ${roles.value.implementer.id}`,
     'This implementer needs a plain repository: no linked worktree, submodule or object alternates.',
   );
-  const report = (independentReviewRequired) =>
+  // Each CLI on its own: a review-only run needs no implementer.
+  const report = (role) =>
     internal.environmentReport({
       runner,
       cwd: root,
       reviewProfile: resolved.reviewer.defaultProfile,
       implementerModel: resolved.implementer.model,
       implementerEffort: resolved.implementer.effort,
-      independentReviewRequired,
+      implementerRequired: role === 'implementer',
+      independentReviewRequired: role === 'reviewer',
       implementer: resolved.implementer,
       reviewer: resolved.reviewer,
       platform,
@@ -444,24 +471,20 @@ export async function runDoctor({
   };
   const implementerCli = await attempt(
     'implementer-cli',
-    () => report(false),
+    () => report('implementer'),
     (value) =>
       `${roles.value.implementer.program}: ${String(value.implementer.version).slice(0, 80)}`,
     cliHint(roles.value.implementer.program, 'implementer'),
   );
-  if (implementerCli) {
-    unprobed('implementer', implementerCli.value);
-    const reviewerCli = await attempt(
-      'reviewer-cli',
-      () => report(true),
-      (value) =>
-        `${roles.value.reviewer.program}: ${String(value.reviewer.version).slice(0, 80)}`,
-      cliHint(roles.value.reviewer.program, 'reviewer'),
-    );
-    if (reviewerCli) unprobed('reviewer', reviewerCli.value);
-  } else {
-    notChecked('reviewer-cli', 'implementer-cli');
-  }
+  if (implementerCli) unprobed('implementer', implementerCli.value);
+  const reviewerCli = await attempt(
+    'reviewer-cli',
+    () => report('reviewer'),
+    (value) =>
+      `${roles.value.reviewer.program}: ${String(value.reviewer.version).slice(0, 80)}`,
+    cliHint(roles.value.reviewer.program, 'reviewer'),
+  );
+  if (reviewerCli) unprobed('reviewer', reviewerCli.value);
   return finish(checks);
 }
 
@@ -501,8 +524,9 @@ export function formatDoctorTable(result) {
   const width = Math.max(5, ...result.checks.map(({ id }) => id.length));
   const lines = [`STATUS  ${'CHECK'.padEnd(width)}  DETAIL`];
   for (const check of result.checks) {
+    const detail = check.detail.replace(/\s*[\r\n]\s*/g, ' ');
     lines.push(
-      `${check.status.padEnd(6)}  ${check.id.padEnd(width)}  ${check.detail}`,
+      `${check.status.padEnd(6)}  ${check.id.padEnd(width)}  ${detail}`,
     );
     if (check.hint)
       lines.push(`${' '.repeat(8 + width + 2)}fix: ${check.hint}`);

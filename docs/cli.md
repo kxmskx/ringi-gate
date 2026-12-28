@@ -63,10 +63,11 @@ the next run.
 
 ## What a repository needs
 
-- `package.json` with `packageManager` pinned to an exact pnpm version, that
+- `package.json` with `packageManager` pinned to an exact pnpm version, 11.3.0
+  or newer ([why](profile.md#pnpm-settings)), that
   pnpm version in the local Corepack cache, and dependencies installed with
-  pnpm; or an [npm project](profile.md#npm-projects) with `package-lock.json`
-  and dependencies installed with `npm ci`;
+  pnpm; or an [npm project](profile.md#npm-projects) with a `package-lock.json`
+  that Git does not ignore, and dependencies installed with `npm ci`;
 - `AGENTS.md` and `CLAUDE.md` at the root;
 - `ringi.config.mjs` at the root (the profile; `ringi init` writes a first
   one), committed together with the modules it imports;
@@ -116,7 +117,8 @@ ringi init [--host <host>] [--dry-run]
 ```
 
 Run it in the root of a Git repository (the directory that contains `.git`);
-anywhere else it stops with exit code `1` and writes nothing. It creates:
+anywhere else it stops with exit code `1` and writes nothing, and so it does when it
+is [unclear](profile.md#npm-projects) whether the project uses npm or pnpm. It creates:
 
 - `ringi.config.mjs`: a profile whose gates are `pnpm run check`,
   `pnpm run lint` and `pnpm run test` for those of the scripts `check`,
@@ -185,13 +187,18 @@ ringi doctor [--json]
 ```
 
 Read-only checks of the repository of the current directory and of this
-machine. `doctor` calls no model and uses no network; the only processes it
-starts are read-only Git commands, in an npm project `npm` for its version and
-settings, and the agent CLIs' version commands
+machine. `doctor` calls no model, uses no network and changes nothing in the
+repository; the only processes it starts are read-only Git commands, the
+pinned `pnpm` (or `npm`) for its version, its settings and an offline check of
+the lockfile, and the agent CLIs' version commands
 (`codex --version`, `claude --version`), the same ones the run's preflight
-starts. It does load `ringi.config.mjs`, which runs the profile's own code,
+starts. It removes its files from the system temporary directory, also after an
+interrupt; only the cache of Node.js that Corepack keeps there
+(`node-compile-cache`) stays, as after a run. It does load `ringi.config.mjs`, which runs the profile's own code,
 as a run does, but only after `profile-committed` found it committed and
-equal to `HEAD`; otherwise it is not imported.
+equal to `HEAD`; otherwise it is not imported. Only then does it start pnpm,
+which runs the pnpmfile of the project even for `pnpm --version`, as in a run,
+also a pnpmfile that is not committed.
 
 Each check has the status `ok`, `warn` or `fail`. A check that failed has a
 short hint (`fix:` in the table, `hint` in JSON) and, when the failure came
@@ -205,24 +212,21 @@ depends on a failed one is `warn` with `not checked: … failed`.
 | `runner-location` | the runner installation (the directory of `bin/` and `scripts/`) lies outside the repository; inside it (for example `node_modules/ringi-gate`) the check is `warn`, with the hint to install the runner outside (globally or through `npx` from the npm cache): a writer can change those files, and a change made before a run is not detected | `RUNNER_ROOT` |
 | `branch` | a branch is checked out and it is not `main` or `master` | `readBranch`, `WORKING_BRANCHES_BLOCKED` |
 | `staged-changes` | nothing is staged in the repository's index | `assertNoStagedChanges` |
-| `package-manager` | `package.json` has `packageManager: pnpm@<exact version>`, or the project is an [npm project](profile.md#npm-projects) and the npm on `PATH` has the right version and usable settings | `readPackageManager`, `checkNpmProject` |
+| `package-manager` | `package.json` has `packageManager: pnpm@<exact version>`, 11.3.0 or newer, or the project is an [npm project](profile.md#npm-projects) and the npm on `PATH` has the right version and usable settings | `readPackageManager`, `assertSupportedPnpmVersion`, `checkNpmProject` |
 | `corepack-cache` | that pnpm version is in the local Corepack cache (no symbolic links, within the size limits, integrity suffix matching when present); no such entry in an npm project | `resolveCorepackHome`, `walkCorepackTree`, `validatePinnedCorepackIntegrity` |
 | `agents-md`, `claude-md` | `AGENTS.md` and `CLAUDE.md` can be read at the repository root | the same `readFile` as the run |
 | `host-limit` | only when `.claude/settings.json` or `.claude/settings.local.json` has the hook of `ringi init --host claude`: Claude Code gives a check at least 30 minutes, otherwise `warn` with the entry to add (see [agent-hosts.md](agent-hosts.md#the-time-limit-of-claude-code)); reads these two files and the environment, not the settings of the user | — |
 | `profile-committed` | before the import: the bytes of `ringi.config.mjs` on disk hash to the blob of `HEAD:ringi.config.mjs` and of its index entry, a regular file without `skip-worktree` or `assume-unchanged` (no `git status`, no fsmonitor, no filters; see [profile.md](profile.md#protection-of-ringiconfigmjs)); otherwise, also when Git cannot be read, `fail` with `PROFILE_UNCOMMITTED`, the profile is not imported and the checks that need it are `not checked` | `readUncommittedProjectProfileFiles` |
 | `profile` | `ringi.config.mjs` exists, loads under the rules of [profile.md](profile.md#protection-of-ringiconfigmjs), passes the profile validation and the run's fingerprint check right after the load, and every module it imports is committed and equal to `HEAD` (otherwise `PROFILE_UNCOMMITTED`; their code has run by then), and every check runs with `git` or the package manager of the project | `assertCheckPrograms`, `loadProjectProfile` (which uses `resolveRunnerProfile`), `assertProjectProfileUnchanged`, `readUncommittedProjectProfileFiles` |
+| `dependencies` | the package manager runs in the isolated environment of a run, the gates can run ([pnpm settings](profile.md#pnpm-settings), [npm projects](profile.md#npm-projects)), and the lockfile, the manifests and the installed dependencies agree; the code and the advice are those of the run | `createDependencyMetadataFingerprint`, `createDependencyInputFingerprint`, `createCheckEnvironment`, `verifyInstalledDependencyState` |
 | `providers` | the profile's implementer and reviewer map to provider modules that serve those roles; a module that breaks the role rules fails here with `PROVIDER_ROLE_NOT_ALLOWED` | `resolveRunnerProfile`, `roleProvider` |
 | `repository-layout` | for an implementer whose Git directory is checked (Claude Code, modules from `providerModules`): no linked worktree, submodule or object alternates | `assertImplementerRepositoryLayout` |
 | `implementer-cli` | the implementer CLI answers `--version`, and its module's preflight accepts the version and platform (Codex CLI and Claude Code: any version, on macOS or Linux); `warn` with `UNPROBED_VERSION` and the probed versions when the module lists `probedVersions` for the role and the version is not one of them or cannot be read (see [providers.md](providers.md#contract)) | `environmentReport` |
-| `reviewer-cli` | the reviewer CLI answers `--version`, and its module's preflight, when it has one, accepts the version and platform (Claude Code: any version, on macOS or Linux); `warn` with `UNPROBED_VERSION` as for `implementer-cli` | `environmentReport` |
+| `reviewer-cli` | also when `implementer-cli` failed: the reviewer CLI answers `--version`, and its module's preflight, when it has one, accepts the version and platform (Claude Code: any version, on macOS or Linux); `warn` with `UNPROBED_VERSION` as for `implementer-cli` | `environmentReport` |
 
 These are the preflight steps of a run, not all of them: a run also checks
-the task file, the secret scan, the dependency fingerprints and installed
-dependency state, and copies the Corepack cache and runs the pinned
-`pnpm --version` in an isolated environment, and checks the
-[pnpm settings](profile.md#pnpm-settings) and gates (in an npm project it runs
-`npm ls` and `npm ci --dry-run`). `doctor` passing does not
-guarantee that a run's preflight passes.
+the task file and scans for secrets. When no check of `doctor` fails, a run
+does not stop at the dependencies, but something else can still stop it.
 
 Output: a table on standard output, or with `--json` an object
 `{ schemaVersion: 1, status: 'ok' | 'fail', summary: { ok, warn, fail },
@@ -246,12 +250,13 @@ ok      agents-md          AGENTS.md present
 ok      claude-md          CLAUDE.md present
 ok      profile-committed  ringi.config.mjs is committed and matches HEAD (checked before the import)
 ok      profile            ringi.config.mjs valid; 1 module(s), sha256 e3a2ab45081e
+ok      dependencies       installed as the lockfile says; the gates can run
 ok      providers          implementer codex, reviewer claude
 ok      repository-layout  layout accepted for implementer codex
 ok      implementer-cli    codex: codex-cli 0.160.0
 ok      reviewer-cli       claude: 2.1.285 (Claude Code)
 
-ringi doctor: 15 ok, 0 warn, 0 fail
+ringi doctor: 16 ok, 0 warn, 0 fail
 ```
 
 ## `ringi run`

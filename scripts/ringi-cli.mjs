@@ -37,6 +37,7 @@ import {
   runDoctor,
 } from './ringi-doctor.mjs';
 import { CI_HELP, ciCommand } from './ringi-ci.mjs';
+import { createCopyRunner, guardCopy } from './ringi-copy.mjs';
 import { HOOK_HELP, hookCommand, HOSTS } from './ringi-hook.mjs';
 import { runHostInit, runInit } from './ringi-init.mjs';
 import {
@@ -91,8 +92,8 @@ Options:
 
 Checks Node.js, Git, the branch, staged changes, package.json and the pnpm
 Corepack cache or npm, AGENTS.md and CLAUDE.md, ringi.config.mjs and its providers,
-and the agent CLIs (their --version only), with the runner's own preflight
-functions. Read-only; no model calls, no network.
+the installed dependencies and the agent CLIs (their --version only), with the
+runner's own preflight functions. Read-only; no model calls, no network.
 
 Options:
   --json      Print the result as JSON
@@ -332,7 +333,27 @@ async function doctorCommand(args) {
       `unknown option or argument ${JSON.stringify(unknown)} for doctor.`,
       COMMAND_HELP.doctor,
     );
-  const result = await runDoctor();
+  const { runner, last } = createCopyRunner();
+  // A signal during these checks first ends the package manager, and the
+  // check removes its temporary files; then the signal ends this process.
+  const guarded = async (check) => {
+    let received;
+    const guard = guardCopy({
+      runner,
+      last,
+      directory: () => undefined,
+      onInterrupt: (signal) => {
+        received = signal;
+      },
+    });
+    try {
+      return await check();
+    } finally {
+      guard.release();
+      if (received) process.kill(process.pid, received);
+    }
+  };
+  const result = await runDoctor({ runner, guarded });
   write(
     process.stdout,
     args.includes('--json')

@@ -463,7 +463,8 @@ flowchart TD
    `codex --version` (and `claude --version` when review is required), reads
    `AGENTS.md` and `CLAUDE.md` from the repository root, and prepares isolated
    Corepack caches with network disabled for the pinned pnpm version
-   (`packageManager` in `package.json` must be `pnpm@<exact version>`). It then
+   (`packageManager` in `package.json` must be `pnpm@<exact version>`, 11.3.0 or
+   newer). It then
    checks that the pnpm gates can run
    ([pnpm settings](profile.md#pnpm-settings)). In an
    [npm project](profile.md#npm-projects) it checks the version and the

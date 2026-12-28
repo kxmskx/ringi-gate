@@ -282,6 +282,18 @@ recognized in both languages, whatever the locale.
 
 ### pnpm settings
 
+Ringi needs pnpm 11.3.0 or newer. An older version in `packageManager` stops a
+run, and fails `ringi doctor`, with `INVALID_PACKAGE_MANAGER` before pnpm
+starts:
+
+- pnpm 10 (measured with 10.33.4) also takes the settings below from the `.npmrc`
+  of the project and of the directories below it. It does not read the variables
+  with which Ringi overrides them, `pnpm-workspace.yaml` wins over those it reads,
+  and a value `false` does not reach a pnpm that a script starts. A check could
+  pass although its script did not run or failed.
+- pnpm 11.0 to 11.2 do not have `--trust-lockfile`, with which Ringi checks the
+  manifests against the lockfile offline.
+
 In a pnpm project some settings and gates make `pnpm run` exit with 0 although
 the script of the gate did not run. Measured with pnpm 11.20.0, which reads
 settings from `pnpm-workspace.yaml`, but not from the `.npmrc` of the project
@@ -319,6 +331,9 @@ version is refused, because Ringi would not check it. Without the field, a
 project is an npm project when it has `package-lock.json` and no
 `pnpm-lock.yaml`, `yarn.lock`, `bun.lock` or `bun.lockb`; more than one lockfile
 stops with `INVALID_PACKAGE_MANAGER`. `npm-shrinkwrap.json` is not supported.
+Without the field, any lockfile and `pnpm-workspace.yaml`, Ringi does not guess:
+`ringi init`, `doctor` and `run` stop with the same code. With npm, run
+`npm install --package-lock` in the root of the repository; with pnpm, pin a version.
 
 ```js
 checks: {
@@ -357,7 +372,9 @@ checks: {
   optional package may be missing), the version of every installed package on
   disk with that record, the dependencies in every `package.json` with the
   lockfile, and runs `npm ls --all` and `npm ci --dry-run`, both offline.
-  The lockfile must have version 2 or 3 and must not be ignored by Git.
+  The lockfile must have version 2 or 3 and must not be ignored by Git. A
+  project that ignores it has to track it: `git add -f :/package-lock.json` and a
+  commit.
 - Known limits: a file changed by hand inside an installed package is not
   detected, only another version. The two npm commands take about 2 seconds each
   for 1,500 packages, but 20 seconds and more for 4,000 (`npm ci` has the same

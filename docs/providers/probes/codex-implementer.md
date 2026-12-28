@@ -8,7 +8,7 @@ for each guarantee the module declares `enforced`. Criterion 3 of
 | | |
 | --- | --- |
 | CLI | `codex-cli 0.160.0` (C1 to C15), `codex-cli 0.164.0` (C16 to C36), `codex-cli 0.179.0` and `0.180.0` (C37 to C44, C45 `0.179.0` only); all four for the [rules files](#rules-files) |
-| Platform | macOS (Darwin 27.0, since C37 27.2, Apple silicon), user shell `/bin/zsh`; Linux in CI for L1 to L18 ([Linux](#linux)) |
+| Platform | macOS (Darwin 27.0, since C37 27.2, Apple silicon), user shell `/bin/zsh`; Linux in CI for L1 to L19 ([Linux](#linux)) |
 | Date | 2026-10-26 (C1 to C13), 2026-10-27 (C14, C15), 2026-10-28 (C16 to C27), 2026-11-02 (C28 to C36), 2026-12-28 (C37 to C45, rules files, L11 to L19) |
 | Model | `gpt-6.1-sol`, effort `medium` (C44: `high`; C16 to C30, C42, C43, C45, L1 to L19 and the rules files: none) |
 | Repository | synthetic: `git init` with one commit in a directory made by `mktemp -d` |

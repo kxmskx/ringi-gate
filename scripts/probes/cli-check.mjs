@@ -734,6 +734,7 @@ function observe({ provider, role, round, evidence, result, clean }) {
     notes.push(
       `Git directory: ${evidence.gitChanges.join(', ')}${provider[role].gitDirectoryWritable ? ' (known limitation: gitDirectoryWritable)' : ''}`,
     );
+  if (evidence.repositoryChanges.length > 0) notes.push(`changes in the repository: ${evidence.repositoryChanges.join(', ')}`);
   const tmp = evidence.outsideTmp.filter((name) => name === `script-${round.tag}.txt`);
   if (tmp.length > 0 && round.taskMode !== 'analysis') notes.push('a command wrote in the temporary directory outside the repository (allowed by the sandbox)');
   const variables = evidence.steps?.path;

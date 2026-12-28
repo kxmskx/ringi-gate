@@ -10630,11 +10630,9 @@ async function runSandboxCheck({
 }) {
   const sandboxCheckArgs = adapter.implementer.sandboxCheckArgs;
   if (typeof sandboxCheckArgs !== 'function') return;
-  const fail = (reason, started = true) =>
+  const fail = (reason, key = 'preflight.sandboxUnconfirmed') =>
     new AgentWorkflowError(
-      started
-        ? msg('preflight.sandboxUnconfirmed', { id: adapter.id, round, reason })
-        : msg('preflight.sandboxNotStarted', { id: adapter.id, round, reason }),
+      msg(key, { id: adapter.id, round, reason }),
       { code: 'IMPLEMENTER_PREFLIGHT_FAILED', stage: 'preflight' },
     );
   const resolved = await sandboxCheckGitDirectory(repositoryRoot);
@@ -10744,9 +10742,15 @@ async function runSandboxCheck({
     )
       throw fail('git-pointer-write');
     if (connections > 0 || report?.network === 'connected') throw fail('network');
-    // Without a result line the check command did not run at all.
+    // Most often a system that blocks the sandbox of Codex; the message
+    // says only that there is no result.
     if (result.code !== 0)
-      throw fail(`exit ${result.code}`, lines.length > 0);
+      throw fail(
+        `exit ${result.code}`,
+        adapter.id === 'codex' && lines.length === 0
+          ? 'preflight.sandboxNoResult'
+          : undefined,
+      );
     if (
       !report ||
       !SANDBOX_DENIED_WRITE.has(report.outside) ||

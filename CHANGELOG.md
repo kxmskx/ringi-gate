@@ -5,7 +5,7 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
-## 2.7.0 — 2026-12-28
+## 2.7.0 — 2026-12-29
 
 A run that was stopped under 2.6.3 cannot be continued with `--resume` in 2.7.0, as
 with every new version: start it again.
@@ -20,15 +20,20 @@ with every new version: start it again.
   - Checked in GitHub Actions on Ubuntu 26.04 with Codex 0.164.0 and 0.180.0, also in a
     linked worktree and a submodule: writes outside the project and to the Git
     directory were refused, and so was a connection to a server on the same computer.
-    Saved Codex rules did not let a command out of the sandbox. Whole rounds with a
-    local server in place of the model: TODO-CI.
+    Saved Codex rules did not let a command out of the sandbox. The same held in
+    whole rounds of Codex (new, resumed, read-only) with a local server in place of the
+    model; as on macOS, a round that writes may also write to the temporary directory.
   - **Not checked: a round with a real model on Linux**, and other distributions. The
     `codex` writer stays experimental.
   - On Ubuntu 24.04 the system blocks this sandbox by default, so the run still stops
     before the writer starts.
-- **The stop now says what happened** when the sandbox does not start: that the writer
-  was not started, that the round changed nothing, and that Ubuntu 24.04 blocks the
-  sandbox by default. [Codex on Linux](docs/providers.md#codex-on-linux) lists what was
+  - **Use Codex 0.180.0 or newer on Linux.** With 0.164.0 a command went on after the run
+    was stopped (timeout or Ctrl+C) and changed the project later, still in the sandbox.
+    We did not check the versions between the two.
+- **The stop now says more** when the check of the Codex sandbox ends without a result:
+  the terminal points to the page about Linux, and the report says that the writer was
+  not started, that the round changed nothing, and that Ubuntu 24.04 blocks the sandbox
+  by default. [Codex on Linux](docs/providers.md#codex-on-linux) lists what was
   checked. `ringi doctor` does not check the sandbox.
 - Known limitation on Linux: in the sandbox of Codex, programs in Node.js that start
   other programs through pipes can get `EPERM` or lose output. The writer may be unable to

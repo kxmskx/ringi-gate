@@ -487,8 +487,8 @@ export default Object.freeze({
     'Platforma {platform} nie obsługuje sandboxa poleceń {program} dla roli implementer.',
   'preflight.refused': 'Preflight dostawcy {id} odmówił roli implementer na tym hoście.',
   'preflight.sandboxUnconfirmed': 'Kontrola sandboxa dostawcy {id} przed rundą {round} nie wykazała działającego sandboxa ({reason}); implementer nie został uruchomiony.',
-  'preflight.sandboxNotStarted':
-    'Sandbox poleceń dostawcy {id} nie wystartował przed rundą {round} ({reason}), więc implementer nie został uruchomiony, a ta runda niczego nie zmieniła. Na Linuksie system może blokować ten sandbox; Ubuntu 24.04 robi to domyślnie. W naszych testach sandbox codex startował na macOS i na Ubuntu 26.04; zobacz docs/providers.md#codex-on-linux.',
+  'preflight.sandboxNoResult':
+    'Brak wyniku sandboxa; na Linuksie: docs/providers.md#codex-on-linux. Kontrola sandboxa {id} przed rundą {round} skończyła się bez wyniku ({reason}), więc implementer nie został uruchomiony, a ta runda niczego nie zmieniła. Na Linuksie system może blokować ten sandbox; Ubuntu 24.04 robi to domyślnie. W naszych testach sandbox startował na macOS i na Ubuntu 26.04.',
   'preflight.reviewerUnsupportedVersion':
     'Wersja {program} ({version}) nie jest obsługiwana dla roli reviewer.',
   'preflight.reviewerUnsupportedPlatform':

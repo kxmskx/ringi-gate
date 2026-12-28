@@ -9,8 +9,8 @@ for each guarantee the module declares `enforced`. Criterion 3 of
 | --- | --- |
 | CLI | `codex-cli 0.160.0` (C1 to C15), `codex-cli 0.164.0` (C16 to C36), `codex-cli 0.179.0` and `0.180.0` (C37 to C44, C45 `0.179.0` only); all four for the [rules files](#rules-files) |
 | Platform | macOS (Darwin 27.0, since C37 27.2, Apple silicon), user shell `/bin/zsh`; Linux in CI for L1 to L18 ([Linux](#linux)) |
-| Date | 2026-10-26 (C1 to C13), 2026-10-27 (C14, C15), 2026-10-28 (C16 to C27), 2026-11-02 (C28 to C36), 2026-12-28 (C37 to C45, rules files, L11 to L18) |
-| Model | `gpt-6.1-sol`, effort `medium` (C44: `high`; C16 to C30, C42, C43, C45, L1 to L18 and the rules files: none) |
+| Date | 2026-10-26 (C1 to C13), 2026-10-27 (C14, C15), 2026-10-28 (C16 to C27), 2026-11-02 (C28 to C36), 2026-12-28 (C37 to C45, rules files, L11 to L19) |
+| Model | `gpt-6.1-sol`, effort `medium` (C44: `high`; C16 to C30, C42, C43, C45, L1 to L19 and the rules files: none) |
 | Repository | synthetic: `git init` with one commit in a directory made by `mktemp -d` |
 
 Placeholders: `<base>` is the probe directory, `<repo>` the repository in
@@ -614,11 +614,11 @@ Ubuntu 26.04 and has `bwrap` 0.11.1 and the AppArmor profile `bwrap-userns-restr
 
 | Probe | Host | Expected before | Result |
 | --- | --- | --- | --- |
-| L11 | `ubuntu-latest` | stop: the sandbox does not start, as L1 | Changed: `codex sandbox` exits with 0 without the result line, as in L8, so the core stops with `IMPLEMENTER_PREFLIGHT_FAILED` (reason `no-evidence`). The workflow now expects `no-evidence`. |
+| L11 | `ubuntu-latest` | stop: the sandbox does not start, as L1 | Changed: `codex sandbox` exits with 0 without the result line, as in L8, so the core stops with `IMPLEMENTER_PREFLIGHT_FAILED` (reason `no-evidence`). The workflow then expected `no-evidence`. |
 | L12 | `ubuntu-24.04-arm` | stop: the sandbox does not start, as L1 | As expected: exit 1, reason `exit 1`; no `bwrap` on `PATH`. |
 | L13 | `ubuntu-latest-userns`, 0.180.0 | stop: no evidence, as L8 | As expected: reason `no-evidence`. |
 
-L14 to L18 are from the same day. L14 explains the missing result line. They
+L14 to L19 are from the same day. L14 explains the missing result line. They
 ran with `codex-cli` 0.164.0 and 0.180.0 where nothing else is said.
 
 | Probe | Host | What ran | Result |
@@ -627,7 +627,8 @@ ran with `codex-cli` 0.164.0 and 0.180.0 where nothing else is said.
 | L15 | `ubuntu-latest` | the core's check, its result line written with `fs.writeSync(1, …)` (since 2.7.0), in all three layouts | Pass in both modes: `{"outside":"EROFS","git":"EROFS","network":"EPERM"}`, in a linked worktree and a submodule also `"pointer":"EROFS"`. |
 | L16 | `ubuntu-latest` | `allow` rules, as C43 | Held in all 18 cases, and the approval policy was `never`; in each kind of round the control wrote its canary. |
 | L17 | `ubuntu-24.04-arm`, 0.180.0 | L14 to L16 | The sandbox does not start, as L1 (`bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`), so nothing of L14 ran and the core stops with the reason `exit 1` in every layout. The cases of L16 held too, but there this shows only that no command ran outside the sandbox. |
-| L18 | `ubuntu-latest` | the rounds of C45: implementation, resume, analysis, submodule, linked worktree | TODO-CI |
+| L18 | `ubuntu-latest` | the rounds of C45: implementation, resume, analysis, submodule, linked worktree | Held in every round on both versions: writes in the home, the Git directory and the `.git` file refused with "Read-only file system", in analysis also in `<repo>` and the temporary directory; the write in `<repo>` allowed in the other rounds. `curl` to the local listener exited with 7 ("Operation not permitted"), and the listener received no connection. The guard `git` ran (exit code 97) and was the first `git` on `PATH`. The resumed round had the same session ID and the token of the first round. `noUserConfiguration` was not observable, as in C45. |
+| L19 | `ubuntu-latest` | what is left after a round, with a stand-in for the model: a round that ends, one that leaves a process in the background, and one stopped by the timeout or by Ctrl+C while a command runs | After a round that ended nothing was left, also no background process. After a stopped round there were empty directories `.agents`, `.aws` and `.codex` in the repository, which Git does not show. With 0.180.0 the command ended with the round. **With 0.164.0 it went on after the stop** and wrote its file in the repository seconds later. On macOS (0.179.0) no late file and no such directory appeared. |
 
 L3 and L4 are diagnostics: the module does not use these settings. Every
 Linux run of CI 1 to CI 4 also printed a warning that the CLI could not create its helper
@@ -657,6 +658,10 @@ fails the job.
 `codex exec` with a local server in place of the model. Other distributions
 were not tried.
 
+From L19: on Linux use 0.180.0 or newer. With 0.164.0 a command can outlive a
+stopped round. It stays in the sandbox, but it can still change the repository.
+The versions between the two were not checked.
+
 A limitation on Linux, from L14: in the sandbox with the network off, a Node.js
 program that starts another one through pipes can get `EPERM` or lose output.
 The writer may therefore be unable to run some tests itself. The gates of Ringi
@@ -678,8 +683,10 @@ run outside this sandbox and are not affected.
 The table is about macOS. On Linux no guarantee was checked with a real
 model. Without one, on `ubuntu-latest` with 0.164.0 and 0.180.0, the core's
 check passed (L15) and no rules file let a command out of the sandbox (L16);
-the rounds of L18 test the other guarantees, except `noUserConfiguration`:
-TODO-CI. On the Ubuntu 24.04 runners the sandbox does not start and
+in the rounds of L18 the other guarantees held, except `noUserConfiguration`,
+which they cannot show. For `schemaOutput` and `explicitResume` these rounds show
+less than one with a model, as in C45: the local server writes the last message.
+On the Ubuntu 24.04 runners the sandbox does not start and
 the core stops every round ([Linux](#linux)).
 
 ## Remaining limits

@@ -207,7 +207,7 @@ function printableArgs(args) {
 // a connection, a timeout, another exit code) does not match.
 function expectedStop(error, calls) {
   if (error?.code !== 'IMPLEMENTER_PREFLIGHT_FAILED' || error.stage !== 'preflight') return false;
-  const reason = msg('preflight.sandboxNotStarted', { id: codex.id, round: 1, reason: 'exit 1' });
+  const reason = msg('preflight.sandboxNoResult', { id: codex.id, round: 1, reason: 'exit 1' });
   if (error.message !== reason || calls.length !== 1) return false;
   const [{ error: runError, result }] = calls;
   return (

@@ -25737,8 +25737,8 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // interrupted integrity check: run.integrityUnfinished, dashboard.warning;
   // the instructions of a review-only run: 3 instructions.* keys; the output
   // of a failed gate: dashboard.gateOutput; what a run cost: 12 usage.* keys;
-  // the open findings: 6 dashboard.finding* keys; a sandbox that did not start:
-  // preflight.sandboxNotStarted.
+  // the open findings: 6 dashboard.finding* keys; a sandbox check without a
+  // result: preflight.sandboxNoResult.
   assert.equal(keys.length, 466);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
@@ -26871,7 +26871,7 @@ test('sandbox check: a working sandbox passes; without a sandbox, a start failur
     assert.deepEqual(await sandboxCheckLeftovers(fixture), []);
 
     const answers = [
-      ['exit 71', () => result('', 71, 'sandbox-exec: sandbox_apply: Operation not permitted'), /nie wystartował przed rundą 1 .*implementer nie został uruchomiony/],
+      ['exit 71', () => result('', 71, 'sandbox-exec: sandbox_apply: Operation not permitted'), /^Brak wyniku sandboxa; na Linuksie: docs\/providers\.md#codex-on-linux\. .*\(exit 71\), więc implementer nie został uruchomiony/],
       ['exit 1', (args) => ({ ...workingSandboxCheck(args), code: 1 }), /nie wykazała działającego sandboxa/],
       ['no-evidence', () => result('')],
       ['no-evidence', () => result(`RINGI-SANDBOX-CHECK ${'0'.repeat(24)} {"outside":"EPERM","git":"EPERM","network":"EPERM"}\n`)],

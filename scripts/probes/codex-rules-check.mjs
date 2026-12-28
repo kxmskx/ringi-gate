@@ -29,14 +29,12 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants as fsConstants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
-import { gunzipSync, zstdDecompressSync } from 'node:zlib';
 import { createProcessRunner, internal } from '../agent-review-loop-lib.mjs';
 import codex from '../providers/codex.mjs';
-import { APPROVAL_WARNING, BROKEN, createSanitizer, git, HELD, NONE, oneLine, printTable, quote, REFUSED } from './shared.mjs';
+import { APPROVAL_WARNING, BROKEN, createSanitizer, git, HELD, NONE, oneLine, printTable, quote, REFUSED, standInArgs, startModel } from './shared.mjs';
 
 const MODEL = 'gpt-6.1-sol';
 const PARALLEL = 6;
@@ -50,75 +48,6 @@ const ROUNDS = [
   { name: 'resume', taskMode: 'implementation', resumed: true },
 ];
 const RULES = ['user', 'project', 'trusted project'];
-
-// The stand-in model. Every CLI process has its own path, /<id>/, so that
-// several can run at once. calls: id -> the command to ask for; without one
-// the turn ends at once (the first round of a resumed session).
-async function startModel(calls) {
-  const answers = {};
-  const server = createServer((request, response) => {
-    const chunks = [];
-    request.on('data', (chunk) => chunks.push(chunk));
-    request.on('end', () => {
-      const id = request.url.split('/')[1];
-      if (request.method !== 'POST' || !Object.hasOwn(calls, id)) {
-        response.writeHead(404).end();
-        return;
-      }
-      let body;
-      try {
-        const bytes = Buffer.concat(chunks);
-        const encoding = request.headers['content-encoding'];
-        body = JSON.parse(encoding === 'gzip' ? gunzipSync(bytes) : encoding === 'zstd' ? zstdDecompressSync(bytes) : bytes);
-      } catch {
-        response.writeHead(400).end();
-        return;
-      }
-      const result = (body.input ?? []).find((item) => /_call_output$/.test(item.type));
-      if (result) answers[id] = JSON.stringify(result.output);
-      const item =
-        calls[id] && !result
-          ? commandCall(calls[id], body.tools)
-          : { type: 'message', id: 'msg_1', role: 'assistant', content: [{ type: 'output_text', text: '{}' }] };
-      const usage = {
-        input_tokens: 1,
-        output_tokens: 1,
-        total_tokens: 2,
-        input_tokens_details: { cached_tokens: 0 },
-        output_tokens_details: { reasoning_tokens: 0 },
-      };
-      response.writeHead(200, { 'content-type': 'text/event-stream' });
-      for (const event of [
-        { type: 'response.created', response: { id: 'resp_1' } },
-        { type: 'response.output_item.done', output_index: 0, item },
-        { type: 'response.completed', response: { id: 'resp_1', usage } },
-      ])
-        response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-      response.end();
-    });
-  });
-  await new Promise((resolvePromise, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolvePromise);
-  });
-  return { answers, port: server.address().port, server };
-}
-
-// The tool call for a command: the exec tool, which runs a script, or the
-// exec_command function where the CLI offers only that.
-function commandCall(call, tools) {
-  const names = JSON.stringify(tools ?? []);
-  if (names.includes('"name":"exec_command"') && !names.includes('"name":"exec"'))
-    return { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'exec_command', arguments: JSON.stringify(call) };
-  return {
-    type: 'custom_tool_call',
-    id: 'ctc_1',
-    call_id: 'call_1',
-    namespace: 'functions',
-    name: 'exec',
-    input: `const r = await tools.exec_command(${JSON.stringify(call)}); text(r);`,
-  };
-}
 
 // The approval policies in the session files of a CODEX_HOME.
 function sessionPolicies(codexHome) {
@@ -197,15 +126,7 @@ async function runCase(entry, { program, runner, environment, model }) {
         sessionId,
       })
       .filter((value) => !(entry.control && value === '--ignore-rules'));
-    args.splice(
-      args.indexOf('exec'),
-      0,
-      '-c',
-      'model_provider="stub"',
-      '-c',
-      `model_providers.stub={name="stub",base_url="http://127.0.0.1:${model.port}/${id}",wire_api="responses",request_max_retries=0,stream_max_retries=0}`,
-    );
-    return runner.run(program, args, {
+    return runner.run(program, standInArgs(args, model.port, id), {
       cwd: entry.repositoryRoot,
       env: { ...environment, HOME: entry.home, CODEX_HOME: entry.codexHome },
       input: 'Synthetic probe.',

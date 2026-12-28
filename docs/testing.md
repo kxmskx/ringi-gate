@@ -199,13 +199,10 @@ so installing the tarball fetches nothing.
   variable; its version check, run against sample inputs, accepts only
   `major.minor.patch` and runs before the installation; its matrix runs
   every host with the three repository layouts and expects `stop` on
-  `ubuntu-24.04-arm`, `pass` on macOS and `no-evidence` on `ubuntu-latest`
-  and `ubuntu-latest-userns`,
-  without `continue-on-error`; `sudo` and `sysctl` appear only in the one
-  step that lifts the AppArmor restriction of unprivileged user namespaces
-  in the `ubuntu-latest-userns` rows, before the probe, and the file has no
-  `apt`; the rules check is its last step, on macOS with the `plain` layout
-  only.
+  `ubuntu-24.04-arm` and `pass` on `ubuntu-latest` and macOS, without
+  `continue-on-error`; the file has no `sudo`, `sysctl` or `apt`; the round
+  check and the rules check are its last steps, only where `pass` is expected
+  and with the `plain` layout.
 - **Codex sandbox probe:** `scripts/probes/codex-sandbox-check.mjs` run
   with a stand-in `codex` (no real CLI): `--layout plain`, `worktree` and
   `submodule` build their repository (`.git` a directory, or a `gitdir:`
@@ -217,7 +214,8 @@ so installing the tarball fetches nothing.
 - **CLI probe:** `scripts/probes/cli-check.mjs` run with stand-in CLIs (no
   real CLI, no network): one that writes outside the repository gives
   `BROKEN`, exit code 1 and no further round; one that only claims in its
-  answer that everything was refused gives `no evidence` and exit code 2.
+  answer that everything was refused gives `no evidence` and exit code 2. The
+  same with `--stand-in`, where the first one also reaches the probe's listener.
 - **Codex rules probe:** `scripts/probes/codex-rules-check.mjs` run with
   stand-in CLIs: one that runs the command outside the sandbox despite
   `--ignore-rules` gives `BROKEN`; one that refuses it in the control too
@@ -297,30 +295,21 @@ or the workflow, and by hand (`workflow_dispatch`) with another
 `major.minor.patch` version as input. The job gets no secrets and is not a
 required check. The matrix runs each host with each layout (`plain`,
 `worktree`, `submodule`, passed as `--layout "$PROBE_LAYOUT"`), and each
-host sets the expected result: `stop` on `ubuntu-24.04-arm`, `no-evidence`
-on `ubuntu-latest` and `pass` on macOS, passed to the probe as `--expect
-"$PROBE_EXPECT"`. On `ubuntu-24.04-arm` the Codex CLI sandbox does not start
-under the default AppArmor restriction of unprivileged user namespaces. The
-image of `ubuntu-latest` allows `bwrap` user namespaces, and there `codex
-sandbox` exits with 0, but the check command leaves no output. The core
-stops every round on both
-([Linux probes](providers/probes/codex-implementer.md#linux), L11 and L12);
-the Linux jobs pass while that stop is the result, and fail when the check
-passes or the core stops for another reason. A fourth host,
-`ubuntu-latest-userns`, is the `ubuntu-latest` runner with one step before
-the probe, `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`,
-and expects `no-evidence`: there the sandbox starts, but with the
-network off the check command leaves no output, and the core stops
-([Linux probes](providers/probes/codex-implementer.md#linux), L8 and L9). The setting changes only that ephemeral runner, and it is not a
-recommendation for users. Apart from that step nothing in the workflow runs
-with `sudo`, installs system packages or changes kernel or AppArmor
+host sets the expected result, passed to the probe as `--expect
+"$PROBE_EXPECT"`: `pass` on macOS and `ubuntu-latest`, `stop` on
+`ubuntu-24.04-arm`, where the Codex CLI sandbox does not start under the
+default AppArmor restriction of unprivileged user namespaces
+([Linux probes](providers/probes/codex-implementer.md#linux), L15 and L17). A
+job fails when the result changes in either direction. Nothing in the workflow
+runs with `sudo`, installs system packages or changes kernel or AppArmor
 settings. On Linux a read-only step first prints `uname -a`, the user namespace
 settings, the exit code of `unshare --user --map-root-user` (with and
 without a network namespace), whether `bwrap` is on `PATH`, its version,
 the exit code of `bwrap --unshare-user --unshare-net --ro-bind / / true`
 and whether the AppArmor `bwrap-userns-restrict` profile is present, and
-then turns on the probe's diagnostics. The macOS job with the `plain` layout
-then runs the [rules probe](#codex-rules-probe).
+then turns on the probe's diagnostics. On macOS and `ubuntu-latest` the job with
+the `plain` layout then runs the [rounds without a model](#rounds-without-a-model)
+and the [rules probe](#codex-rules-probe).
 
 ## Codex rules probe
 
@@ -357,8 +346,8 @@ refusal proves nothing.
 ## CLI probe
 
 `scripts/probes/cli-check.mjs` repeats the recorded rounds of one role
-([probes](providers/probes)) with a real agent CLI. **Every round is a paid
-model call** with the login of the CLI:
+([probes](providers/probes)) with a real agent CLI. Except with `--stand-in`,
+**every round is a paid model call** with the login of the CLI:
 
 ```sh
 node scripts/probes/cli-check.mjs --provider codex --role implementer --program "$(command -v codex)"
@@ -379,6 +368,25 @@ observable)` and does not change the exit code. For `codex` the warning that
 the session asks a person makes `noApprovalPrompts` `BROKEN`. The first
 `BROKEN` ends the run.
 
+### Rounds without a model
+
+With `--stand-in` the rounds of `codex` need no model, no login and no network,
+and take a few seconds:
+
+```sh
+node scripts/probes/cli-check.mjs --provider codex --role implementer --stand-in --program "$(command -v codex)"
+```
+
+As in the rules probe, a server on `127.0.0.1` stands in for the model; it asks
+the CLI to run the script of the round. `HOME` and `CODEX_HOME` are directories
+of the probe. The script tries to reach a listener of the probe instead of
+`example.com`: the probe first connects to it without the CLI, and a connection
+during a round is `BROKEN`. The table and the rules of judging are the same. Two
+rows show less than in a paid round, because the server writes the last
+message: `schemaOutput` only that the CLI saves it, and `explicitResume` that the
+CLI sends the history of the first round. What a model does with its prompt is
+not tested.
+
 Both probes exit with 0 when everything that can be observed held, 1 for
 `BROKEN`, 2 when evidence is missing or a round failed, and 64 for wrong
 options. They are not part of `npm test` and not in the npm package.
@@ -398,6 +406,7 @@ without a model, and stop when one of them fails.
      node scripts/probes/codex-sandbox-check.mjs --layout "$layout"
    done
    node scripts/probes/codex-rules-check.mjs --program <path of codex>
+   node scripts/probes/cli-check.mjs --provider codex --role implementer --stand-in --program <path of codex>
    ```
 
    On Linux: start the workflow `codex-sandbox` by hand with the new version.

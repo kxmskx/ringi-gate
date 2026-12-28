@@ -3,9 +3,11 @@ name: codex-sandbox
 # The core's sandbox check with the real Codex CLI, without a model and
 # without a login: scripts/probes/codex-sandbox-check.mjs runs codex sandbox
 # in both task modes in a synthetic repository (plain, a linked worktree or
-# a submodule). On macOS scripts/probes/codex-rules-check.mjs then checks,
-# with a local stand-in for the model, that no Codex rules file lets a command
-# of a round out of the sandbox. The job gets no credentials.
+# a submodule). Where the sandbox works, two probes then run rounds of codex
+# exec with a local stand-in for the model: scripts/probes/cli-check.mjs
+# checks what a command of a round may do, and
+# scripts/probes/codex-rules-check.mjs that no Codex rules file lets one out
+# of the sandbox. The job gets no credentials.
 on:
   workflow_dispatch:
     inputs:
@@ -28,37 +30,27 @@ permissions:
 jobs:
   sandbox-check:
     name: codex sandbox check (${{ matrix.host }}, ${{ matrix.layout }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.host }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      # Every host with every repository layout. The expected result of the
-      # probe on each host (docs/providers/probes/codex-implementer.md,
-      # Linux); the job fails when it changes in either direction. The core
-      # stops the round on every Linux runner. On ubuntu-24.04-arm, with the
-      # default AppArmor restriction of unprivileged user namespaces, the
-      # Codex CLI sandbox does not start (stop). The ubuntu-latest image has
-      # bwrap with an AppArmor profile that allows it user namespaces (seen on
-      # 2026-12-28): there codex sandbox exits with 0, but the check command
-      # leaves no result, so the core finds no evidence (no-evidence).
-      # ubuntu-latest-userns is the same runner with the restriction lifted
-      # (see the step below), with the same result.
+      # Every host with every repository layout, and the expected result of
+      # the sandbox check there (docs/providers/probes/codex-implementer.md,
+      # Linux); the job fails when it changes in either direction. The image
+      # of ubuntu-latest is Ubuntu 26.04, whose AppArmor profile lets bwrap
+      # create user namespaces, so the sandbox works (pass). On
+      # ubuntu-24.04-arm the default AppArmor restriction of unprivileged
+      # user namespaces keeps it from starting (stop).
       matrix:
-        host: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, ubuntu-latest-userns]
+        host: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
         layout: [plain, worktree, submodule]
         include:
           - host: ubuntu-latest
-            os: ubuntu-latest
-            expect: no-evidence
+            expect: pass
           - host: ubuntu-24.04-arm
-            os: ubuntu-24.04-arm
             expect: stop
           - host: macos-latest
-            os: macos-latest
             expect: pass
-          - host: ubuntu-latest-userns
-            os: ubuntu-latest
-            expect: no-evidence
     env:
       # Read by the steps from the environment, never placed in a command.
       CODEX_VERSION: ${{ inputs.codex-version || '0.180.0' }}
@@ -88,16 +80,6 @@ jobs:
 
       - run: codex --version
 
-      # Only in the ubuntu-latest-userns rows, on the ephemeral runner, which
-      # is discarded after the job: lifts the AppArmor restriction of
-      # unprivileged user namespaces, so that the probe shows the core's
-      # check on a Linux host where the Codex CLI sandbox can start. This is
-      # not a recommendation for users: the restriction is a hardening of
-      # Ubuntu, and ringi never changes kernel settings.
-      - name: Lift the user namespace restriction (this runner only)
-        if: matrix.host == 'ubuntu-latest-userns'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
       # Linux only, read only: the user namespace settings of the runner.
       # Also turns on the probe's diagnostics (RINGI_PROBE_DIAGNOSE=1) for
       # the steps after this one; they do not change the probe's exit code.
@@ -125,9 +107,13 @@ jobs:
       - name: Sandbox check
         run: node scripts/probes/codex-sandbox-check.mjs --expect "$PROBE_EXPECT" --layout "$PROBE_LAYOUT"
 
-      # A codex round with a rules file that allows a command, and a server on
-      # 127.0.0.1 instead of the model. Only where the sandbox works, and once:
-      # the repository layout does not matter for it.
+      # Rounds of codex exec with a server on 127.0.0.1 instead of the model.
+      # Only where the sandbox works, and once: the round check makes its own
+      # repositories in every layout, and for the rules it does not matter.
+      - name: Round check
+        if: matrix.expect == 'pass' && matrix.layout == 'plain'
+        run: node scripts/probes/cli-check.mjs --provider codex --role implementer --stand-in --program "$(command -v codex)"
+
       - name: Rules check
-        if: matrix.host == 'macos-latest' && matrix.layout == 'plain'
+        if: matrix.expect == 'pass' && matrix.layout == 'plain'
         run: node scripts/probes/codex-rules-check.mjs --program "$(command -v codex)"

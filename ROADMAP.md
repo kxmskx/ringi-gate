@@ -238,7 +238,7 @@ Everything below "Later (after 2.0)" is a plan, not a feature. The
   `stable`; see [docs/providers.md](docs/providers.md#stability). Probes
   on macOS are described in
   [docs/providers/probes/](docs/providers/probes/). Open: probes on Linux
-  for every role; `codex`: `/etc/zshenv`, which the shell of commands
+  with a real model for every role (`codex` has some without a model); `codex`: `/etc/zshenv`, which the shell of commands
   still reads (a probe with a `.zshenv` showed that a `PATH` change there
   puts its directories before the guard directory, and it can export
   variables), the user configuration check, and a check of the sandbox

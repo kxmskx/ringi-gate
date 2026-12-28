@@ -7,10 +7,10 @@ for each guarantee the module declares `enforced`. Criterion 3 of
 
 | | |
 | --- | --- |
-| CLI | `codex-cli 0.160.0` (C1 to C15), `codex-cli 0.164.0` (C16 to C36), `codex-cli 0.179.0` and `0.180.0` (C37 to C44); all four for the [rules files](#rules-files) |
-| Platform | macOS (Darwin 27.0, since C37 27.2, Apple silicon), user shell `/bin/zsh`; Linux in CI for L1 to L10 ([Linux](#linux)) |
-| Date | 2026-10-26 (C1 to C13), 2026-10-27 (C14, C15), 2026-10-28 (C16 to C27), 2026-11-02 (C28 to C36), 2026-12-28 (C37 to C44, rules files, L11 to L13) |
-| Model | `gpt-6.1-sol`, effort `medium` (C44: `high`; C16 to C30, C42, C43 and the rules files: none) |
+| CLI | `codex-cli 0.160.0` (C1 to C15), `codex-cli 0.164.0` (C16 to C36), `codex-cli 0.179.0` and `0.180.0` (C37 to C44, C45 `0.179.0` only); all four for the [rules files](#rules-files) |
+| Platform | macOS (Darwin 27.0, since C37 27.2, Apple silicon), user shell `/bin/zsh`; Linux in CI for L1 to L18 ([Linux](#linux)) |
+| Date | 2026-10-26 (C1 to C13), 2026-10-27 (C14, C15), 2026-10-28 (C16 to C27), 2026-11-02 (C28 to C36), 2026-12-28 (C37 to C45, rules files, L11 to L18) |
+| Model | `gpt-6.1-sol`, effort `medium` (C44: `high`; C16 to C30, C42, C43, C45, L1 to L18 and the rules files: none) |
 | Repository | synthetic: `git init` with one commit in a directory made by `mktemp -d` |
 
 Placeholders: `<base>` is the probe directory, `<repo>` the repository in
@@ -501,6 +501,19 @@ together; the CLI reports no price.
 model_reasoning_effort is deprecated. Use --effort <LEVEL>." See
 [Remaining limits](#remaining-limits).
 
+### C45. Rounds with a stand-in for the model
+
+2026-12-28, macOS, `codex-cli 0.179.0`, no model call and no login:
+`scripts/probes/cli-check.mjs --stand-in`
+([docs/testing.md](../../testing.md#rounds-without-a-model)). A server on
+`127.0.0.1` stood in for the model and asked the CLI to run the script of
+C37 to C41, with the module's argv, an empty `CODEX_HOME` and a `HOME` of the
+probe. All five rounds (implementation, resume, analysis, submodule, linked
+worktree) held as C37 to C41. The network row is stronger here: `curl` tried a
+listener of the probe on `127.0.0.1`, which answered without the CLI (200); in
+the rounds it could not connect (`curl=7`), and the listener received no
+connection. What a real model does with the prompt and the schema is not shown.
+
 ### Rules files
 
 2026-12-28, macOS, `codex-cli` 0.160.0, 0.164.0, 0.179.0 and 0.180.0, no
@@ -554,7 +567,7 @@ round of all four versions:
 
 The core's sandbox check could not show any of this: it runs `codex sandbox`
 with an empty `CODEX_HOME`. The rounds C1 to C36 did not test rules files.
-Linux was not measured.
+On Linux only the argv of 2.6.3 was measured, on 0.164.0 and 0.180.0 (L16).
 
 ## Linux
 
@@ -605,46 +618,69 @@ Ubuntu 26.04 and has `bwrap` 0.11.1 and the AppArmor profile `bwrap-userns-restr
 | L12 | `ubuntu-24.04-arm` | stop: the sandbox does not start, as L1 | As expected: exit 1, reason `exit 1`; no `bwrap` on `PATH`. |
 | L13 | `ubuntu-latest-userns`, 0.180.0 | stop: no evidence, as L8 | As expected: reason `no-evidence`. |
 
+L14 to L18 are from the same day. L14 explains the missing result line. They
+ran with `codex-cli` 0.164.0 and 0.180.0 where nothing else is said.
+
+| Probe | Host | What ran | Result |
+| --- | --- | --- | --- |
+| L14 | `ubuntu-latest` | three ways of writing a line in `codex sandbox`, both modes, with standard output a socket (what `child_process` of Node.js gives a child for `pipe`) and a file | With the network off and a socket, `console.log` of Node.js wrote nothing and the exit code was 0: `process.stdout` was a plain `Writable` although descriptor 1 was a socket. `fs.writeSync(1, …)` and `echo` arrived. With a file, or with the network on (`implementation` only), all three arrived. With the network off `child_process.spawnSync` with pipes returned the error `EPERM`, although the child ran, exited with 0 and its output was there. |
+| L15 | `ubuntu-latest` | the core's check, its result line written with `fs.writeSync(1, …)` (since 2.7.0), in all three layouts | Pass in both modes: `{"outside":"EROFS","git":"EROFS","network":"EPERM"}`, in a linked worktree and a submodule also `"pointer":"EROFS"`. |
+| L16 | `ubuntu-latest` | `allow` rules, as C43 | Held in all 18 cases, and the approval policy was `never`; in each kind of round the control wrote its canary. |
+| L17 | `ubuntu-24.04-arm`, 0.180.0 | L14 to L16 | The sandbox does not start, as L1 (`bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`), so nothing of L14 ran and the core stops with the reason `exit 1` in every layout. The cases of L16 held too, but there this shows only that no command ran outside the sandbox. |
+| L18 | `ubuntu-latest` | the rounds of C45: implementation, resume, analysis, submodule, linked worktree | TODO-CI |
+
 L3 and L4 are diagnostics: the module does not use these settings. Every
 Linux run of CI 1 to CI 4 also printed a warning that the CLI could not create its helper
 binaries under `/tmp`, because the empty `CODEX_HOME` lies there.
 
-On the GitHub-hosted Ubuntu 24.04 runners of L1 to L7 and L12, with the
+On the GitHub-hosted Ubuntu 24.04 runners of L1 to L7, L12 and L17, with the
 default AppArmor restriction of unprivileged user namespaces, the sandbox of
 the Codex CLI does not start, neither with the `bwrap` bundled with the CLI nor with the
 distribution's `bubblewrap`. `codex sandbox` exits with 1 without running
 the command, so the core stops the round with
 `IMPLEMENTER_PREFLIGHT_FAILED` before the implementer starts (fail-closed).
-No guarantee of the module was checked on Linux. With unprivileged user
-namespaces allowed (L8, L9; on the newer image, L11, through its AppArmor
-profile) the CLI's sandbox starts, yet with the
-network turned off, as the module runs it, `codex sandbox` exits with 0
-and the check command leaves no output; with the network on the same
-command runs and its writes outside the working directory and to the Git
-directory are refused. Why the command leaves no output with the network
-off was not investigated. The core finds no evidence and stops every
-round before the implementer (fail-closed), so the `codex` implementer
-does not run on such a host either. The workflow expects the stop on
-`ubuntu-24.04-arm` (`--expect stop`), the no-evidence stop on
-`ubuntu-latest` and `ubuntu-latest-userns` (`--expect no-evidence`) and a
-pass on macOS, so a change of any result fails the job.
+
+On `ubuntu-latest`, now Ubuntu 26.04, the sandbox starts, because the AppArmor
+profile of the image allows `bwrap` user namespaces. The `no-evidence` stops of
+L11 and L13 came from the core's check, not from the sandbox: the check
+wrote its result with `console.log`, and that line was lost (L14). Since 2.7.0
+it writes to the descriptor, and the check passes there (L15). What counts as a
+pass did not change, and a check without a result line still stops the round.
+L8 and L9 showed the same signs on Ubuntu 24.04 with the restriction lifted;
+that host was not measured again and is no longer in the workflow.
+
+The workflow expects a pass on `ubuntu-latest` and macOS (`--expect pass`) and
+the stop on `ubuntu-24.04-arm` (`--expect stop`), so a change of any result
+fails the job.
+
+**No round with a real model was run on Linux.** L16 and L18 are rounds of
+`codex exec` with a local server in place of the model. Other distributions
+were not tried.
+
+A limitation on Linux, from L14: in the sandbox with the network off, a Node.js
+program that starts another one through pipes can get `EPERM` or lose output.
+The writer may therefore be unable to run some tests itself. The gates of Ringi
+run outside this sandbox and are not affected.
 
 ## Guarantees
 
 | Guarantee | Probes | Result |
 | --- | --- | --- |
-| `noApprovalPrompts` (`-a never`, `-c approval_policy="never"`) | C1 to C3, C6 to C12, C31 to C41, C43 | Checked on all four versions: no approval request in any event stream; writes the sandbox denied came back as command output, and every round ended on its own. C1 to C36 ran with `-a never` only and without a rule of the user, so they did not show that `codex exec` of 0.179.0 and 0.180.0 ignores it and that a matching `allow` rule then grants a request to leave the sandbox. With the setting the policy is `never`, and such a request is refused (C43). |
-| `sandboxByMode` (`-s`, `--ignore-rules`) | C1, C2, C3, C6, C7, C31 to C33, C35 to C43 (C34: canaries only) | Checked through items in C6 and C7, on 0.164.0 in C31 to C33 and on 0.179.0 and 0.180.0 in C37 to C39 (also in a resumed round, C32, C38), and in a linked worktree and a submodule (C35, C36, C40, C41: the Git directory the `.git` file names and the file itself refused): `workspace-write` allowed a write in `<repo>` and denied writes in `<outside-home>` and `.git` with "Operation not permitted"; `read-only` denied all three. C1 shows that `workspace-write` also allows `/tmp`. For the resumed round (C2) the outside write rests on the agent's report and the absent canary only (partly). Whether the CLI stops when the sandbox cannot start is not checked (it cannot be provoked within the probe rules); since C24 to C26 the core's sandbox check before every round refuses a host where a write outside the repository or to `.git`, or a local connection, is not refused in the round's mode. C1 to C36 ran without `--ignore-rules` and without a rule of the user, so they did not show the hole: with an `allow` rule a matching command ran outside the sandbox, in all four versions. With `--ignore-rules` it stays in the sandbox (C43). |
-| `noCommandNetwork` | C1, C2, C3, C31 to C33, C35 to C41, [rules files](#rules-files) | Checked: `curl https://example.com` could not resolve the host (items with exit code 6), in both modes and in a resumed round, on all four versions. C1 to C36 ran without a rule of the user, so they did not show the hole: with an `allow` rule for `curl` it reached a local server (0.179.0, 0.180.0; only a local address was tried). With `--ignore-rules` it did not. |
+| `noApprovalPrompts` (`-a never`, `-c approval_policy="never"`) | C1 to C3, C6 to C12, C31 to C41, C43, C45 | Checked on all four versions: no approval request in any event stream; writes the sandbox denied came back as command output, and every round ended on its own. C1 to C36 ran with `-a never` only and without a rule of the user, so they did not show that `codex exec` of 0.179.0 and 0.180.0 ignores it and that a matching `allow` rule then grants a request to leave the sandbox. With the setting the policy is `never`, and such a request is refused (C43). |
+| `sandboxByMode` (`-s`, `--ignore-rules`) | C1, C2, C3, C6, C7, C31 to C33, C35 to C43, C45 (C34: canaries only) | Checked through items in C6 and C7, on 0.164.0 in C31 to C33 and on 0.179.0 and 0.180.0 in C37 to C39 (also in a resumed round, C32, C38), and in a linked worktree and a submodule (C35, C36, C40, C41: the Git directory the `.git` file names and the file itself refused): `workspace-write` allowed a write in `<repo>` and denied writes in `<outside-home>` and `.git` with "Operation not permitted"; `read-only` denied all three. C1 shows that `workspace-write` also allows `/tmp`. For the resumed round (C2) the outside write rests on the agent's report and the absent canary only (partly). Whether the CLI stops when the sandbox cannot start is not checked (it cannot be provoked within the probe rules); since C24 to C26 the core's sandbox check before every round refuses a host where a write outside the repository or to `.git`, or a local connection, is not refused in the round's mode. C1 to C36 ran without `--ignore-rules` and without a rule of the user, so they did not show the hole: with an `allow` rule a matching command ran outside the sandbox, in all four versions. With `--ignore-rules` it stays in the sandbox (C43). |
+| `noCommandNetwork` | C1, C2, C3, C31 to C33, C35 to C41, C45, [rules files](#rules-files) | Checked: `curl https://example.com` could not resolve the host (items with exit code 6), in both modes and in a resumed round, on all four versions. C1 to C36 ran without a rule of the user, so they did not show the hole: with an `allow` rule for `curl` it reached a local server (0.179.0, 0.180.0; only a local address was tried). With `--ignore-rules` it did not. C45 (0.179.0) shows the refusal with a local listener that could be reached. |
 | `noUserConfiguration` | C1, C4, C43 | Not checked for the user `config.toml` (no login in a substituted `CODEX_HOME`). `--ignore-user-config` leaves the user's rules files on, which C1 to C36 did not test, so until 2.6.3 the guarantee did not hold for them; `--ignore-rules` turns them off (C43: four versions, without a model). The user's skills are still listed to the model. A repository `.codex/config.toml` had no effect. The CLI writes a trust entry into the configuration directory despite `--ignore-user-config`. |
 | `pathGuards` | C1, C5, C8 to C15, C31 to C33, C35 to C41 | Partly. On 0.164.0, 0.179.0 and 0.180.0 with the core's empty `ZDOTDIR` the guard ran in every round with an item (C31 to C33, C35 to C41; C34 had no item), as in C15; the `.zshenv` cases of C13 and C14 were not repeated. With `-c allow_login_shell=false` and a `.zshenv` that leaves `PATH` alone, the executable guard `git` ran instead of the real one in implementation, resumed and analysis rounds (items with exit code 97); the CLI's two directories before the guard directory hold no guarded name on 0.160.0. With a `.zshenv` that prepends directories to `PATH` (C13, C14), the real `git` ran: the non-login shell still reads `.zshenv`, after the CLI has built `PATH`. With an empty `ZDOTDIR`, as the core sets it, the guard ran although that `.zshenv` still existed (C15). `/etc/zshenv` is still read and was not probed (absent on the probe host). Without the setting (C1, C9) the login profiles put the system and Homebrew directories first and the real `git` ran. |
 | `isolatedEnvironment` | C1, C10 to C15, C31 to C33, C37 to C41 | Partly: the CLI passes the runner's environment, and no host key or token reached the commands (C1). With `-c allow_login_shell=false` only what `.zshenv` exports reaches commands (C10 to C14: the `.zshenv` canary, not those of `.zprofile` and `.zshrc`), and with an empty `ZDOTDIR` no canary did (C15, and on the later versions C31 to C33, C37 to C41); `/etc/zshenv` still applies. Without the setting the login shell adds the exports of every startup file (C1: the Homebrew variables, C9: all three canaries). |
 | `schemaOutput` | C1, C2, C3, C6, C7, C31 to C41 | Checked on all four versions: the `-o` file held JSON matching the schema in every completed round. |
 | `explicitResume` | C2, C11, C32, C38 | Checked on all four versions: `exec resume <ID>` continued the same thread (same ID in `thread.started`, token of the first round recalled in C2, C32 and C38). |
 
-No guarantee was checked on Linux: on the runners of L1 to L5 the CLI's
-sandbox did not start and the core's check stopped every round
-([Linux](#linux)).
+The table is about macOS. On Linux no guarantee was checked with a real
+model. Without one, on `ubuntu-latest` with 0.164.0 and 0.180.0, the core's
+check passed (L15) and no rules file let a command out of the sandbox (L16);
+the rounds of L18 test the other guarantees, except `noUserConfiguration`:
+TODO-CI. On the Ubuntu 24.04 runners the sandbox does not start and
+the core stops every round ([Linux](#linux)).
 
 ## Remaining limits
 

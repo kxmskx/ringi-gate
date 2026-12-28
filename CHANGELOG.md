@@ -5,6 +5,39 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## 2.7.0 — 2026-12-28
+
+A run that was stopped under 2.6.3 cannot be continued with `--resume` in 2.7.0, as
+with every new version: start it again.
+
+- **Codex can now be the writer on Linux, where its sandbox starts.** Until now every
+  run with `codex` as the writer (the default) stopped with
+  `IMPLEMENTER_PREFLIGHT_FAILED` on the Ubuntu machines of GitHub Actions. On Ubuntu
+  26.04 the sandbox worked, but Ringi's check of it lost its own result: in this sandbox
+  `console.log` of Node.js can write nothing and report no error. The check now writes
+  its result another way. What it has to show did not change, and without a result the
+  run still stops.
+  - Checked in GitHub Actions on Ubuntu 26.04 with Codex 0.164.0 and 0.180.0, also in a
+    linked worktree and a submodule: writes outside the project and to the Git
+    directory were refused, and so was a connection to a server on the same computer.
+    Saved Codex rules did not let a command out of the sandbox. Whole rounds with a
+    local server in place of the model: TODO-CI.
+  - **Not checked: a round with a real model on Linux**, and other distributions. The
+    `codex` writer stays experimental.
+  - On Ubuntu 24.04 the system blocks this sandbox by default, so the run still stops
+    before the writer starts.
+- **The stop now says what happened** when the sandbox does not start: that the writer
+  was not started, that the round changed nothing, and that Ubuntu 24.04 blocks the
+  sandbox by default. [Codex on Linux](docs/providers.md#codex-on-linux) lists what was
+  checked. `ringi doctor` does not check the sandbox.
+- Known limitation on Linux: in the sandbox of Codex, programs in Node.js that start
+  other programs through pipes can get `EPERM` or lose output. The writer may be unable to
+  run some of your tests itself. The checks that Ringi runs are outside this sandbox and
+  are not affected.
+- For people who work on Ringi: `cli-check.mjs --stand-in` runs the recorded rounds of
+  the Codex writer without a model, a login or a network
+  ([docs/testing.md](docs/testing.md#rounds-without-a-model)).
+
 ## 2.6.3 — 2026-12-28
 
 - **Security: a saved Codex rule let commands of the writer run outside the

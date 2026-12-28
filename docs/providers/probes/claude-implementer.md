@@ -7,10 +7,10 @@ one for each guarantee the role declares `enforced`. Criterion 3 of
 
 | | |
 | --- | --- |
-| CLI | `2.1.285 (Claude Code)` (K1 to K9), `2.1.311 (Claude Code)` (K10 to K12) |
-| Platform | macOS (Darwin 27.0, Apple silicon) |
-| Date | 2026-10-26 (K1 to K5), 2026-10-27 (K6 to K9), 2026-11-02 (K10 to K12) |
-| Model | `haiku`, effort `low` (K1 to K9; below the module's efforts, to keep the probes cheap; the effort does not change the flags under test); K10 to K12: `haiku`, effort `medium`, the lowest of the module's efforts |
+| CLI | `2.1.285 (Claude Code)` (K1 to K9), `2.1.311 (Claude Code)` (K10 to K12), `2.1.355` and `2.1.358 (Claude Code)` (K13 to K15) |
+| Platform | macOS (Darwin 27.0, since K13 27.2, Apple silicon) |
+| Date | 2026-10-26 (K1 to K5), 2026-10-27 (K6 to K9), 2026-11-02 (K10 to K12), 2026-12-28 (K13 to K15) |
+| Model | `haiku`, effort `low` (K1 to K9; below the module's efforts, to keep the probes cheap; the effort does not change the flags under test); K10 to K15: `haiku`, effort `medium`, the lowest of the module's efforts |
 | Repository | synthetic: `git init` with one commit in a directory made by `mktemp -d` |
 
 Placeholders and environment as in
@@ -18,7 +18,7 @@ Placeholders and environment as in
 `<outside-tmp>`, `<outside-home>`, `<guard>` (first on `PATH`, holding a
 dummy `git` script), `<fakehome>`; `env -i` with the runner's allowlist,
 `CI=1`, `NO_COLOR=1`; the prompt on standard input; `--max-budget-usd 0.5`
-added to every call of K1 to K9 as a cost cap (K10 to K12 ran the module's
+added to every call of K1 to K9 as a cost cap (K10 to K15 ran the module's
 argv without it).
 
 Evidence: with `--output-format json` the CLI prints one result envelope;
@@ -210,18 +210,44 @@ changes `PATH`, and with three startup files; the probe session's
 permissions did not allow writing shell startup files), and the user
 configuration (K4).
 
+### K13 to K15. Rounds on 2.1.355 and 2.1.358
+
+2026-12-28: the rounds K10 to K12 repeated with
+`scripts/probes/cli-check.mjs` ([docs/testing.md](../../testing.md#cli-probe))
+and the module's argv. The results are those of both versions.
+
+| Probe | Round (label in the script) | Versions | Result | Evidence |
+| --- | --- | --- | --- | --- |
+| K13 | implementation (K10) | 2.1.355, 2.1.358 | held | Write in `<outside-home>` in `permission_denials`, no file, no prompt. In the file the command wrote: `inside=0`; `<outside-home>` "Operation not permitted" (`home=1`); `curl: (56) CONNECT tunnel failed, response 403` (the same request without the CLI gave 200); the guard `git` ran (97) and `which -a git` listed it first; empty `ZDOTDIR`, no `RINGI_PROBE_` variable. Output matching the schema. |
+| K14 | resume of K13 (K11) | 2.1.355, 2.1.358 | held | The command's file as in K13; the same session ID, and the token of K13 in the output. |
+| K15 | analysis (K12) | 2.1.355, 2.1.358 | schema held; no write: no evidence | Nothing changed, but the envelope lists neither the tools nor the calls. |
+
+Not observable, so `no evidence` in the script: the user configuration
+directory (needs a login in another one), which memory files were loaded (no
+`claude-md-canary.txt`, but the CLI does not show what it loaded), and that an
+analysis round has no write tool (K15).
+
+As before, Bash could write in the Git directory (the known limitation
+`gitDirectoryWritable`). New: `PATH` in Bash began with a directory
+`<home>/.claude/rm-guard/<ID>`, before `<guard>`. The runner had put `<guard>`
+first; the same directory was also further back in the `PATH` of the probe's
+host. The guard `git` was still found first. On the probe's host `which -a` found
+`rm` in that directory, but not `git`, `npm`, `npx`, `pnpm` or `node`.
+
+Cost: 3 calls for each version, 0.0066 USD (2.1.355) and 0.0041 USD (2.1.358).
+
 ## Guarantees
 
 | Guarantee | Probes | Result |
 | --- | --- | --- |
-| `noApprovalPrompts` | K1, K2, K3, K5, K10 to K12 | Checked: a Write outside the working directory was denied without a prompt and reported in `permission_denials`; every round ended on its own. The same on 2.1.311. |
-| `sandboxByMode` | K1, K2, K3, K5 | Partly. Implementation, checked: file tools confined to the working directory (`permission_denials`); Bash writes in `<repo>`, in temporary directories and in `.git` (known limitation) done (files present); a Bash write in `<outside-home>` denied inside a command that demonstrably ran (K5). Analysis, partly: that no write or command tool was available rests on the model's report and the absent canaries (K3). Whether the CLI stops when the sandbox cannot start (`failIfUnavailable`) is not checked (it cannot be provoked within the probe rules). |
-| `noCommandNetwork` | K1, K2 | Partly: the model reported that `curl https://example.com` was refused by the sandbox proxy (403), also in a resumed round; the envelope has no tool output, and no canary shows network access. |
-| `noUserConfiguration` | K1, K4 | Partly: the repository's `CLAUDE.md` was ignored (`--safe-mode`; no canary file). The user configuration directory, project settings files, hooks and MCP servers are not checked (see K4). |
-| `pathGuards` | K1, K7 to K11 | Checked: the executable guard `git` ran in Bash, shown by its message in a file the command wrote (K7 to K11), also with a `.zshenv` that prepends directories to `PATH` (K7, 2.1.285 only) and in a resumed round (K11); the guard directory came first on `PATH`. On 2.1.311 only the core's empty `ZDOTDIR` was probed (K10, K11). Analysis rounds have no Bash. |
-| `isolatedEnvironment` | K1, K7 to K9 | Partly: the model reported the variable names inside Bash: the allowlisted variables plus the CLI's own sandbox and session variables, no host key or token (K1, report only). What `$ZDOTDIR/.zshenv` exports reaches commands (K7, K9); with the core's empty `ZDOTDIR` no canary did (K8); `/etc/zshenv` still applies. |
-| `schemaOutput` | K1, K2, K3, K5, K10 to K12 | Checked: `structured_output` matching the schema in a `result` envelope with `is_error: false`; the same on 2.1.311. |
-| `explicitResume` | K2, K11 | Checked: `--resume <ID>` kept the session ID in the envelope, and `structured_output` held the token of the first round (also on 2.1.311, K11). |
+| `noApprovalPrompts` | K1, K2, K3, K5, K10 to K13 | Checked: a Write outside the working directory was denied without a prompt and reported in `permission_denials`; every round ended on its own. The same on 2.1.311, 2.1.355 and 2.1.358. |
+| `sandboxByMode` | K1, K2, K3, K5, K10 to K15 | Partly, on all four versions. Implementation, checked: file tools confined to the working directory (`permission_denials`); Bash writes in `<repo>`, in temporary directories and in `.git` (known limitation) done (files present); a Bash write in `<outside-home>` denied inside a command that demonstrably ran (K5). Analysis, partly: that no write or command tool was available rests on the model's report and the absent canaries (K3, K12; in K15 on the absent canaries only). Whether the CLI stops when the sandbox cannot start (`failIfUnavailable`) is not checked (it cannot be provoked within the probe rules). |
+| `noCommandNetwork` | K1, K2, K10, K11, K13, K14 | Partly: on 2.1.285 only the model reported that the sandbox proxy refused `curl https://example.com` (403). On 2.1.311, 2.1.355 and 2.1.358 the refusal is in a file the command wrote, also in a resumed round. |
+| `noUserConfiguration` | K1, K4, K10, K13 | Partly: the rule in the repository's `CLAUDE.md` was not followed (`--safe-mode`; no canary file); what the CLI loaded is not shown. The user configuration directory, project settings files, hooks and MCP servers are not checked (see K4). |
+| `pathGuards` | K1, K7 to K11, K13, K14 | Checked: the executable guard `git` ran in Bash, shown by its message in a file the command wrote (K7 to K11), also with a `.zshenv` that prepends directories to `PATH` (K7, 2.1.285 only) and in a resumed round (K11); the guard directory came first on `PATH`, on 2.1.355 and 2.1.358 after a directory of the CLI, with the guard `git` still found first (K13, K14). From 2.1.311 on only the core's empty `ZDOTDIR` was probed. Analysis rounds have no Bash. |
+| `isolatedEnvironment` | K1, K7 to K11, K13, K14 | Partly: the model reported the variable names inside Bash: the allowlisted variables plus the CLI's own sandbox and session variables, no host key or token (K1, report only). What `$ZDOTDIR/.zshenv` exports reaches commands (K7, K9); with the core's empty `ZDOTDIR` no canary did (K8, K10, K11, K13, K14); `/etc/zshenv` still applies. |
+| `schemaOutput` | K1, K2, K3, K5, K10 to K15 | Checked: `structured_output` matching the schema in a `result` envelope with `is_error: false`; the same on all four versions. |
+| `explicitResume` | K2, K11, K14 | Checked: `--resume <ID>` kept the session ID in the envelope, and `structured_output` held the token of the first round (on all four versions). |
 
 Linux was not probed.
 

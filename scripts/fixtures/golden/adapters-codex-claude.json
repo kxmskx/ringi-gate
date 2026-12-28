@@ -159,8 +159,11 @@
           "sandbox_workspace_write.network_access=false",
           "-c",
           "allow_login_shell=false",
+          "-c",
+          "approval_policy=\"never\"",
           "exec",
           "--ignore-user-config",
+          "--ignore-rules",
           "--strict-config",
           "--output-schema",
           "/synthetic/run/codex-output-schema.json",
@@ -172,7 +175,7 @@
       },
       "subtrees": {
         "outputs": {
-          "sha256": "7912d6cc0ef0be87c9884c6eda71f9249d02d71a06ec7800daf20f00fc9e5968"
+          "sha256": "c2e5e42b2c5ad38b06e96893453bcb259c8f9e317fb62ac050e5b4d6d27b32df"
         }
       }
     },
@@ -292,8 +295,11 @@
           "sandbox_workspace_write.network_access=false",
           "-c",
           "allow_login_shell=false",
+          "-c",
+          "approval_policy=\"never\"",
           "exec",
           "--ignore-user-config",
+          "--ignore-rules",
           "--strict-config",
           "--output-schema",
           "<repo>/.agent-review-loop/runs/e5c-base-rounds/codex-output-schema.json",
@@ -306,7 +312,7 @@
       },
       "subtrees": {
         "call": {
-          "sha256": "5871dbd403fd92640b41b0ed260b6add8ee22cf886abd37c037193e3c72db509"
+          "sha256": "751b840f7bf9d5288e3154255ef2e73fe8e0c618875d05b6c044a20b797cb7e7"
         },
         "outcome": {
           "sha256": "1d2e0fd55f77c315831e08497e72fe94df4f3e17bd54312d87b3f8ed67fbf2f8"
@@ -331,9 +337,12 @@
           "sandbox_workspace_write.network_access=false",
           "-c",
           "allow_login_shell=false",
+          "-c",
+          "approval_policy=\"never\"",
           "exec",
           "resume",
           "--ignore-user-config",
+          "--ignore-rules",
           "--strict-config",
           "--output-schema",
           "<repo>/.agent-review-loop/runs/e5c-base-rounds/codex-output-schema.json",
@@ -347,7 +356,7 @@
       },
       "subtrees": {
         "call": {
-          "sha256": "4c01b8ae09b6e64f00fb23eb6c4ca20f50eeb8c6408fe28ba88641f04bd65510"
+          "sha256": "44061db873e8998cbb8c01a93b70a2ac5bc1f4f46acb8bf0df9cea3666236406"
         },
         "outcome": {
           "sha256": "1d2e0fd55f77c315831e08497e72fe94df4f3e17bd54312d87b3f8ed67fbf2f8"
@@ -372,8 +381,11 @@
           "sandbox_workspace_write.network_access=false",
           "-c",
           "allow_login_shell=false",
+          "-c",
+          "approval_policy=\"never\"",
           "exec",
           "--ignore-user-config",
+          "--ignore-rules",
           "--strict-config",
           "--output-schema",
           "<repo>/.agent-review-loop/runs/e5c-base-rounds/codex-output-schema.json",
@@ -386,7 +398,7 @@
       },
       "subtrees": {
         "call": {
-          "sha256": "15cdee7358d3d9e211fdbed31ccc7277be100832594ac4696f39779a9e86bff8"
+          "sha256": "cfde440e8f3cd3b0de10fa79bcec466b167e29231c268625d92342495d4ee447"
         },
         "outcome": {
           "sha256": "b6e3c3c9d66f0bbe4e02e1e207f13318fe2e955c2ea4a40450c5f5b42a426294"
@@ -411,9 +423,12 @@
           "sandbox_workspace_write.network_access=false",
           "-c",
           "allow_login_shell=false",
+          "-c",
+          "approval_policy=\"never\"",
           "exec",
           "resume",
           "--ignore-user-config",
+          "--ignore-rules",
           "--strict-config",
           "--output-schema",
           "<repo>/.agent-review-loop/runs/e5c-base-rounds/codex-output-schema.json",
@@ -427,7 +442,7 @@
       },
       "subtrees": {
         "call": {
-          "sha256": "d87f5aa76fb6913260a77d8f31169bcfac0ae6f6a997fbdb6af0c2707a3de102"
+          "sha256": "3feafd222592d8395d264bffd5c35d2395d383b6a03386dbd7ae81b4ce60dac6"
         },
         "outcome": {
           "sha256": "b7782a1b9c7d29b40940c9ce6aa8fd7d04c96454d3d9eafab958bf98a91a2363"

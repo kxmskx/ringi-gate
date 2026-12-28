@@ -302,7 +302,11 @@ CLI's admin-managed settings.
 
 - It is not a sandbox. Isolation of the implementer relies on the
   implementer's CLI: with the default profile setting, the Codex CLI
-  sandbox. Claude Code as implementer is
+  sandbox. Codex runs a command that an `allow` rule of the user matches
+  (`$CODEX_HOME/rules/`) outside that sandbox; since 2.6.3 the runner turns
+  these rules off with `--ignore-rules`
+  ([probe](docs/providers/probes/codex-implementer.md#rules-files)).
+  Claude Code as implementer is
   experimental, not for untrusted tasks. Its Bash commands run in the
   Claude Code sandbox with network blocked and may write in the working
   directory, including `.git`; the runner does not prevent changes to

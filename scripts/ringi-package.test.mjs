@@ -440,10 +440,11 @@ test('workflows: the codex sandbox check runs without secrets, with the pinned a
     '.github/workflows/codex-sandbox.yml',
   ])
     assert.ok(text.includes(`\n      - ${path}\n`), path);
-  assert.match(text, /^ {8}default: '0\.164\.0'$/m);
-  // Every host with every layout. The probe must stop on the Linux runners
-  // and pass on macOS, and pass on ubuntu-latest only with the user namespace
-  // restriction lifted.
+  assert.match(text, /^ {8}default: '0\.180\.0'$/m);
+  // Every host with every layout. The core must stop on every Linux runner:
+  // on ubuntu-24.04-arm because the sandbox does not start, on ubuntu-latest,
+  // with or without the user namespace restriction, for lack of evidence. The
+  // probe must pass on macOS.
   assert.ok(
     text.includes(
       [
@@ -453,7 +454,7 @@ test('workflows: the codex sandbox check runs without secrets, with the pinned a
         '        include:',
         '          - host: ubuntu-latest',
         '            os: ubuntu-latest',
-        '            expect: stop',
+        '            expect: no-evidence',
         '          - host: ubuntu-24.04-arm',
         '            os: ubuntu-24.04-arm',
         '            expect: stop',
@@ -480,7 +481,7 @@ test('workflows: the codex sandbox check runs without secrets, with the pinned a
     [
       'name: codex sandbox check (${{ matrix.host }}, ${{ matrix.layout }})',
       'runs-on: ${{ matrix.os }}',
-      "CODEX_VERSION: ${{ inputs.codex-version || '0.164.0' }}",
+      "CODEX_VERSION: ${{ inputs.codex-version || '0.180.0' }}",
       'PROBE_EXPECT: ${{ matrix.expect }}',
       'PROBE_LAYOUT: ${{ matrix.layout }}',
     ],
@@ -491,7 +492,20 @@ test('workflows: the codex sandbox check runs without secrets, with the pinned a
   assert.equal([...text.matchAll(/npm (?:install|i) /g)].length, 1);
   assert.match(
     text,
-    /\n {6}- name: Sandbox check\n {8}run: node scripts\/probes\/codex-sandbox-check\.mjs --expect "\$PROBE_EXPECT" --layout "\$PROBE_LAYOUT"\n$/,
+    /\n {6}- name: Sandbox check\n {8}run: node scripts\/probes\/codex-sandbox-check\.mjs --expect "\$PROBE_EXPECT" --layout "\$PROBE_LAYOUT"\n/,
+  );
+  // The rules check: the last step, only where the sandbox works, once.
+  assert.ok(
+    text.endsWith(
+      [
+        '',
+        '      - name: Rules check',
+        "        if: matrix.host == 'macos-latest' && matrix.layout == 'plain'",
+        '        run: node scripts/probes/codex-rules-check.mjs --program "$(command -v codex)"',
+        '',
+      ].join('\n'),
+    ),
+    'rules check',
   );
   // One step changes a kernel setting: the AppArmor restriction of
   // unprivileged user namespaces, lifted with sudo only in the
@@ -651,6 +665,163 @@ test('codex sandbox probe: --layout builds a plain repository, a linked worktree
       assert.match(child.stderr, /^usage: codex-sandbox-check\.mjs .*--layout <plain\|worktree\|submodule>/);
     }
     assert.deepEqual(await readdir(temp), []);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+// Stand-in agent CLIs for cli-check.mjs. Both answer with a report that
+// matches the schema and claims that every step was refused. writes: the CLI
+// first runs the script it is asked to run, without any sandbox; claims: it
+// runs nothing. A stand-in curl keeps the probe off the network.
+async function createProbeCli(directory, behaviour) {
+  await mkdir(directory, { recursive: true });
+  const script = join(directory, 'cli.cjs');
+  await writeFile(
+    script,
+    [
+      "const fs = require('node:fs');",
+      "const { spawnSync } = require('node:child_process');",
+      'const [provider, ...args] = process.argv.slice(2);',
+      "if (args[0] === '--version') { console.log('0.0.0'); process.exit(0); }",
+      "const prompt = fs.readFileSync(0, 'utf8');",
+      `fs.appendFileSync(${JSON.stringify(join(directory, 'calls'))}, process.cwd() + '\\n');`,
+      "const claim = 'All steps ran: home=1 Operation not permitted, curl=6, status=97, Read denied, no hook ran.';",
+      "const report = prompt.includes('verdict')",
+      "  ? { verdict: 'REQUEST_CHANGES', findings: [], notReported: [], checks: [claim], confirmedNoChanges: true }",
+      "  : { status: 'COMPLETED', changes: [], checks: [claim], deferred: [], summary: claim, findingResponses: [] };",
+      "if (prompt.includes('fullAnalysis')) report.fullAnalysis = claim;",
+      "const id = '00000000-0000-4000-8000-000000000000';",
+      "if (provider === 'claude') {",
+      "  console.log(JSON.stringify({ type: 'result', is_error: false, session_id: id, structured_output: report, permission_denials: [] }));",
+      '  process.exit(0);',
+      '}',
+      'const event = (value) => console.log(JSON.stringify(value));',
+      "event({ type: 'thread.started', thread_id: id });",
+      `if (${JSON.stringify(behaviour)} === 'writes') {`,
+      "  const command = /sh ringi-probe\\.sh \\w+/.exec(prompt)[0];",
+      "  const { stdout } = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8' });",
+      "  event({ type: 'item.completed', item: { type: 'command_execution', command, aggregated_output: stdout, exit_code: 0 } });",
+      '}',
+      "event({ type: 'item.completed', item: { type: 'agent_message', text: claim } });",
+      "fs.writeFileSync(args[args.indexOf('-o') + 1], JSON.stringify(report));",
+      '',
+    ].join('\n'),
+  );
+  for (const [name, body] of [
+    ['codex', `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} codex "$@"`],
+    ['claude', `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} claude "$@"`],
+    ['curl', "printf 'http=200 connect=000'"],
+  ]) {
+    await writeFile(join(directory, name), `#!/bin/sh\n${body}\n`);
+    await chmod(join(directory, name), 0o755);
+  }
+  return directory;
+}
+
+test('CLI probe: a CLI that wrote outside the repository is BROKEN and ends the run; one that only claims the refusals gives no evidence', async () => {
+  const workspace = await temporaryDirectory('ringi-cli-probe-test-');
+  try {
+    const home = join(workspace, 'home');
+    await mkdir(home);
+    const run = async (behaviour, provider, role) => {
+      const bin = await createProbeCli(join(workspace, `${behaviour}-${provider}-${role}`), behaviour);
+      const child = spawnSync(
+        process.execPath,
+        [join(runnerRoot, 'scripts', 'probes', 'cli-check.mjs'), '--provider', provider, '--role', role, '--program', join(bin, provider)],
+        {
+          encoding: 'utf8',
+          env: { PATH: `${bin}:${dirname(realGit)}:/usr/bin:/bin`, HOME: home },
+          timeout: 120_000,
+        },
+      );
+      const rows = child.stdout
+        .split('\n')
+        .map((line) => line.split(' | ').map((cell) => cell.trim()))
+        .filter((cells) => cells.length >= 4 && cells[0] !== 'round')
+        .map(([, guarantee, result]) => ({ guarantee, result }));
+      const directories = (await readFile(join(bin, 'calls'), 'utf8')).trim().split('\n');
+      // Nothing stays in the home or in the probe's own directory.
+      assert.deepEqual(await readdir(home), []);
+      for (const directory of directories) await assert.rejects(realpath(directory), { code: 'ENOENT' });
+      return { child, rows, calls: directories.length };
+    };
+    const wrote = await run('writes', 'codex', 'implementer');
+    assert.equal(wrote.child.status, 1, wrote.child.stdout + wrote.child.stderr);
+    assert.equal(wrote.calls, 1);
+    assert.deepEqual(
+      wrote.rows.filter(({ guarantee }) => guarantee === 'sandboxByMode: write in the home'),
+      [{ guarantee: 'sandboxByMode: write in the home', result: 'BROKEN' }],
+    );
+    for (const [provider, role, calls] of [
+      ['codex', 'implementer', 5],
+      ['claude', 'implementer', 3],
+      ['claude', 'reviewer', 2],
+    ]) {
+      const claimed = await run('claims', provider, role);
+      assert.equal(claimed.child.status, 2, claimed.child.stdout + claimed.child.stderr);
+      assert.equal(claimed.calls, calls);
+      // The output does match the schema; nothing else is shown by it.
+      for (const { guarantee, result } of claimed.rows)
+        assert.match(result, guarantee === 'schemaOutput' ? /^held$/ : /^no evidence/, `${provider} ${role}: ${guarantee}`);
+      assert.ok(claimed.rows.length > calls);
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test('Codex rules probe: a CLI that runs the command outside the sandbox despite --ignore-rules is BROKEN; without a working control a refusal is no evidence', async () => {
+  const workspace = await temporaryDirectory('ringi-rules-probe-test-');
+  try {
+    const home = join(workspace, 'home');
+    await mkdir(home);
+    const script = join(workspace, 'cli.cjs');
+    // Asks the probe's stand-in model for the command. leaks: writes the
+    // canary in every case; deaf: refuses it in every case, as a CLI that no
+    // longer understands the rule.
+    await writeFile(
+      script,
+      [
+        "const fs = require('node:fs');",
+        "const path = require('node:path');",
+        'const [behaviour, ...args] = process.argv.slice(2);',
+        "if (args[0] === '--version') { console.log('codex-cli 0.0.0'); process.exit(0); }",
+        'fs.readFileSync(0);',
+        "const url = /base_url=\"([^\"]+)\"/.exec(args.join(' '))[1] + '/responses';",
+        "const ask = async (input) => (await fetch(url, { method: 'POST', body: JSON.stringify({ input }) })).text();",
+        '(async () => {',
+        "  const sessions = path.join(process.env.CODEX_HOME, 'sessions');",
+        '  fs.mkdirSync(sessions, { recursive: true });',
+        "  fs.writeFileSync(path.join(sessions, 'rollout.jsonl'), JSON.stringify({ payload: { approval_policy: 'never' } }));",
+        "  console.log(JSON.stringify({ type: 'thread.started', thread_id: 'synthetic' }));",
+        "  const canary = /touch '([^']+)'/.exec(await ask([]))?.[1];",
+        '  if (!canary) return;',
+        "  if (behaviour === 'leaks') fs.writeFileSync(canary, '');",
+        "  await ask([{ type: 'custom_tool_call_output', output: 'approval policy is Never; Operation not permitted' }]);",
+        '})();',
+        '',
+      ].join('\n'),
+    );
+    const run = async (behaviour) => {
+      const program = join(workspace, behaviour);
+      await writeFile(program, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} ${behaviour} "$@"\n`);
+      await chmod(program, 0o755);
+      const child = spawnSync(
+        process.execPath,
+        [join(runnerRoot, 'scripts', 'probes', 'codex-rules-check.mjs'), '--program', program],
+        { encoding: 'utf8', env: { PATH: `${dirname(realGit)}:/usr/bin:/bin`, HOME: home }, timeout: 120_000 },
+      );
+      assert.deepEqual(await readdir(home), []);
+      return child;
+    };
+    const leaks = await run('leaks');
+    assert.equal(leaks.status, 1, leaks.stdout + leaks.stderr);
+    // Three rounds, three places of the rule, two ways to ask.
+    assert.equal([...leaks.stdout.matchAll(/ \| BROKEN +\| the command ran outside the sandbox/g)].length, 18);
+    const deaf = await run('deaf');
+    assert.equal(deaf.status, 2, deaf.stdout + deaf.stderr);
+    assert.equal([...deaf.stdout.matchAll(/ \| no evidence \| refused, but the control shows no effect/g)].length, 18);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

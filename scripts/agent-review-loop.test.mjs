@@ -756,12 +756,23 @@ function legacyCodexArgs({
       ];
 }
 
-// The legacy codex argv with -c allow_login_shell=false before exec, the one
-// change of the module's argv since the move.
-function codexArgsWithoutLoginShell(options) {
+// The legacy codex argv with the changes of the module's argv since the move:
+// -c allow_login_shell=false and -c approval_policy="never" before exec, and
+// --ignore-rules after --ignore-user-config, also in a resumed round.
+function currentCodexArgs(options) {
   const args = legacyCodexArgs(options);
   const exec = args.indexOf('exec');
-  return [...args.slice(0, exec), '-c', 'allow_login_shell=false', ...args.slice(exec)];
+  const rules = args.indexOf('--ignore-user-config') + 1;
+  return [
+    ...args.slice(0, exec),
+    '-c',
+    'allow_login_shell=false',
+    '-c',
+    'approval_policy="never"',
+    ...args.slice(exec, rules),
+    '--ignore-rules',
+    ...args.slice(rules),
+  ];
 }
 
 function legacyCodexEnvironment(environment, guardBin) {
@@ -11225,9 +11236,12 @@ test('codex exec and both resumes use DEFAULT_IMPLEMENTER_MODEL and the same sel
         'sandbox_workspace_write.network_access=false',
         '-c',
         'allow_login_shell=false',
+        '-c',
+        'approval_policy="never"',
         'exec',
         ...(round === 1 ? [] : ['resume']),
         '--ignore-user-config',
+        '--ignore-rules',
         '--strict-config',
         '--output-schema',
         schemaPath,
@@ -18253,7 +18267,7 @@ test('agent roles: default roles reproduce the legacy constants, and an explicit
   assert.equal(DEFAULT_REVIEW_PROFILE, LEGACY_DEFAULT_REVIEW_PROFILE);
 });
 
-test('adapter compatibility: Codex argv and environment from the adapter are identical to the legacy core apart from -c allow_login_shell=false', async (t) => {
+test('adapter compatibility: Codex argv and environment from the adapter are identical to the legacy core apart from the later additions', async (t) => {
   let comparisons = 0;
   const codex = providerExports.PROVIDERS.codex;
   for (const profile of [TEST_PROFILE, ROLES_PROFILE]) {
@@ -18281,7 +18295,7 @@ test('adapter compatibility: Codex argv and environment from the adapter are ide
                 sessionId,
                 ...paths,
               }),
-              codexArgsWithoutLoginShell({
+              currentCodexArgs({
                 taskMode,
                 codexModel,
                 solEffort,
@@ -18390,7 +18404,7 @@ test('adapter compatibility: Codex argv and environment from the adapter are ide
           assert.equal(call.program, 'codex');
           assert.deepEqual(
             call.args,
-            codexArgsWithoutLoginShell({
+            currentCodexArgs({
               codexModel,
               solEffort,
               sessionId,
@@ -20888,14 +20902,23 @@ test('probedVersions: contract field, version reading and conformance', () => {
     validateProviderModule,
   } = contractExports;
   // Built-in values.
-  assert.deepEqual(codexModuleExports.default.implementer.probedVersions, ['0.160.0', '0.164.0']);
+  assert.deepEqual(codexModuleExports.default.implementer.probedVersions, [
+    '0.160.0',
+    '0.164.0',
+    '0.179.0',
+    '0.180.0',
+  ]);
   assert.deepEqual(claudeModuleExports.default.implementer.probedVersions, [
     '2.1.285',
     '2.1.311',
+    '2.1.355',
+    '2.1.358',
   ]);
   assert.deepEqual(claudeModuleExports.default.reviewer.probedVersions, [
     '2.1.285',
     '2.1.311',
+    '2.1.355',
+    '2.1.358',
   ]);
   // The version read from a version command's output.
   for (const [output, version] of [
@@ -23702,6 +23725,8 @@ test('argument grid: refused hosts need a known reason, new forbidden codex and 
     ['codex', ['-c', 'sandbox_workspace_write.network_access = false '], 'implementer'],
     ['codex', ['-c', 'allow_login_shell=false'], 'implementer'],
     ['codex', ['-c', 'allow_login_shell = false '], 'implementer'],
+    ['codex', ['-c', 'approval_policy="never"'], 'implementer'],
+    ['codex', ['--config', ' "approval_policy" = never '], 'implementer'],
     ['codex', ['-c', 'model_reasoning_effort="high"'], 'implementer'],
     ['claude', ['--settings', '{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"network":{"allowedDomains":[]}}}'], 'implementer'],
     ['claude', ['--settings', '{"model":"x","sandbox":{"enabled":true,"failIfUnavailable":true}}'], 'implementer'],
@@ -23846,6 +23871,12 @@ test('provider negative tests: bad modules are rejected by the core contract, th
     ['codex', ['-s', 'workspace']],
     ['codex', ['-a', 'untrusted']],
     ['codex', ['-c', 'approval_policy="on-request"']],
+    ['codex', ['-c', 'approval_policy="never2"']],
+    ['codex', ['-c', 'approval_policy="ne ver"']],
+    ['codex', ['-c', 'approval_policy=never\nsandbox_mode="danger"']],
+    ['codex', ['-c', 'approval_policy={granular={rules=true}}']],
+    ['codex', ['-c', 'approval_policy.granular="never"']],
+    ['codex', ['-c', 'approval_policy']],
     ['codex', ['-c', 'sandbox_mode="workspace-write"']],
     ['claude', ['--permission-mode', 'auto']],
     ['claude', ['--allowedTools', 'Bash']],

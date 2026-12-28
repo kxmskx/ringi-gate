@@ -255,13 +255,13 @@ export default defineProvider({
     ...implementer,
     modes: ['implementation', 'analysis'],
     stability: 'experimental',
-    probedVersions: ['2.1.285', '2.1.311'],
+    probedVersions: ['2.1.285', '2.1.311', '2.1.355', '2.1.358'],
     limitations: [
       'Not for untrusted tasks: experimental implementer.',
       'Bash inside the CLI sandbox can write in .git; the core fingerprints the Git directory around every round and detects the change afterwards instead of preventing it.',
       'Background processes started by Bash run in another process group and can outlive the CLI.',
       "Bash commands in zsh read /etc/zshenv, which the runner does not control, and $ZDOTDIR/.zshenv, where the core points ZDOTDIR to an empty read-only directory; a command that changes its mode could add a .zshenv for later commands of the run. In probes of 2.1.285 a .zshenv exported variables to commands but left the guard directory first on PATH.",
-      'In print mode the CLI ignores invalid settings without an error, so a version that no longer accepts the sandbox settings passed with --settings would drop them silently; preflight accepts any CLI version, on macOS or Linux only. The settings were probed on 2.1.285 and 2.1.311; another version runs unchecked.',
+      'In print mode the CLI ignores invalid settings without an error, so a version that no longer accepts the sandbox settings passed with --settings would drop them silently; preflight accepts any CLI version, on macOS or Linux only. The settings were probed on 2.1.285, 2.1.311, 2.1.355 and 2.1.358; another version runs unchecked.',
       'Admin-managed (policy) settings still apply.',
     ],
     security: {
@@ -278,7 +278,7 @@ export default defineProvider({
         '--safe-mode, --restricted, --strict-mcp-config, --disable-slash-commands',
       ),
       pathGuards: enforced(
-        'processEnvironment puts the core guard directory first on PATH',
+        'processEnvironment puts the core guard directory first on PATH; in probes 2.1.355 and 2.1.358 put a directory of their own before it, and the guard git was still found first',
       ),
       isolatedEnvironment: enforced(
         "processEnvironment passes the core's isolated offline environment unchanged apart from PATH",
@@ -296,9 +296,9 @@ export default defineProvider({
     ...reviewer,
     modes: ['implementation', 'analysis'],
     stability: 'experimental',
-    probedVersions: ['2.1.285', '2.1.311'],
+    probedVersions: ['2.1.285', '2.1.311', '2.1.355', '2.1.358'],
     limitations: [
-      'Preflight accepts any CLI version, on macOS or Linux only. The reviewer was probed on 2.1.285 and 2.1.311; another version may change flags unchecked.',
+      'Preflight accepts any CLI version, on macOS or Linux only. The reviewer was probed on 2.1.285, 2.1.311, 2.1.355 and 2.1.358; another version may change flags unchecked.',
       'Admin-managed (policy) settings still apply.',
     ],
     security: {

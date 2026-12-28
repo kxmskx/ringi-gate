@@ -652,8 +652,9 @@ function flagParts(args, index, programFlags) {
 const valueOutside = (allowed) => (value) => !allowed.includes(value);
 
 // A codex -c/--config override key=value, read by its key with quotes and
-// whitespace removed: no sandbox, approval, environment, MCP, notify or
-// profile setting, of the sandbox_workspace_write table only
+// whitespace removed: no sandbox, environment, MCP, notify or profile
+// setting, approval_policy only as never (codex exec of newer versions
+// ignores -a never), of the sandbox_workspace_write table only
 // network_access=false (an inline table such as
 // sandbox_workspace_write={writable_roots=[...]} is refused), and
 // allow_login_shell only as false (a login shell puts its profiles' PATH
@@ -679,6 +680,8 @@ function codexConfig(value, { call } = {}) {
     return !['read-only', 'workspace-write'].includes(setting);
   if (call === 'sandboxCheck' && CODEX_SANDBOX_CHECK_EXCLUDES.includes(key))
     return setting !== 'true';
+  if (key === 'approval_policy')
+    return !/^(?:never|"never"|'never')$/.test(text.slice(separator + 1).trim());
   if (CODEX_CONFIG_FORBIDDEN.test(key)) return true;
   if (key === 'sandbox_workspace_write.network_access' || key === 'allow_login_shell')
     return text.slice(separator + 1).trim() !== 'false';

@@ -5,7 +5,10 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
-## Unreleased
+## 2.6.2 — 2026-12-28
+
+A run that was stopped under 2.6.1 cannot be continued with `--resume` in 2.6.2, as
+with every new version: start it again.
 
 - **The lowest supported pnpm is 11.3.0, and Ringi now says so.** Before, a run in a
   project with an older pnpm always stopped with `DEPENDENCY_MANIFEST_MISMATCH` and
@@ -34,6 +37,23 @@ is published by hand, without provenance; later versions are published by
   `init`, `doctor` and `run` say what to do with npm and with pnpm. The code of `run`
   is `INVALID_PACKAGE_MANAGER`; without installed dependencies it was
   `DEPENDENCIES_NOT_INSTALLED`.
+- **After a stopped `ringi run` the terminal shows the open findings:** severity,
+  place, what is wrong and what to do, the most severe first, at most 10. Then comes
+  the whole path of the report. Before, there were only the number of findings, a
+  path that was cut, and the list of what is *not* a finding. The report and
+  `--json` are the same as before.
+- With `--review-only` the terminal shows `NOT_RUN` for the writer instead of
+  `WAITING`, and a reviewer that found something is `FINDINGS` instead of `PASS`.
+- Fixed: a message of the hooks that is too long for the host lost its end, which
+  says what the verdict means. Now it is cut in the middle and says so.
+- Fixed: of a gate output over 128 KiB, whose middle is left out, a part of a
+  private key could stay next to the cut: the lines of a key without its last line
+  after it, or the end of a key in one line before it.
+- The next steps of `ringi init --host` now say to add `hosts` to the profile only if
+  it is not there yet, and the hint of `UNPROBED_VERSION` in `ringi doctor` says that
+  there is nothing to do.
+- The start in the README creates `AGENTS.md` and `CLAUDE.md` and commits everything
+  before `ringi doctor`.
 
 ## 2.6.1 — 2026-12-26
 

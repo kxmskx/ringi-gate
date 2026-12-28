@@ -570,6 +570,13 @@ export default Object.freeze({
   'dashboard.reviewAttempts': 'Review {profile} · próby {attempts}',
   'dashboard.fallbackUsed': 'fallback dozwolony {allowed} · użyty {used}',
   'dashboard.reportPath': 'Raport {path}',
+  'dashboard.findings': 'Otwarte findings: {count}.',
+  'dashboard.findingsEarlier':
+    'Otwarte findings ostatniego review: {count}. Przebieg zatrzymał się przed review późniejszych zmian.',
+  'dashboard.findingProblem': 'Problem: {text}',
+  'dashboard.findingAdvice': 'Co zrobić: {text}',
+  'dashboard.findingRejected': 'Wykonawca odrzucił: {text}',
+  'dashboard.findingQuestion': 'Wykonawca pyta: {text}',
   'dashboard.notReported':
     'Reviewer widział, ale nie zgłosił jako findings: {count}. To nie zmienia wyniku.',
   'dashboard.notReportedEntry': '{place}: {observation} Powód: {reason}',

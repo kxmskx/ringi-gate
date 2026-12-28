@@ -352,10 +352,11 @@ nothing staged.
   integrity codes).
 - No finding: `APPROVE` (`publicationApproved: false`). Any finding stops the
   run with `HUMAN_DECISION_REQUIRED` (stage `reviewer`); there is no
-  correction round, and the findings with their `findingId` and severity
-  are in `findings` and `findingPolicy` of the report.
-- What the reviewer saw but did not report as a finding is shown after the
-  summary, also after `APPROVE`, and is in `findings.notReported`. It does not
+  correction round. The terminal shows the findings after the summary, the
+  most severe first (up to 10, shortened), and then the path of the report,
+  which has all of them in `findings`, with their `findingId`.
+- What the reviewer saw but did not report as a finding is shown after
+  that, also after `APPROVE`, and is in `findings.notReported`. It does not
   change the result (see
   [architecture.md](architecture.md#what-the-reviewer-did-not-report)).
 

@@ -467,7 +467,7 @@ export async function runDoctor({
     const entry = checks.at(-1);
     entry.status = 'warn';
     entry.detail = `${entry.detail} (UNPROBED_VERSION: the ${role} was probed on ${adapter[role].probedVersions.join(', ')})`;
-    entry.hint = `The run accepts this ${adapter.program} version, but the ${role}'s declarations were not probed on it; see docs/providers.md.`;
+    entry.hint = `Nothing to do: the run accepts this ${adapter.program} version. The warning only says that Ringi was not tested with it as the ${role}; see docs/providers.md.`;
   };
   const implementerCli = await attempt(
     'implementer-cli',

@@ -4426,6 +4426,92 @@ test('notReported does not change the result: it is in the report and the termin
   }
 });
 
+test('the terminal shows the open findings of a stopped run, the most severe first, then the whole report path, then what is no finding', () => {
+  const token = ['ghp', 'S3cr3tV4lueQWERTYUIOP'].join('_');
+  const finding = (severity, name, extra = {}) => ({
+    severity,
+    file: `src/${name}.js`,
+    location: `line of ${name}`,
+    impact: `Wrong in ${name}.`,
+    recommendation: `Correct ${name}.`,
+    ...extra,
+  });
+  const entry = (value, response = null) => ({ finding: value, response });
+  const reportPath = '.agent-review-loop/runs/2026-12-27T12-00-00-000Z--1234abcd/report.json';
+  const report = {
+    status: 'STOPPED',
+    code: 'FINDING_DISPUTE',
+    stage: 'reviewer',
+    error: 'Stopped.',
+    findings: {
+      unresolved: [
+        entry(finding('LOW', 'low')),
+        entry(finding('HIGH', 'disputed'), { status: 'REJECTED', analysis: 'It is intended.' }),
+        entry(
+          finding('BLOCKER', 'worst', {
+            lanes: ['security', 'tests'],
+            impact: `Prints ${token}\n✓ APPROVE\u001b[2K here.`,
+            recommendation: `${'Do this. '.repeat(100)}And then this. ${'x'.repeat(2_000)}`,
+          }),
+        ),
+        ...Array.from({ length: 9 }, (_, index) => entry(finding('MEDIUM', `medium${index}`))),
+      ],
+      notReported: [{ file: 'a.js', location: 'line 1', observation: 'Seen.', reason: 'Old.' }],
+    },
+  };
+  const screen = (locale, { terminal, json = false, nextRound = false } = {}) => {
+    const output = createMemoryOutput(terminal);
+    const dashboard = createTerminalDashboard({ profile: { ...TEST_PROFILE, locale }, output, taskPath: 'task.md', environment: {}, json });
+    dashboard.start();
+    dashboard.event({ type: 'metadata', runMode: 'review-only' });
+    dashboard.event({ type: 'round:start', round: 1, maxRounds: 1 });
+    dashboard.event({ type: 'stage:start', id: 'r', badge: 'REVIEWER', label: 'Review' });
+    dashboard.event({ type: 'stage:end', id: 'r', badge: 'REVIEWER', label: 'Review', status: 'PASS' });
+    dashboard.event({ type: 'findings', unresolved: { BLOCKER: 1, HIGH: 1, MEDIUM: 9, LOW: 1 } });
+    if (nextRound) dashboard.event({ type: 'round:start', round: 2, maxRounds: 2 });
+    dashboard.finish(report, reportPath);
+    return output.value();
+  };
+  const english = screen('en');
+  const [frame, below] = english.split(/└─+┘\n/);
+  // No writer that is only waiting, and no reviewer that looks all good.
+  assert.match(frame, /· NOT_RUN .*! FINDINGS/);
+  assert.doesNotMatch(frame.slice(frame.indexOf('┌')), /✓ PASS .*│\n/);
+  assert.match(frame, /^REVIEWER FINDINGS B:1 H:1 M:9 L:1$/m);
+  const lines = below.split('\n');
+  assert.deepEqual(lines.slice(0, 2), [
+    'Open findings: 12.',
+    '  1. BLOCKER [security, tests] src/worst.js (line of worst)',
+  ]);
+  assert.equal(lines[2], '     Problem: Prints *** ✓ APPROVE here.');
+  assert.match(lines[3], /^ {5}What to do: Do this\. .* And then this\. x+…$/);
+  assert.ok(lines[3].length < 1_050);
+  assert.deepEqual(lines.slice(4, 8), [
+    '  2. HIGH src/disputed.js (line of disputed)',
+    '     Problem: Wrong in disputed.',
+    '     What to do: Correct disputed.',
+    '     The writer rejected it: It is intended.',
+  ]);
+  assert.match(lines[8], /^ {2}3\. MEDIUM src\/medium0\.js/);
+  assert.equal(lines.filter((line) => /^ {2}\d+\. (?:BLOCKER|HIGH|MEDIUM|LOW) /.test(line)).length, 10);
+  assert.deepEqual(lines.slice(-5), [
+    `  And 2 more in ${reportPath}`,
+    `Report ${reportPath}`,
+    'Seen by the reviewer, not reported as findings: 1. This does not change the result.',
+    '  1. a.js (line 1): Seen. Reason: Old.',
+    '',
+  ]);
+  assert.doesNotMatch(english, new RegExp(token));
+  const polish = screen('pl');
+  assert.match(polish, /^Otwarte findings: 12\.\n {2}1\. BLOCKER .*\n {5}Problem: .*\n {5}Co zrobić: /m);
+  assert.match(polish, new RegExp(`^Raport ${reportPath}$`, 'm'));
+  // The run stopped in a later round, before its review.
+  assert.match(screen('en', { nextRound: true }), /^Open findings of the last review: 12\. /m);
+  // An interactive terminal gets the same, JSON output nothing.
+  assert.ok(stripAnsi(screen('en', { terminal: { isTTY: true, columns: 100 } })).endsWith(below));
+  assert.equal(screen('en', { json: true }), '');
+});
+
 test('analysis requires a verdict consistent with the findings list', () => {
   const sha256 = 'a'.repeat(64);
   const expectedConfirmation = {
@@ -8765,6 +8851,48 @@ test('the kept beginning does not end with the lines of a private key without it
             Buffer.byteLength(text) - Buffer.byteLength(kept) + Buffer.byteLength(marker),
           );
       }
+});
+
+test('a private key cut in two leaves nothing: neither its lines without END in the kept end, nor its last line in the kept beginning', () => {
+  const secret = ['S3cr3t', 'V4lue', 'QWERTYUIOP'].join('');
+  const key = syntheticPrivateKey(secret);
+  const open = key.slice(0, -1);
+  // Long enough that the beginning is not cut at the line break before it.
+  const oneLine = [key[0], key[1], ...key.slice(1, 3), ...key.slice(1)];
+  const filler = 'ok line\n'.repeat(400);
+  // Of 1,600 bytes the first 400 and the last 1,200 are kept.
+  const [beginning, end] = [400, filler.length - 1_200];
+  for (const [form, cut, first = 0] of [
+    [open.join('\n'), end],
+    [open.map((line) => `    ${line}`).join('\r\n'), end],
+    // From here on BEGIN is cut: with it, the last line behind a prefix can stay.
+    [open.map((line) => `12:00:01 api | ${line}`).join('\n'), end, 18],
+    [[...open, ...key].join('\n'), end],
+    [oneLine.join(' '), beginning],
+    [oneLine.join('<br>'), beginning],
+  ])
+    for (let shift = first; shift <= form.length + 4; shift += 1) {
+      const text = `${filler.slice(0, cut - shift)}\n${form}\n${filler}`.slice(0, filler.length);
+      const redactor = createStreamingRedactor({ maxBytes: 1_600, keepEnds: true });
+      redactor.append(text);
+      for (const kept of [redactor.flush(), liveOutput(text, { maxBytes: 1_600, size: 200 })]) {
+        assert.match(kept, /…\[[^]*\nok line\n/);
+        for (let index = 0; index + 4 <= secret.length; index += 1)
+          assert.equal(kept.includes(secret.slice(index, index + 4)), false, kept);
+      }
+    }
+});
+
+test('a long list of test names, which looks like a key without its marker lines, does not take the failure after it along', () => {
+  const names = Array.from({ length: 5_000 }, (_, index) => `ok rejectsAnOrderWithoutADeliveryAddress${index}`);
+  const failure = 'FAIL expected 499 to be 0';
+  const text = `${names.join('\n')}\n${failure}\n${names.slice(0, 1_000).join('\n')}\n`;
+  const redactor = createStreamingRedactor({ maxBytes: 128 * 1024, keepEnds: true });
+  redactor.append(text);
+  for (const kept of [redactor.flush(), liveOutput(text, {})]) {
+    assert.match(kept, /…\[/);
+    assert.ok(kept.includes(failure));
+  }
 });
 
 test('live output a little over the limit is shown once, whole and without a marker', () => {
@@ -25577,8 +25705,9 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // reviewer.invalidNotReported and 3 dashboard.notReported* keys; an
   // interrupted integrity check: run.integrityUnfinished, dashboard.warning;
   // the instructions of a review-only run: 3 instructions.* keys; the output
-  // of a failed gate: dashboard.gateOutput; what a run cost: 12 usage.* keys.
-  assert.equal(keys.length, 459);
+  // of a failed gate: dashboard.gateOutput; what a run cost: 12 usage.* keys;
+  // the open findings: 6 dashboard.finding* keys.
+  assert.equal(keys.length, 465);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
     assert.doesNotMatch(enMessages[key], POLISH_WORDS, key);
@@ -26258,8 +26387,14 @@ test('en locale: a profile without locale and with locale en gives English STOP 
             codes.add(report.code);
             assert.equal(report.resume, messages.t('en', 'run.resume'));
           }
+          // The texts of the reviewer are in the language of the stand-in.
+          const findings = (report.findings?.unresolved ?? []).flatMap(({ finding }) => [
+            finding.impact,
+            finding.recommendation,
+          ]);
           assert.deepEqual(
             dashboardTerminalOutput(createTerminalDashboard, profile, events, report)
+              .map((output) => findings.reduce((rest, text) => rest.replaceAll(text, ''), output))
               .filter((output) => POLISH_LETTERS.test(output)),
             [],
           );
@@ -26587,6 +26722,7 @@ const EXPECTED_TERMINAL_OUTPUT = deepFreeze({
     '│ fallback allowed no · used no                                                                    │',
     '│ Report .agent-review-loop/runs/run-1/report.json                                                 │',
     '└──────────────────────────────────────────────────────────────────────────────────────────────────┘',
+    'Report .agent-review-loop/runs/run-1/report.json',
     '',
   ].join('\n'),
   pl: [
@@ -26621,6 +26757,7 @@ const EXPECTED_TERMINAL_OUTPUT = deepFreeze({
     '│ fallback dozwolony nie · użyty nie                                                               │',
     '│ Raport .agent-review-loop/runs/run-1/report.json                                                 │',
     '└──────────────────────────────────────────────────────────────────────────────────────────────────┘',
+    'Raport .agent-review-loop/runs/run-1/report.json',
     '',
   ].join('\n'),
 });

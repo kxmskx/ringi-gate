@@ -270,7 +270,7 @@ export async function runHostInit({ root, dryRun, host }) {
       'note     ringi is not on PATH: the hooks would fail, and the host would show no verdict at all.',
     );
   lines.push(
-    "next     add hosts: { checks: ['<check>'] } to ringi.config.mjs and commit it (docs/profile.md)",
+    "next     add hosts: { checks: ['<check>'] } to ringi.config.mjs, if it is not there yet, and commit it (docs/profile.md)",
     `next     review ${settingsPath}; the hooks run ringi on this machine, and each review calls a model (docs/agent-hosts.md)`,
     ...(host.nextSteps ?? []).map((step) => `next     ${step}`),
   );

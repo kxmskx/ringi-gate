@@ -208,6 +208,12 @@ function validCounts(counts) {
   );
 }
 
+// The review of this round left findings.
+const hasOpenFindings = ({ unresolved, reviewRound, round }) =>
+  reviewRound === round &&
+  validCounts(unresolved) &&
+  SEVERITIES.some((key) => unresolved[key] > 0);
+
 function reviewCounts(state) {
   const reviewed = state.result?.rounds
     ?.filter((round) => Array.isArray(round.reviewer?.output?.findings))
@@ -364,6 +370,11 @@ export function dashboardPhases(state) {
     )
       status = 'ACTIVE';
     if (state.result && status === 'ACTIVE') status = 'STOPPED';
+    if (name === 'IMPLEMENTER' && !last && isReviewOnly(state))
+      status = 'NOT_RUN';
+    // The reviewer finished, but its result is no "all good".
+    if (name === 'REVIEWER' && status === 'PASS' && hasOpenFindings(state))
+      status = 'FINDINGS';
     return {
       name,
       status,
@@ -660,11 +671,11 @@ export function renderDashboard(
     padToWidth(
       useColor(
         content,
-        ['WAITING', 'FALLBACK'].includes(phase.status)
+        ['WAITING', 'NOT_RUN', 'FALLBACK'].includes(phase.status)
           ? ANSI.dim
           : phase.status === 'PASS'
             ? ANSI.green
-            : ['FAIL', 'STOPPED'].includes(phase.status)
+            : ['FAIL', 'STOPPED', 'FINDINGS'].includes(phase.status)
               ? ANSI.red
               : phaseColor(phase.name),
         color,
@@ -677,7 +688,7 @@ export function renderDashboard(
       .map((phase) =>
         tile(
           phase,
-          `${phase.status === 'ACTIVE' ? SPINNER_FRAMES[frame % 4] : phase.status === 'PASS' ? '✓' : phase.status === 'WAITING' ? '·' : '!'} ${phase.status === 'FALLBACK' ? 'WAITING' : phase.status}`,
+          `${phase.status === 'ACTIVE' ? SPINNER_FRAMES[frame % 4] : phase.status === 'PASS' ? '✓' : ['WAITING', 'NOT_RUN'].includes(phase.status) ? '·' : '!'} ${phase.status === 'FALLBACK' ? 'WAITING' : phase.status}`,
         ),
       )
       .join(' '),
@@ -788,6 +799,65 @@ export function renderDashboard(
     );
   }
   return bordered(lines.slice(0, safeHeight - 2), safeWidth, color).join('\n');
+}
+
+// The open findings (findings.unresolved of the report), the most severe first,
+// after the final view, which has only their number. Text of a model: each field
+// is one cleaned, shortened line; what to do has the most room.
+const MAX_FINDING_ENTRIES = 10;
+function findingLines(state, report, locale) {
+  const entries = [...(report?.findings?.unresolved ?? [])].sort(
+    (a, b) =>
+      SEVERITIES.indexOf(a.finding.severity) -
+      SEVERITIES.indexOf(b.finding.severity),
+  );
+  if (entries.length === 0) return [];
+  const rest = entries.length - MAX_FINDING_ENTRIES;
+  // The run stopped in a later round, before its review.
+  const earlier = (state.reviewRound ?? 0) < state.round;
+  return [
+    t(locale, earlier ? 'dashboard.findingsEarlier' : 'dashboard.findings', {
+      count: entries.length,
+    }),
+    ...entries.slice(0, MAX_FINDING_ENTRIES).flatMap(({ finding, response }, index) => {
+      const { severity, lanes, file, location, impact, recommendation } = finding;
+      const lane = lanes ? `[${cleanText(lanes.join(', '), 160)}] ` : '';
+      return [
+        `  ${index + 1}. ${cleanText(severity)} ${lane}${cleanText(file, 160)} (${cleanText(location, 160)})`,
+        `     ${t(locale, 'dashboard.findingProblem', { text: cleanText(impact, 600) })}`,
+        `     ${t(locale, 'dashboard.findingAdvice', { text: cleanText(recommendation, 1_000) })}`,
+        ...(response?.status === 'REJECTED'
+          ? [
+              `     ${t(locale, 'dashboard.findingRejected', { text: cleanText(response.analysis, 400) })}`,
+            ]
+          : response?.status === 'NEEDS_HUMAN'
+            ? [
+                `     ${t(locale, 'dashboard.findingQuestion', { text: cleanText(response.question, 400) })}`,
+              ]
+            : []),
+      ];
+    }),
+    ...(rest > 0
+      ? [
+          `  ${t(locale, 'dashboard.notReportedMore', {
+            count: rest,
+            path: cleanText(state.reportPath, Infinity),
+          })}`,
+        ]
+      : []),
+  ];
+}
+
+// The whole path of the report of a stopped run: the final view cuts it, and
+// the report is the next thing to read.
+function reportPathLines(state, locale) {
+  return state.reportPath && state.result.status === 'STOPPED'
+    ? [
+        t(locale, 'dashboard.reportPath', {
+          path: cleanText(state.reportPath, Infinity),
+        }),
+      ]
+    : [];
 }
 
 // What the reviewer saw and did not report as a finding (findings.notReported
@@ -971,6 +1041,11 @@ function appendEventLines(state, event, nowMs) {
       `${event.badge}  ${event.status} ${event.label} · ${duration}${tests}${context}`,
     ];
   }
+  // The reviewer's PASS above only says that it finished.
+  if (event.type === 'findings' && hasOpenFindings(state))
+    return [
+      `REVIEWER  FINDINGS ${SEVERITIES.map((key) => `${key[0]}:${state.unresolved[key]}`).join(' ')}`,
+    ];
   if (event.type === 'heartbeat') {
     return [
       `${event.badge}  ACTIVE ${event.label} · ${formatDuration(event.durationMs ?? nowMs - state.startedAt)}`,
@@ -1423,10 +1498,17 @@ export function createTerminalDashboard({
     dispose();
     if (!started || mode === 'json') return;
     // One stable final summary on the original screen; never erase its history.
-    write(
-      output,
-      `${[view(mode === 'interactive'), ...[usageLine(report, stateLocale(state))].filter(Boolean), ...gateOutputLines(report, stateLocale(state)), ...warningLines(report, stateLocale(state)), ...notReportedLines(report, stateLocale(state))].join('\n')}\n`,
-    );
+    const locale = stateLocale(state);
+    const lines = [
+      view(mode === 'interactive'),
+      ...[usageLine(report, locale)].filter(Boolean),
+      ...gateOutputLines(report, locale),
+      ...warningLines(report, locale),
+      ...findingLines(state, report, locale),
+      ...reportPathLines(state, locale),
+      ...notReportedLines(report, locale),
+    ];
+    write(output, `${lines.join('\n')}\n`);
   }
   function dispose() {
     if (disposed) return;

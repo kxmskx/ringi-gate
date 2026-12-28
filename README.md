@@ -31,26 +31,36 @@ You need:
 - macOS or Linux, Node.js 24 or newer and Git 2.45 or newer;
 - a project that uses npm (with `package-lock.json`) or pnpm 11.3.0 or newer (with an
   exact version in `packageManager`, also in the local Corepack cache), with installed
-  dependencies;
-- `AGENTS.md` and `CLAUDE.md`, committed, in the root of the repository;
+  dependencies. If your project keeps the lockfile out of Git, it has to [track
+  it](docs/profile.md#npm-projects) (`git add -f package-lock.json`, then commit);
+- `AGENTS.md` and `CLAUDE.md`, committed, in the root of the repository (the commands
+  below create short ones);
 - the CLIs of the two agents, signed in. By default the Codex CLI (`codex`) writes and
   the Claude Code CLI (`claude`) reviews. The hooks and `--review-only` need only the
   reviewer (`ringi doctor` still reports a missing writer as `fail`).
 
 Details are in [What a repository needs](docs/cli.md#what-a-repository-needs). Run this
-in the root of your repository, on a branch other than `main` or `master`:
+in the root of your repository:
 
 ```sh
 npm install --global ringi-gate
-ringi init       # writes ringi.config.mjs and tasks/example-task.md
-git add ringi.config.mjs tasks && git commit -m "Add the Ringi profile"
-ringi doctor     # checks the repository and this machine, changes nothing
+git switch -c add-ringi   # Ringi does not run on main or master
+ringi init                # writes ringi.config.mjs and tasks/example-task.md
+[ -e AGENTS.md ] || printf '%s\n' '# Rules for agents' '' \
+  '- Run the tests after every change.' '- Add no dependencies.' > AGENTS.md
+[ -e CLAUDE.md ] || echo '@AGENTS.md' > CLAUDE.md
+printf '\n.agent-review-loop/\n' >> .gitignore   # the reports go there
+git add AGENTS.md CLAUDE.md .gitignore ringi.config.mjs tasks
+git commit -m "Add Ringi"
+ringi doctor              # checks the repository and this machine, changes nothing
 ```
+
+Both agents get `AGENTS.md` and `CLAUDE.md` as the rules of your project: put your own
+there.
 
 `ringi init` never overwrites a file. It takes the gates, the commands that must pass,
 from the scripts `check`, `lint` and `test` of your `package.json`. `ringi.config.mjs` is
-the profile of your project; Ringi runs only when it is committed. Add
-`.agent-review-loop/`, where the reports go, to `.gitignore` and commit that too.
+the profile of your project; Ringi runs only when it is committed.
 
 Copy `tasks/example-task.md`, for example to `tasks/free-shipping.md`, and describe one
 change in its sections (see [Task file](docs/architecture.md#task-file)). Name each
@@ -109,7 +119,8 @@ ringi run tasks/free-shipping.md --review-only
 ```
 
 This runs the gates and one review on the uncommitted changes in your working tree,
-without a writer: for a change made by hand or for a second opinion. Nothing may be
+without a writer: for a change made by hand or for a second opinion. Without an
+uncommitted change it stops with `INVALID_TASK`, also with `--dry-run`. Nothing may be
 staged, and any finding stops the run. See [Review only](docs/cli.md#review-only).
 
 ## What the verdict says
@@ -124,6 +135,7 @@ staged, and any finding stops the run. See [Review only](docs/cli.md#review-only
 The Codex hook also says `NOTHING TO CHECK` when no uncommitted change is left. Next to
 the verdict you see:
 
+- The open findings: how severe, where, what is wrong and what to do.
 - [What the reviewer saw but did not report as a
   finding](docs/architecture.md#what-the-reviewer-did-not-report) (`notReported` in the
   report). It does not change the verdict, and an empty list proves nothing.
@@ -131,7 +143,8 @@ the verdict you see:
   of the agent CLIs, not a bill. The Codex CLI gives no cost, so the cost of a run with
   it is "at least" an amount or "unknown".
 
-The full report is `.agent-review-loop/runs/<runId>/report.json`.
+The full report is `.agent-review-loop/runs/<runId>/report.json`; the terminal shows at
+most 10 findings, shortened, and then this path.
 
 ## How it works
 

@@ -634,7 +634,7 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
         );
         for (const id of ['implementer-cli', 'reviewer-cli']) {
           assert.equal(check(id).status, 'warn');
-          assert.match(check(id).hint, /^The run accepts this (codex|claude) version, but /);
+          assert.match(check(id).hint, /^Nothing to do: the run accepts this (codex|claude) version\. /);
           assert.equal(Object.hasOwn(check(id), 'code'), false);
         }
         const table = ringi(project, ['doctor'], env(extra));

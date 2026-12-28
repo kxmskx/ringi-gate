@@ -1147,7 +1147,7 @@ async function onFinished(context) {
   context.final = store.close(store.pathOf(event.agent), record).then(() =>
     message === undefined
       ? { type: 'pass' }
-      : { type: 'deliver', text: clean(message.text, MAX_ANSWER_CHARACTERS) },
+      : { type: 'deliver', text: shortened(message.text) },
   );
   return context.final;
 }
@@ -1241,7 +1241,7 @@ const VERDICTS = ['NO VERDICT', 'NEEDS YOU', 'APPROVE'];
 // Only the message about exactly one subagent can start with Ringi: APPROVE.
 // Several get a summary first, and each entry is numbered and indented.
 function joined(messages, shown) {
-  if (messages.length === 1) return clean(messages[0].text, MAX_ANSWER_CHARACTERS);
+  if (messages.length === 1) return shortened(messages[0].text);
   const counts = VERDICTS.map(
     (verdict) => `${verdict} for ${messages.filter((message) => message.verdict === verdict).length}`,
   );
@@ -1283,6 +1283,18 @@ function joined(messages, shown) {
 const cutEntry = (value, size) =>
   cutMiddle(value, size).replace(/^(…\[.*\]…\n)(?!\| )/m, '$1| ');
 const CUT = '… (cut; the reports are in .agent-review-loop/runs/)';
+// One message for the host. A longer one keeps its first line, which names the
+// verdict, and its last lines, which say what the verdict means, and says in
+// between that it was cut. 9,500 bytes are never more characters.
+const shortened = (value) => {
+  const whole = clean(value, Infinity);
+  return whole.length <= MAX_ANSWER_CHARACTERS
+    ? whole
+    : cutEntry(whole, MAX_ANSWER_CHARACTERS - CUT.length - 3).replace(
+        /^…\[.*\]…\n/m,
+        (marker) => `${marker}${CUT}\n`,
+      );
+};
 
 // The hook that reviews this subagent is still at work.
 function reviewRuns({ phase, review: running }) {
@@ -1443,7 +1455,7 @@ async function onPrompt(context) {
     pending: goesOn ? uncheckedFrom(last) : last?.pending,
   });
   if (tree && Object.keys(start.dirty).length === 0) await forget(store, start);
-  return notice ? { type: 'tell', text: clean(notice.text, MAX_ANSWER_CHARACTERS) } : { type: 'pass' };
+  return notice ? { type: 'tell', text: shortened(notice.text) } : { type: 'pass' };
 }
 
 // A turn starts without uncommitted changes: what its task does not need, the

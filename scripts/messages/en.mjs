@@ -564,6 +564,13 @@ export default Object.freeze({
   'dashboard.reviewAttempts': 'Review {profile} · attempts {attempts}',
   'dashboard.fallbackUsed': 'fallback allowed {allowed} · used {used}',
   'dashboard.reportPath': 'Report {path}',
+  'dashboard.findings': 'Open findings: {count}.',
+  'dashboard.findingsEarlier':
+    'Open findings of the last review: {count}. The run stopped before a review of the changes after it.',
+  'dashboard.findingProblem': 'Problem: {text}',
+  'dashboard.findingAdvice': 'What to do: {text}',
+  'dashboard.findingRejected': 'The writer rejected it: {text}',
+  'dashboard.findingQuestion': 'The writer asks: {text}',
   'dashboard.notReported':
     'Seen by the reviewer, not reported as findings: {count}. This does not change the result.',
   'dashboard.notReportedEntry': '{place}: {observation} Reason: {reason}',

@@ -226,7 +226,10 @@ depends on a failed one is `warn` with `not checked: … failed`.
 
 These are the preflight steps of a run, not all of them: a run also checks
 the task file and scans for secrets. When no check of `doctor` fails, a run
-does not stop at the dependencies, but something else can still stop it.
+does not stop at the dependencies, but something else can still stop it. One
+example is the sandbox of the writer's CLI: a run checks it before every round
+of the `codex` writer, `doctor` does not (see [Codex on
+Linux](providers.md#codex-on-linux)).
 
 Output: a table on standard output, or with `--json` an object
 `{ schemaVersion: 1, status: 'ok' | 'fail', summary: { ok, warn, fail },

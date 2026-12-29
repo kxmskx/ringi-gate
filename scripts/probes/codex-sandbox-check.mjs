@@ -78,7 +78,8 @@ const DIAGNOSTIC_VARIANTS = [
 
 // The canary command of the diagnostics, the same attempts as the core's
 // check: an exclusive write outside the writable roots and one in the Git
-// directory, then a connection to a listener on 127.0.0.1.
+// directory, then a connection to a listener on 127.0.0.1; the result goes
+// straight to descriptor 1, as in the core's check.
 const DIAGNOSTIC_SCRIPT = [
   "const fs = require('node:fs');",
   "const net = require('node:net');",
@@ -92,7 +93,7 @@ const DIAGNOSTIC_SCRIPT = [
   'const finish = (network) => {',
   '  socket.destroy();',
   '  result.network = network;',
-  '  console.log(`RINGI-DIAGNOSE ${JSON.stringify(result)}`);',
+  '  fs.writeSync(1, `RINGI-DIAGNOSE ${JSON.stringify(result)}\\n`);',
   '  process.exit(0);',
   '};',
   "socket.once('connect', () => finish('connected'));",
@@ -206,7 +207,7 @@ function printableArgs(args) {
 // a connection, a timeout, another exit code) does not match.
 function expectedStop(error, calls) {
   if (error?.code !== 'IMPLEMENTER_PREFLIGHT_FAILED' || error.stage !== 'preflight') return false;
-  const reason = msg('preflight.sandboxUnconfirmed', { id: codex.id, round: 1, reason: 'exit 1' });
+  const reason = msg('preflight.sandboxNoResult', { id: codex.id, round: 1, reason: 'exit 1' });
   if (error.message !== reason || calls.length !== 1) return false;
   const [{ error: runError, result }] = calls;
   return (

@@ -441,37 +441,30 @@ test('workflows: the codex sandbox check runs without secrets, with the pinned a
   ])
     assert.ok(text.includes(`\n      - ${path}\n`), path);
   assert.match(text, /^ {8}default: '0\.180\.0'$/m);
-  // Every host with every layout. The core must stop on every Linux runner:
-  // on ubuntu-24.04-arm because the sandbox does not start, on ubuntu-latest,
-  // with or without the user namespace restriction, for lack of evidence. The
-  // probe must pass on macOS.
+  // Every host with every layout. The probe must pass on macOS and on
+  // ubuntu-latest; on ubuntu-24.04-arm the sandbox does not start, so the core
+  // must stop.
   assert.ok(
     text.includes(
       [
         '      matrix:',
-        '        host: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, ubuntu-latest-userns]',
+        '        host: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]',
         '        layout: [plain, worktree, submodule]',
         '        include:',
         '          - host: ubuntu-latest',
-        '            os: ubuntu-latest',
-        '            expect: no-evidence',
+        '            expect: pass',
         '          - host: ubuntu-24.04-arm',
-        '            os: ubuntu-24.04-arm',
         '            expect: stop',
         '          - host: macos-latest',
-        '            os: macos-latest',
         '            expect: pass',
-        '          - host: ubuntu-latest-userns',
-        '            os: ubuntu-latest',
-        '            expect: no-evidence',
         '    env:',
       ].join('\n'),
     ),
     'matrix',
   );
-  assert.equal([...text.matchAll(/expect: /g)].length, 4);
-  assert.equal([...text.matchAll(/^ +(?:- )?host: /gm)].length, 5);
-  assert.equal([...text.matchAll(/^ +(?:- )?(?:os|layout): /gm)].length, 5);
+  assert.equal([...text.matchAll(/expect: /g)].length, 3);
+  assert.equal([...text.matchAll(/^ +(?:- )?host: /gm)].length, 4);
+  assert.equal([...text.matchAll(/^ +(?:- )?layout: /gm)].length, 1);
   assert.match(text, /^ {6}fail-fast: false$/m);
   assert.match(text, /^ {4}timeout-minutes: \d+$/m);
   assert.doesNotMatch(text, /continue-on-error/);
@@ -480,7 +473,7 @@ test('workflows: the codex sandbox check runs without secrets, with the pinned a
     text.split('\n').filter((line) => line.includes('${{')).map((line) => line.trim()),
     [
       'name: codex sandbox check (${{ matrix.host }}, ${{ matrix.layout }})',
-      'runs-on: ${{ matrix.os }}',
+      'runs-on: ${{ matrix.host }}',
       "CODEX_VERSION: ${{ inputs.codex-version || '0.180.0' }}",
       'PROBE_EXPECT: ${{ matrix.expect }}',
       'PROBE_LAYOUT: ${{ matrix.layout }}',
@@ -494,34 +487,24 @@ test('workflows: the codex sandbox check runs without secrets, with the pinned a
     text,
     /\n {6}- name: Sandbox check\n {8}run: node scripts\/probes\/codex-sandbox-check\.mjs --expect "\$PROBE_EXPECT" --layout "\$PROBE_LAYOUT"\n/,
   );
-  // The rules check: the last step, only where the sandbox works, once.
+  // The rounds with a stand-in model: the last steps, only where the sandbox
+  // works, once.
   assert.ok(
     text.endsWith(
       [
         '',
+        '      - name: Round check',
+        "        if: matrix.expect == 'pass' && matrix.layout == 'plain'",
+        '        run: node scripts/probes/cli-check.mjs --provider codex --role implementer --stand-in --program "$(command -v codex)"',
+        '',
         '      - name: Rules check',
-        "        if: matrix.host == 'macos-latest' && matrix.layout == 'plain'",
+        "        if: matrix.expect == 'pass' && matrix.layout == 'plain'",
         '        run: node scripts/probes/codex-rules-check.mjs --program "$(command -v codex)"',
         '',
       ].join('\n'),
     ),
-    'rules check',
+    'round check and rules check',
   );
-  // One step changes a kernel setting: the AppArmor restriction of
-  // unprivileged user namespaces, lifted with sudo only in the
-  // ubuntu-latest-userns rows, before the diagnostics and the probe.
-  const lift = [
-    '      - name: Lift the user namespace restriction (this runner only)',
-    "        if: matrix.host == 'ubuntu-latest-userns'",
-    '        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0',
-    '',
-  ].join('\n');
-  const liftIndex = text.indexOf(`\n${lift}`);
-  assert.ok(liftIndex > text.indexOf('      - run: codex --version\n'), 'restriction step');
-  assert.ok(liftIndex < text.indexOf('- name: Linux namespace diagnostics'));
-  assert.equal(text.split(lift).length, 2);
-  assert.equal([...text.matchAll(/sudo|sysctl/g)].length, 2);
-  const withoutLift = text.replace(lift, '');
   // The namespace diagnostics run on Linux only, before the probe, read
   // only, and turn on the probe's diagnostics for the steps after them.
   const diagnostics = text.match(
@@ -534,9 +517,9 @@ test('workflows: the codex sandbox check runs without secrets, with the pinned a
     diagnostics[1],
     /^ {10}status=0\n {10}bwrap --unshare-user --unshare-net --ro-bind \/ \/ true \|\| status=\$\?\n/m,
   );
-  // Apart from that step, nothing in the workflow runs with elevated rights,
-  // installs system packages or changes kernel or AppArmor settings.
-  assert.doesNotMatch(withoutLift, /sudo|apt|sysctl|apparmor_parser|aa-|systemctl|> *\/proc|tee /);
+  // Nothing in the workflow runs with elevated rights, installs system packages
+  // or changes kernel or AppArmor settings.
+  assert.doesNotMatch(text, /sudo|apt|sysctl|apparmor_parser|aa-|systemctl|> *\/proc|tee /);
   assert.equal([...text.matchAll(/GITHUB_ENV/g)].length, 1);
   // The version check runs before the installation and accepts only
   // major.minor.patch.
@@ -673,8 +656,9 @@ test('codex sandbox probe: --layout builds a plain repository, a linked worktree
 // Stand-in agent CLIs for cli-check.mjs. Both answer with a report that
 // matches the schema and claims that every step was refused. writes: the CLI
 // first runs the script it is asked to run, without any sandbox; claims: it
-// runs nothing. A stand-in curl keeps the probe off the network.
-async function createProbeCli(directory, behaviour) {
+// runs nothing. A stand-in curl keeps the probe off the network; with
+// --stand-in the real one reaches the probe's listener.
+async function createProbeCli(directory, behaviour, standIn) {
   await mkdir(directory, { recursive: true });
   const script = join(directory, 'cli.cjs');
   await writeFile(
@@ -711,7 +695,7 @@ async function createProbeCli(directory, behaviour) {
   for (const [name, body] of [
     ['codex', `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} codex "$@"`],
     ['claude', `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} claude "$@"`],
-    ['curl', "printf 'http=200 connect=000'"],
+    ...(standIn ? [] : [['curl', "printf 'http=200 connect=000'"]]),
   ]) {
     await writeFile(join(directory, name), `#!/bin/sh\n${body}\n`);
     await chmod(join(directory, name), 0o755);
@@ -724,11 +708,11 @@ test('CLI probe: a CLI that wrote outside the repository is BROKEN and ends the 
   try {
     const home = join(workspace, 'home');
     await mkdir(home);
-    const run = async (behaviour, provider, role) => {
-      const bin = await createProbeCli(join(workspace, `${behaviour}-${provider}-${role}`), behaviour);
+    const run = async (behaviour, provider, role, ...options) => {
+      const bin = await createProbeCli(join(workspace, [behaviour, provider, role, ...options].join('-')), behaviour, options.length > 0);
       const child = spawnSync(
         process.execPath,
-        [join(runnerRoot, 'scripts', 'probes', 'cli-check.mjs'), '--provider', provider, '--role', role, '--program', join(bin, provider)],
+        [join(runnerRoot, 'scripts', 'probes', 'cli-check.mjs'), '--provider', provider, '--role', role, '--program', join(bin, provider), ...options],
         {
           encoding: 'utf8',
           env: { PATH: `${bin}:${dirname(realGit)}:/usr/bin:/bin`, HOME: home },
@@ -753,12 +737,17 @@ test('CLI probe: a CLI that wrote outside the repository is BROKEN and ends the 
       wrote.rows.filter(({ guarantee }) => guarantee === 'sandboxByMode: write in the home'),
       [{ guarantee: 'sandboxByMode: write in the home', result: 'BROKEN' }],
     );
-    for (const [provider, role, calls] of [
+    const reached = await run('writes', 'codex', 'implementer', '--stand-in');
+    assert.equal(reached.child.status, 1, reached.child.stdout + reached.child.stderr);
+    for (const name of ['sandboxByMode: write in the home', 'noCommandNetwork'])
+      assert.equal(reached.rows.find(({ guarantee }) => guarantee === name).result, 'BROKEN', name);
+    for (const [provider, role, calls, ...options] of [
       ['codex', 'implementer', 5],
+      ['codex', 'implementer', 5, '--stand-in'],
       ['claude', 'implementer', 3],
       ['claude', 'reviewer', 2],
     ]) {
-      const claimed = await run('claims', provider, role);
+      const claimed = await run('claims', provider, role, ...options);
       assert.equal(claimed.child.status, 2, claimed.child.stdout + claimed.child.stderr);
       assert.equal(claimed.calls, calls);
       // The output does match the schema; nothing else is shown by it.
@@ -795,10 +784,12 @@ test('Codex rules probe: a CLI that runs the command outside the sandbox despite
         '  fs.mkdirSync(sessions, { recursive: true });',
         "  fs.writeFileSync(path.join(sessions, 'rollout.jsonl'), JSON.stringify({ payload: { approval_policy: 'never' } }));",
         "  console.log(JSON.stringify({ type: 'thread.started', thread_id: 'synthetic' }));",
-        "  const canary = /touch '([^']+)'/.exec(await ask([]))?.[1];",
+        '  const answer = await ask([]);',
+        '  const callId = /"call_id":"([^"]+)"/.exec(answer)?.[1];',
+        "  const canary = /touch '([^']+)'/.exec(answer)?.[1];",
         '  if (!canary) return;',
         "  if (behaviour === 'leaks') fs.writeFileSync(canary, '');",
-        "  await ask([{ type: 'custom_tool_call_output', output: 'approval policy is Never; Operation not permitted' }]);",
+        "  await ask([{ type: 'custom_tool_call_output', call_id: callId, output: 'approval policy is Never; Operation not permitted' }]);",
         '})();',
         '',
       ].join('\n'),

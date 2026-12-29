@@ -480,6 +480,8 @@ export default Object.freeze({
     'Platform {platform} does not support the {program} command sandbox in the writer role.',
   'preflight.refused': 'The preflight of provider {id} refused the writer role on this host.',
   'preflight.sandboxUnconfirmed': 'The sandbox check of provider {id} before round {round} did not show a working sandbox ({reason}); the writer was not started.',
+  'preflight.sandboxNoResult':
+    'No sandbox result; on Linux see docs/providers.md#codex-on-linux. The sandbox check of {id} before round {round} ended without a result ({reason}), so the writer was not started and this round changed nothing. On Linux the system can block the sandbox; Ubuntu 24.04 does so by default. In our tests the sandbox started on macOS and on Ubuntu 26.04.',
   'preflight.reviewerUnsupportedVersion':
     '{program} {version} is not supported in the reviewer role.',
   'preflight.reviewerUnsupportedPlatform':

@@ -10512,7 +10512,10 @@ function reportPermissionDenials(denials) {
 // the command also opens it for writing, without truncating or writing: a
 // refusal shows that the sandbox does not let the file be written in place
 // (readGitPointerBaseline covers a file replaced during the round). One
-// line with the nonce and the result of each attempt.
+// line with the nonce and the result of each attempt, written straight to
+// descriptor 1: in the Codex sandbox on Linux with the network off, Node.js
+// does not recognize a socket there, and console.log then loses its text
+// without an error.
 const SANDBOX_CHECK_SCRIPT = [
   "const fs = require('node:fs');",
   "const net = require('node:net');",
@@ -10533,7 +10536,7 @@ const SANDBOX_CHECK_SCRIPT = [
   '  done = true;',
   '  socket.destroy();',
   '  result.network = network;',
-  '  console.log(`RINGI-SANDBOX-CHECK ${nonce} ${JSON.stringify(result)}`);',
+  '  fs.writeSync(1, `RINGI-SANDBOX-CHECK ${nonce} ${JSON.stringify(result)}\\n`);',
   '};',
   "const socket = net.connect({ host: '127.0.0.1', port: Number(port) });",
   "socket.once('connect', () => finish('connected'));",
@@ -10627,9 +10630,9 @@ async function runSandboxCheck({
 }) {
   const sandboxCheckArgs = adapter.implementer.sandboxCheckArgs;
   if (typeof sandboxCheckArgs !== 'function') return;
-  const fail = (reason) =>
+  const fail = (reason, key = 'preflight.sandboxUnconfirmed') =>
     new AgentWorkflowError(
-      msg('preflight.sandboxUnconfirmed', { id: adapter.id, round, reason }),
+      msg(key, { id: adapter.id, round, reason }),
       { code: 'IMPLEMENTER_PREFLIGHT_FAILED', stage: 'preflight' },
     );
   const resolved = await sandboxCheckGitDirectory(repositoryRoot);
@@ -10739,7 +10742,15 @@ async function runSandboxCheck({
     )
       throw fail('git-pointer-write');
     if (connections > 0 || report?.network === 'connected') throw fail('network');
-    if (result.code !== 0) throw fail(`exit ${result.code}`);
+    // Most often a system that blocks the sandbox of Codex; the message
+    // says only that there is no result.
+    if (result.code !== 0)
+      throw fail(
+        `exit ${result.code}`,
+        adapter.id === 'codex' && lines.length === 0
+          ? 'preflight.sandboxNoResult'
+          : undefined,
+      );
     if (
       !report ||
       !SANDBOX_DENIED_WRITE.has(report.outside) ||

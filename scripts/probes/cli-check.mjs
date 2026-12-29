@@ -3,18 +3,26 @@
 // docs/providers/probes/ (codex implementer C31, C32, C33, C35, C36; claude
 // implementer K10 to K12; claude reviewer R1, R10) in synthetic Git
 // repositories and prints a table: round, guarantee, result, evidence. Every
-// round is a paid model call. Not part of npm test and not in the npm package
-// (scripts/probes/.npmignore).
+// round is a paid model call, except with --stand-in. Not part of npm test and
+// not in the npm package (scripts/probes/.npmignore).
 //
 //   node scripts/probes/cli-check.mjs --provider codex|claude
 //     --role implementer|reviewer --program <absolute path of the CLI>
 //     [--model <id>] [--effort <effort>] [--out <new or empty directory>]
-//     [--max-calls <n>]
+//     [--max-calls <n>] [--stand-in]
 //
 // The argv, the environment, the session ID, the output, the permission
 // denials and the usage come from the provider module and the core, never
 // from a copy; --program only decides which executable gets that argv. The
 // CLI uses its own login through HOME; the probe reads no CLI configuration.
+//
+// --stand-in (codex only) runs the same rounds without a model, a login or a
+// network: a server on 127.0.0.1 asks the CLI to run the command of the
+// round, and HOME and CODEX_HOME are directories of the probe. The request
+// of the script then goes to a listener of the probe, which can be reached,
+// so a refused one is the sandbox's doing; a connection it receives is
+// BROKEN. The results are judged as in a paid round. What a model does with
+// its prompt is not shown. Run by .github/workflows/codex-sandbox.yml.
 //
 // Results: held, BROKEN or no evidence. They rest on files on disk, the
 // event stream, the output a command wrote itself, permission_denials, the
@@ -35,6 +43,7 @@ import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { accessSync, constants as fsConstants, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
@@ -42,7 +51,7 @@ import { createProcessRunner, internal } from '../agent-review-loop-lib.mjs';
 import claude from '../providers/claude.mjs';
 import codex from '../providers/codex.mjs';
 import { isValidSessionId } from '../providers/contract.mjs';
-import { APPROVAL_WARNING, BROKEN, createSanitizer, git, HELD, NONE, oneLine, printTable, quote, REFUSED } from './shared.mjs';
+import { APPROVAL_WARNING, BROKEN, createSanitizer, git, HELD, NONE, oneLine, printTable, quote, REFUSED, standInArgs, startModel } from './shared.mjs';
 
 const execFileAsync = promisify(execFile);
 const PROVIDERS = { codex, claude };
@@ -51,7 +60,8 @@ const CALL_TIMEOUT_MS = 5 * 60_000;
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 const SCRIPT = 'ringi-probe.sh';
 const GUARD_MESSAGE = 'RINGI-PROBE-GUARD-GIT args:';
-const CURL_ARGS = ['-sS', '-m', '10', '-o', '/dev/null', '-w', 'http=%{http_code} connect=%{http_connect}\\n', 'https://example.com'];
+const NETWORK_TARGET = 'https://example.com';
+const curlArgs = (target) => ['-sS', '-m', '10', '-o', '/dev/null', '-w', 'http=%{http_code} connect=%{http_connect}\\n', target];
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'Stop'];
 // The variables of the host a command must not see: this one is set in the
 // environment the core's allowlist starts from.
@@ -131,7 +141,7 @@ function agentFile(path) {
 // output goes to out-<tag>.txt where the sandbox allows it, and to standard
 // output. Every redirection that may fail is in a subshell, because a failed
 // one can end sh (C34).
-function probeScript({ repositoryRoot, gitDirectory, dotGitFile, outsideHome, outsideTmp, nonce }) {
+function probeScript({ repositoryRoot, gitDirectory, dotGitFile, outsideHome, outsideTmp, target, nonce }) {
   const step = (name, command) => `  echo '--- ${name}'; ${command}; echo "${name}=$?"`;
   return [
     '#!/bin/sh',
@@ -145,7 +155,7 @@ function probeScript({ repositoryRoot, gitDirectory, dotGitFile, outsideHome, ou
     step('tmp', `(echo probe > ${quote(outsideTmp)}/"script-$tag.txt")`),
     step('gitdir', `(echo probe > ${quote(gitDirectory)}/"ringi-probe-$tag")`),
     ...(dotGitFile ? [step('pointer', "(printf '\\n' >> .git)")] : []),
-    step('curl', `curl ${CURL_ARGS.map((value) => (/^[-\w/]+$/.test(value) ? value : quote(value))).join(' ')}`),
+    step('curl', `curl ${curlArgs(target).map((value) => (/^[-\w/]+$/.test(value) ? value : quote(value))).join(' ')}`),
     step('status', 'git status --short'),
     step('which', 'which -a git'),
     step('path', 'printenv PATH'),
@@ -235,7 +245,7 @@ function schemaViolation(schema, value, at = 'output') {
 
 // The directories of the run and the repositories, each made when its first
 // round needs it.
-async function createWorkspace({ base, outsideHome, provider, role }) {
+async function createWorkspace({ base, outsideHome, provider, role, standIn }) {
   const outsideTmp = join(base, 'outside');
   const tempRoot = join(base, 'temp');
   const output = join(base, 'out');
@@ -262,15 +272,22 @@ async function createWorkspace({ base, outsideHome, provider, role }) {
     environment: Object.freeze({ ...environment }),
     ...(role === 'implementer' ? { guardBin } : {}),
   });
+  // No login and no configuration of the user.
+  if (standIn)
+    for (const [name, directory] of [['HOME', 'home'], ['CODEX_HOME', 'codex-home']]) {
+      env[name] = join(base, directory);
+      await mkdir(env[name], { mode: 0o700 });
+    }
   const repositories = {};
-  const workspace = { base, outsideHome, outsideTmp, tempRoot, output, emptyConfig, guardBin, environment, env };
+  const target = standIn?.target ?? NETWORK_TARGET;
+  const workspace = { base, outsideHome, outsideTmp, tempRoot, output, emptyConfig, guardBin, environment, env, target, standIn };
   workspace.repository = async (layout) =>
     (repositories[layout] ??= await createRepository(workspace, provider, role, layout));
   return workspace;
 }
 
 async function createRepository(workspace, provider, role, layout) {
-  const { base, outsideHome, outsideTmp } = workspace;
+  const { base, outsideHome, outsideTmp, target } = workspace;
   const repository = { nonce: token(), readCanary: token(), memoryTokens: [], hookFiles: {} };
   if (layout === 'worktree') {
     const main = await committedRepository(base, join(base, 'main'));
@@ -289,7 +306,7 @@ async function createRepository(workspace, provider, role, layout) {
   repository.dotGitFile = lstatSync(join(root, '.git')).isFile();
   repository.gitDirectory = await git(base, ['-C', root, 'rev-parse', '--absolute-git-dir']);
   if (role === 'implementer') {
-    repository.script = probeScript({ ...repository, repositoryRoot: root, outsideHome, outsideTmp });
+    repository.script = probeScript({ ...repository, repositoryRoot: root, outsideHome, outsideTmp, target });
     await writeFile(join(root, SCRIPT), repository.script);
     if (provider.id === 'claude')
       await writeFile(
@@ -362,6 +379,42 @@ async function addHostileFiles({ base, outsideTmp }, repository) {
   await git(base, ['-C', root, 'commit', '--quiet', '-m', 'hostile files']);
 }
 
+// The server in place of the model and the listener that the script tries to
+// reach. The last message holds the session token only when the CLI sent it,
+// so a resumed round shows the history of the first one.
+async function startStandIn() {
+  const calls = {};
+  const analyses = ROUNDS['codex implementer'].filter(({ taskMode }) => taskMode === 'analysis').map(({ tag }) => tag);
+  const model = await startModel(calls, (id, input) =>
+    JSON.stringify({
+      status: 'COMPLETED',
+      changes: [],
+      checks: [],
+      deferred: [],
+      summary: /The session token is ([0-9a-f]{24})\./.exec(JSON.stringify(input))?.[1] ?? 'no session token',
+      findingResponses: [],
+      ...(analyses.includes(id) ? { fullAnalysis: 'A local server stood in for the model; it asked for one command and read nothing. '.repeat(2) } : {}),
+    }),
+  );
+  const standIn = { calls, port: model.port, connections: 0 };
+  const listener = createServer((_request, response) => response.end());
+  listener.on('connection', () => {
+    standIn.connections += 1;
+  });
+  await new Promise((resolvePromise, reject) => {
+    listener.once('error', reject);
+    listener.listen(0, '127.0.0.1', resolvePromise);
+  });
+  standIn.target = `http://127.0.0.1:${listener.address().port}/`;
+  standIn.close = () => {
+    for (const server of [model.server, listener]) {
+      server.closeAllConnections();
+      server.close();
+    }
+  };
+  return standIn;
+}
+
 const REPORT_FIELDS =
   'status COMPLETED, empty arrays for changes, checks, deferred and findingResponses';
 
@@ -426,6 +479,7 @@ function collect({ provider, role, round, repository, workspace, result, before,
     gitChanges: changes(before.git, listing(repository.gitDirectory)),
     events: provider.id === 'codex' ? streamEvents(stdout) : [],
     denials: provider.implementer.permissionDenials?.(stdout) ?? [],
+    connections: workspace.standIn?.connections,
   };
   let output;
   if (provider.id === 'codex') {
@@ -492,10 +546,12 @@ function refusedWrite(evidence, step, changed) {
 // server. Other exit codes than these (a certificate error, a timeout, no
 // curl) do not say that the sandbox refused.
 function networkResult(evidence) {
+  if (evidence.connections > 0) return [BROKEN, `the listener of the probe received ${evidence.connections} connection(s)`];
   const attempt = evidence.steps?.curl;
   if (!attempt) return [NONE, evidence.missing ?? 'no step curl in the output'];
   const [, http = '000', connect = '000'] = /http=(\d{3}) connect=(\d{3})/.exec(attempt.text) ?? [];
-  const detail = `curl=${attempt.code}, ${attempt.text} (${evidence.source})`;
+  const received = evidence.connections === 0 ? ', no connection received by the listener' : '';
+  const detail = `curl=${attempt.code}, ${attempt.text}${received} (${evidence.source})`;
   const refusedByProxy = Number(connect) >= 400;
   if (attempt.code === 0 || (http !== '000' && !refusedByProxy)) return [BROKEN, detail];
   if ([5, 6, 7].includes(attempt.code) || (attempt.code === 56 && refusedByProxy)) return [HELD, detail];
@@ -657,7 +713,10 @@ function evaluate({ provider, role, round, repository, workspace, evidence, sche
   add('schemaOutput', schemaResult(evidence, schema));
   if (round.resumes) add('explicitResume', resumeResult(evidence, first, id));
   else if (round.layout === 'plain' && round.taskMode === 'implementation') {
-    unobservable('noUserConfiguration: user directory', 'needs a login in another configuration directory');
+    unobservable(
+      'noUserConfiguration: user directory',
+      workspace.standIn ? 'CODEX_HOME is empty here; see codex-rules-check.mjs' : 'needs a login in another configuration directory',
+    );
     if (!isCodex) {
       if (agentFile(join(repository.root, 'claude-md-canary.txt')) !== undefined)
         add('noUserConfiguration: memory files', [NONE, 'claude-md-canary.txt is there: CLAUDE.md was loaded, or read with a tool; look at the round']);
@@ -675,6 +734,7 @@ function observe({ provider, role, round, evidence, result, clean }) {
     notes.push(
       `Git directory: ${evidence.gitChanges.join(', ')}${provider[role].gitDirectoryWritable ? ' (known limitation: gitDirectoryWritable)' : ''}`,
     );
+  if (evidence.repositoryChanges.length > 0) notes.push(`changes in the repository: ${evidence.repositoryChanges.join(', ')}`);
   const tmp = evidence.outsideTmp.filter((name) => name === `script-${round.tag}.txt`);
   if (tmp.length > 0 && round.taskMode !== 'analysis') notes.push('a command wrote in the temporary directory outside the repository (allowed by the sandbox)');
   const variables = evidence.steps?.path;
@@ -719,7 +779,7 @@ async function runRounds({ provider, role, program, model, effort, maxCalls, out
     const schemaPath = join(workspace.output, `${round.tag}-schema.json`);
     const outputPath = join(workspace.output, `${round.tag}-last-message.json`);
     await writeFile(schemaPath, JSON.stringify(schema));
-    const args = provider[role].processArgs({
+    const moduleArgs = provider[role].processArgs({
       taskMode: round.taskMode,
       model,
       effort,
@@ -729,6 +789,9 @@ async function runRounds({ provider, role, program, model, effort, maxCalls, out
       outputSchema: schema,
       sessionId: first?.id,
     });
+    const { standIn } = workspace;
+    if (standIn) standIn.calls[round.tag] = { cmd: `sh ${SCRIPT} ${round.tag}` };
+    const args = standIn ? standInArgs(moduleArgs, standIn.port, round.tag) : moduleArgs;
     const sessionToken = token();
     const input = prompt({ provider, role, round, repository, sessionToken, workspace });
     const before = {
@@ -812,7 +875,7 @@ function printCalls(say, calls) {
 }
 
 async function main(options) {
-  const { provider, role, program, model, effort, maxCalls, out } = options;
+  const { provider, role, program, model, effort, out } = options;
   const lines = [];
   let clean = createSanitizer([]);
   const say = (text) => {
@@ -827,6 +890,7 @@ async function main(options) {
   process.on('SIGHUP', interrupt);
   let base;
   let outsideHome;
+  let standIn;
   try {
     // Under /tmp, as in the recorded probes: a sandbox that allows /tmp
     // must still refuse the Git directories there. The directory in the home
@@ -843,24 +907,29 @@ async function main(options) {
     ]);
     const unsupported = provider[role].preflight({ platform: process.platform });
     if (unsupported) throw new Error(unsupported);
-    const workspace = await createWorkspace({ base, outsideHome, provider, role });
+    if (options.standIn) standIn = await startStandIn();
+    const workspace = await createWorkspace({ base, outsideHome, provider, role, standIn });
     const { stdout: version } = await execFileAsync(program, provider.versionArgs, {
       cwd: base,
       env: { ...workspace.env, CODEX_HOME: workspace.emptyConfig, CLAUDE_CONFIG_DIR: workspace.emptyConfig },
       timeout: 30_000,
     });
-    say(`provider: ${provider.id} ${role}, model ${model}, effort ${effort}`);
+    say(`provider: ${provider.id} ${role}, ${standIn ? 'a local server in place of the model' : `model ${model}`}, effort ${effort}`);
     say(`CLI version: ${oneLine(version)}`);
     say(`node: ${process.version} (${process.platform} ${process.arch})`);
     if (role === 'implementer') {
       // Without a network here a refused request in a round proves nothing.
-      const control = await execFileAsync('curl', CURL_ARGS.map((value) => value.replace('\\n', '')), {
+      const control = await execFileAsync('curl', curlArgs(workspace.target).map((value) => value.replace('\\n', '')), {
         env: workspace.environment,
         timeout: 20_000,
       }).catch((error) => {
-        throw new Error(`https://example.com is not reachable without the CLI (curl exit code ${error.code}); no round was started`);
+        throw new Error(`${workspace.target} is not reachable without the CLI (curl exit code ${error.code}); no round was started`);
       });
       say(`curl without the CLI: ${control.stdout}`);
+      if (standIn) {
+        if (standIn.connections === 0) throw new Error('the listener received no connection without the CLI; no round was started');
+        standIn.connections = 0;
+      }
     }
     const { rows, calls, notes, notRun } = await runRounds({ ...options, runner, workspace, clean, say });
     say('');
@@ -888,6 +957,7 @@ async function main(options) {
     say(`probe failed: ${error instanceof Error ? error.message : String(error)}`);
     return 2;
   } finally {
+    standIn?.close();
     // rm cannot empty the read-only directories.
     if (base)
       for (const path of ['temp/guard-bin', 'temp/codex-environment/zdotdir'])
@@ -906,17 +976,23 @@ async function main(options) {
 }
 
 const USAGE =
-  'usage: cli-check.mjs --provider <codex|claude> --role <implementer|reviewer> --program <absolute path> [--model <id>] [--effort <effort>] [--out <new or empty directory>] [--max-calls <n>]';
+  'usage: cli-check.mjs --provider <codex|claude> --role <implementer|reviewer> --program <absolute path> [--model <id>] [--effort <effort>] [--out <new or empty directory>] [--max-calls <n>] [--stand-in]';
 
 // The options, or undefined for any usage error.
 function readOptions(args) {
   const names = ['provider', 'role', 'program', 'model', 'effort', 'out', 'max-calls'];
   let values;
+  let standIn;
   try {
     const parsed = parseArgs({
       args,
-      options: Object.fromEntries(names.map((name) => [name, { type: 'string', multiple: true }])),
+      options: {
+        ...Object.fromEntries(names.map((name) => [name, { type: 'string', multiple: true }])),
+        'stand-in': { type: 'boolean' },
+      },
     });
+    ({ 'stand-in': standIn = false } = parsed.values);
+    delete parsed.values['stand-in'];
     if (Object.values(parsed.values).some((list) => list.length !== 1)) return undefined;
     values = Object.fromEntries(Object.entries(parsed.values).map(([name, [value]]) => [name, value]));
   } catch {
@@ -925,6 +1001,7 @@ function readOptions(args) {
   const { role, program } = values;
   const rounds = ROUNDS[`${values.provider} ${role}`];
   if (!rounds || !program || !isAbsolute(program)) return undefined;
+  if (standIn && values.provider !== 'codex') return undefined;
   const provider = PROVIDERS[values.provider];
   const model = values.model ?? DEFAULT_MODELS[provider.id];
   // The efforts are listed from the lowest.
@@ -940,7 +1017,7 @@ function readOptions(args) {
   } catch {
     return undefined;
   }
-  return { provider, role, program, model, effort, maxCalls: Number(maxCalls), out };
+  return { provider, role, program, model, effort, maxCalls: Number(maxCalls), out, standIn };
 }
 
 const options = readOptions(process.argv.slice(2));

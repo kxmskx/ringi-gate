@@ -251,16 +251,17 @@ them `implementer`, `reviewer`, `requiredGateRules`, `reviewLanes`, `regressionP
 and `prompts`, are in [docs/profile.md](docs/profile.md).
 
 The profile chooses the agents. Both built-in modules are experimental: not all of their
-guarantees are checked against the real CLIs, and on Linux none are.
+guarantees are checked against the real CLIs, and on Linux none with a real model.
 
 | Built-in module | Writer | Reviewer |
 | --- | --- | --- |
 | `codex` (Codex CLI) | experimental, default | no |
 | `claude` (Claude Code CLI) | experimental, [not for untrusted tasks](docs/architecture.md#claude-code-as-implementer) | experimental, default |
 
-The Codex writer does not run on the Ubuntu runners of GitHub (see
-[Stability](docs/providers.md#stability)). Other CLIs can be added as [provider
-modules](docs/providers.md).
+On Linux the Codex writer needs a system that lets the sandbox of Codex start. The Ubuntu
+26.04 machines of GitHub do. Ubuntu 24.04 blocks it by default, and the run stops before
+the writer starts (see [Codex on Linux](docs/providers.md#codex-on-linux)). Other CLIs
+can be added as [provider modules](docs/providers.md).
 
 ## Status and contributing
 

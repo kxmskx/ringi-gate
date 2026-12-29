@@ -25737,8 +25737,9 @@ test('message catalog: the same keys and parameters in en and pl, no unused or m
   // interrupted integrity check: run.integrityUnfinished, dashboard.warning;
   // the instructions of a review-only run: 3 instructions.* keys; the output
   // of a failed gate: dashboard.gateOutput; what a run cost: 12 usage.* keys;
-  // the open findings: 6 dashboard.finding* keys.
-  assert.equal(keys.length, 465);
+  // the open findings: 6 dashboard.finding* keys; a sandbox check without a
+  // result: preflight.sandboxNoResult.
+  assert.equal(keys.length, 466);
   // Polish words without diacritics do not reach en either.
   for (const key of keys) {
     assert.doesNotMatch(enMessages[key], POLISH_WORDS, key);
@@ -26870,8 +26871,8 @@ test('sandbox check: a working sandbox passes; without a sandbox, a start failur
     assert.deepEqual(await sandboxCheckLeftovers(fixture), []);
 
     const answers = [
-      ['exit 71', () => result('', 71, 'sandbox-exec: sandbox_apply: Operation not permitted')],
-      ['exit 1', (args) => ({ ...workingSandboxCheck(args), code: 1 })],
+      ['exit 71', () => result('', 71, 'sandbox-exec: sandbox_apply: Operation not permitted'), /^Brak wyniku sandboxa; na Linuksie: docs\/providers\.md#codex-on-linux\. .*\(exit 71\), więc implementer nie został uruchomiony/],
+      ['exit 1', (args) => ({ ...workingSandboxCheck(args), code: 1 }), /nie wykazała działającego sandboxa/],
       ['no-evidence', () => result('')],
       ['no-evidence', () => result(`RINGI-SANDBOX-CHECK ${'0'.repeat(24)} {"outside":"EPERM","git":"EPERM","network":"EPERM"}\n`)],
       ['no-evidence', (args) => {
@@ -26902,14 +26903,14 @@ test('sandbox check: a working sandbox passes; without a sandbox, a start failur
         throw new Error('spawn codex ENOENT');
       }],
     ];
-    for (const [reason, answer] of answers) {
+    for (const [reason, answer, message = /./] of answers) {
       const runner = {
         run: async (_program, args) => answer(args),
         isCancelled: () => false,
       };
       await assert.rejects(
         internal.runSandboxCheck({ runner, ...fixture }),
-        sandboxUnconfirmed(reason),
+        (error) => sandboxUnconfirmed(reason)(error) && message.test(error.message),
         reason,
       );
       assert.deepEqual(await sandboxCheckLeftovers(fixture), [], reason);
@@ -26926,6 +26927,40 @@ test('sandbox check: a working sandbox passes; without a sandbox, a start failur
       (error) => error.code === 'INTERRUPTED',
     );
     assert.deepEqual(await sandboxCheckLeftovers(fixture), []);
+  } finally {
+    await rm(fixture.tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('sandbox check: the result line does not go through process.stdout, which loses it in the Codex sandbox on Linux', async () => {
+  const fixture = await sandboxCheckFixture();
+  try {
+    // process.stdout as Node.js sets it up there: it takes everything and
+    // writes nothing.
+    const blackHole = join(fixture.tempRoot, 'black-hole.cjs');
+    await writeFile(
+      blackHole,
+      "const { Writable } = require('node:stream');\nObject.defineProperty(process, 'stdout', { value: new Writable({ write: (_chunk, _encoding, done) => done() }) });\n",
+    );
+    const unsandboxed = unsandboxedCodex();
+    let stdout;
+    const runner = {
+      ...unsandboxed,
+      async run(...call) {
+        const answer = await unsandboxed.run(...call);
+        stdout = answer.stdout;
+        return answer;
+      },
+    };
+    await assert.rejects(
+      internal.runSandboxCheck({
+        runner,
+        ...fixture,
+        env: { ...fixture.env, NODE_OPTIONS: `--require ${blackHole}` },
+      }),
+      sandboxUnconfirmed('outside-write'),
+    );
+    assert.match(stdout, /^RINGI-SANDBOX-CHECK [0-9a-f]{24} \{"outside":"written","git":"written","network":"connected"\}\n$/);
   } finally {
     await rm(fixture.tempRoot, { recursive: true, force: true });
   }

@@ -67,7 +67,8 @@ See [docs/testing.md](docs/testing.md#golden-snapshots).
 | `docs/` | Architecture, profile reference, testing. `docs/development/` holds the task quality policy document that the default profile's task classes point to. |
 | `ringi.config.mjs` | The profile with which an installed release of Ringi checks changes to this repository. |
 | `AGENTS.md`, `CLAUDE.md` | Short instructions for coding agents; Ringi gives them to the reviewer, too. |
-| `assets/` | The mark and the terminal demo image. |
+| `demo/` | A small shop with a planted bug to try Ringi on. People copy it out of this repository; it is not in the npm package, and `npm test` does not run its tests. |
+| `assets/` | The mark and the terminal image of the README (`demo-review.svg`). `demo.svg` stays for the README of earlier versions. |
 | `.github/` | Issue and pull request templates; the `test` and `release` workflows (see [Continuous integration](#continuous-integration)). |
 
 ## Principles

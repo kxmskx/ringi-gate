@@ -61,5 +61,23 @@ There is no planted bug in this scene. The change stays uncommitted in your work
 
 ## Our results
 
-<!-- RESULTS-PLACEHOLDER -->
-RESULTS-PLACEHOLDER
+Four runs on 2026-12-29, all of them listed, with the project, the task and the patch as they
+are here: Ringi 2.7.1 with the default settings, macOS, Codex CLI 0.179.0 (`gpt-6.1-sol`)
+and Claude Code 2.1.355 (`claude-fable-5`).
+
+| Run | Result | Time | Cost |
+| --- | --- | --- | --- |
+| A, first | `HUMAN_DECISION_REQUIRED`, planted bug found | 1m 13s | 0.63 USD |
+| A, second | `HUMAN_DECISION_REQUIRED`, planted bug found | 1m 19s | 0.52 USD |
+| A, third | `HUMAN_DECISION_REQUIRED`, planted bug found | 1m 23s | 0.56 USD |
+| B | `APPROVE` in round 1 | 2m 2s | at least 0.55 USD |
+
+The costs are the figures of Claude Code, not a bill. The Codex CLI gives no cost, so the
+one of scene B covers only the review.
+
+In scene A the reviewer reported the same two problems each time: the planted bug (`HIGH`),
+and that no test tells the value before the discount from the value after it (`MEDIUM`). In
+scene B the writer used the value after the discount, and the reviewer had no findings.
+
+We planted the bug and chose the example ourselves. Three reviews of one change are an
+example, not a measurement of how often Ringi finds a bug.

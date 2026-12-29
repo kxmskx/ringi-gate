@@ -190,9 +190,11 @@ Read-only checks of the repository of the current directory and of this
 machine. `doctor` calls no model, uses no network and changes nothing in the
 repository; the only processes it starts are read-only Git commands, the
 pinned `pnpm` (or `npm`) for its version, its settings and an offline check of
-the lockfile, and the agent CLIs' version commands
+the lockfile, the agent CLIs' version commands
 (`codex --version`, `claude --version`), the same ones the run's preflight
-starts. It removes its files from the system temporary directory, also after an
+starts, and with `codex` as the writer one `codex sandbox` command without a
+model. That one tries to write files, so it runs in an empty temporary
+repository (made with `git init`), not in yours. `doctor` removes its files from the system temporary directory, also after an
 interrupt; only the cache of Node.js that Corepack keeps there
 (`node-compile-cache`) stays, as after a run. It does load `ringi.config.mjs`, which runs the profile's own code,
 as a run does, but only after `profile-committed` found it committed and
@@ -222,14 +224,19 @@ depends on a failed one is `warn` with `not checked: … failed`.
 | `providers` | the profile's implementer and reviewer map to provider modules that serve those roles; a module that breaks the role rules fails here with `PROVIDER_ROLE_NOT_ALLOWED` | `resolveRunnerProfile`, `roleProvider` |
 | `repository-layout` | for an implementer whose Git directory is checked (Claude Code, modules from `providerModules`): no linked worktree, submodule or object alternates | `assertImplementerRepositoryLayout` |
 | `implementer-cli` | the implementer CLI answers `--version`, and its module's preflight accepts the version and platform (Codex CLI and Claude Code: any version, on macOS or Linux); `warn` with `UNPROBED_VERSION` and the probed versions when the module lists `probedVersions` for the role and the version is not one of them or cannot be read (see [providers.md](providers.md#contract)) | `environmentReport` |
+| `implementer-sandbox` | only when the profile loaded and the run checks the sandbox of its implementer (`codex`): the sandbox starts and blocks writes outside the repository, writes to the Git directory and connections, with an empty `CODEX_HOME` and in `implementation` mode; otherwise `fail` with `IMPLEMENTER_PREFLIGHT_FAILED`, as on Ubuntu 24.04 with its default settings (see [Codex on Linux](providers.md#codex-on-linux)). Tried in a temporary repository, so it shows whether the sandbox works on this machine, not in the layout of your repository (linked worktree, submodule) | `runSandboxCheck` |
 | `reviewer-cli` | also when `implementer-cli` failed: the reviewer CLI answers `--version`, and its module's preflight, when it has one, accepts the version and platform (Claude Code: any version, on macOS or Linux); `warn` with `UNPROBED_VERSION` as for `implementer-cli` | `environmentReport` |
 
 These are the preflight steps of a run, not all of them: a run also checks
 the task file and scans for secrets. When no check of `doctor` fails, a run
 does not stop at the dependencies, but something else can still stop it. One
-example is the sandbox of the writer's CLI: a run checks it before every round
-of the `codex` writer, `doctor` does not (see [Codex on
-Linux](providers.md#codex-on-linux)).
+example is the sandbox of the `codex` writer: a run checks it before every
+round in your repository, also in a linked worktree or a submodule, while
+`doctor` checks it once in a temporary one.
+
+A missing writer CLI and a sandbox that does not work are `fail`, and the exit
+code is `1`, also when you only use `ringi run --review-only`, which needs no
+writer.
 
 Output: a table on standard output, or with `--json` an object
 `{ schemaVersion: 1, status: 'ok' | 'fail', summary: { ok, warn, fail },
@@ -241,25 +248,26 @@ Example on a synthetic repository with stand-in agent CLIs (from the tests):
 
 ```text
 $ ringi doctor
-STATUS  CHECK              DETAIL
-ok      node               Node.js 24.19.0
-ok      git-repository     inside a Git working tree
-ok      runner-location    runner installed outside the repository
-ok      branch             on feat/ringi-test
-ok      staged-changes     nothing staged
-ok      package-manager    packageManager pnpm@11.20.0
-ok      corepack-cache     pnpm 11.20.0 in the local Corepack cache
-ok      agents-md          AGENTS.md present
-ok      claude-md          CLAUDE.md present
-ok      profile-committed  ringi.config.mjs is committed and matches HEAD (checked before the import)
-ok      profile            ringi.config.mjs valid; 1 module(s), sha256 e3a2ab45081e
-ok      dependencies       installed as the lockfile says; the gates can run
-ok      providers          implementer codex, reviewer claude
-ok      repository-layout  layout accepted for implementer codex
-ok      implementer-cli    codex: codex-cli 0.160.0
-ok      reviewer-cli       claude: 2.1.285 (Claude Code)
+STATUS  CHECK                DETAIL
+ok      node                 Node.js 24.19.0
+ok      git-repository       inside a Git working tree
+ok      runner-location      runner installed outside the repository
+ok      branch               on feat/ringi-test
+ok      staged-changes       nothing staged
+ok      package-manager      packageManager pnpm@11.20.0
+ok      corepack-cache       pnpm 11.20.0 in the local Corepack cache
+ok      agents-md            AGENTS.md present
+ok      claude-md            CLAUDE.md present
+ok      profile-committed    ringi.config.mjs is committed and matches HEAD (checked before the import)
+ok      profile              ringi.config.mjs valid; 1 module(s), sha256 e3a2ab45081e
+ok      dependencies         installed as the lockfile says; the gates can run
+ok      providers            implementer codex, reviewer claude
+ok      repository-layout    layout accepted for implementer codex
+ok      implementer-cli      codex: codex-cli 0.160.0
+ok      implementer-sandbox  the sandbox of codex starts and blocks the network and writes outside the repository or to .git (tried in a temporary repository)
+ok      reviewer-cli         claude: 2.1.285 (Claude Code)
 
-ringi doctor: 16 ok, 0 warn, 0 fail
+ringi doctor: 17 ok, 0 warn, 0 fail
 ```
 
 ## `ringi run`
@@ -333,7 +341,7 @@ nothing staged.
   required nor probed (in the dry-run plan `agents.implementer.version` is
   `null`), there is no sandbox check and no
   writer layout check. `ringi
-  doctor` is unchanged and still checks the implementer's CLI.
+  doctor` is unchanged and still checks the implementer's CLI and its sandbox.
 - The fingerprints (dependencies, the repository manifest, `HEAD`, the
   branch, the profile and the runner) are taken from the working tree at the
   start; secret-like content in the changes that is not in `HEAD` stops the

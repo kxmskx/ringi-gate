@@ -5,6 +5,25 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## 2.7.1 — 2026-12-29
+
+A run that was stopped under 2.7.0 cannot be continued with `--resume` in 2.7.1, as
+with every new version: start it again.
+
+- **`ringi doctor` now checks the sandbox of the Codex writer.** Until now it found
+  nothing wrong on Ubuntu 24.04, where the system blocks this sandbox by default, and
+  only `ringi run` stopped with `IMPLEMENTER_PREFLIGHT_FAILED`. The new check
+  `implementer-sandbox` is the one that a run makes before every round. It calls no
+  model, does not read your Codex settings and runs in a temporary repository, so
+  `doctor` still changes nothing in yours.
+  - **On such a machine `ringi doctor` now ends with exit code 1 instead of 0**, also if
+    you only use `ringi run --review-only`, which needs no writer and is not
+    stopped by this.
+  - It shows whether the sandbox works on this machine, not in a linked worktree or a
+    submodule. `ringi run` still checks that before every round.
+  - With `claude` as the writer there is no such check.
+- `ringi run` and its messages did not change.
+
 ## 2.7.0 — 2026-12-29
 
 A run that was stopped under 2.6.3 cannot be continued with `--resume` in 2.7.0, as

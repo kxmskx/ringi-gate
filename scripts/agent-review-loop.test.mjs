@@ -1099,6 +1099,7 @@ test('runner surface contract: internal keys', () => {
       'buildFindingReport',
       'buildFindingState',
       'buildReviewAudit',
+      'checkImplementerSandbox',
       'checkNpmProject',
       'checkProjectDependencies',
       'classifyClaudeFallbackReason',

@@ -487,6 +487,8 @@ test('workflows: the codex sandbox check runs without secrets, with the pinned a
     text,
     /\n {6}- name: Sandbox check\n {8}run: node scripts\/probes\/codex-sandbox-check\.mjs --expect "\$PROBE_EXPECT" --layout "\$PROBE_LAYOUT"\n/,
   );
+  // ringi doctor, once on every host, before the rounds.
+  assert.match(text, /\n {6}- name: Doctor check\n {8}if: matrix\.layout == 'plain'\n {8}run: \|\n/);
   // The rounds with a stand-in model: the last steps, only where the sandbox
   // works, once.
   assert.ok(
@@ -819,7 +821,8 @@ test('Codex rules probe: a CLI that runs the command outside the sandbox despite
 });
 
 // Stand-in programs: git and node (the real ones), and agent CLIs that only
-// answer --version.
+// answer --version, and the sandbox check of the core (codex) as a sandbox that
+// holds.
 async function createStubBin(directory, versions = {}) {
   await mkdir(directory, { recursive: true });
   const script = (body) => `#!/bin/sh\n${body}\n`;
@@ -831,7 +834,7 @@ async function createStubBin(directory, versions = {}) {
   };
   for (const [name, version] of Object.entries(versions))
     programs[name] = script(
-      `if [ "$1" = "--version" ]; then echo ${JSON.stringify(version)}; exit 0; fi\nexit 64`,
+      `if [ "$1" = "--version" ]; then echo ${JSON.stringify(version)}; exit 0; fi\n[ "$1" = sandbox ] || exit 64\nwhile [ "$1" != -- ]; do shift; done\necho "RINGI-SANDBOX-CHECK $5 {\\"outside\\":\\"EPERM\\",\\"git\\":\\"EPERM\\",\\"network\\":\\"EPERM\\"}"`,
     );
   for (const [name, content] of Object.entries(programs)) {
     await writeFile(join(directory, name), content);
@@ -1009,6 +1012,7 @@ test('package installation: the packed tarball installs offline and ringi runs f
       providers: 'ok',
       'repository-layout': 'ok',
       'implementer-cli': 'fail',
+      'implementer-sandbox': 'warn',
       'reviewer-cli': 'fail',
     });
     assert.match(

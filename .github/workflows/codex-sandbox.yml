@@ -3,9 +3,10 @@ name: codex-sandbox
 # The core's sandbox check with the real Codex CLI, without a model and
 # without a login: scripts/probes/codex-sandbox-check.mjs runs codex sandbox
 # in both task modes in a synthetic repository (plain, a linked worktree or
-# a submodule). Where the sandbox works, two probes then run rounds of codex
-# exec with a local stand-in for the model: scripts/probes/cli-check.mjs
-# checks what a command of a round may do, and
+# a submodule), and in the plain layout ringi doctor must say the same. Where
+# the sandbox works, two probes then run rounds of codex exec with a local
+# stand-in for the model: scripts/probes/cli-check.mjs checks what a command
+# of a round may do, and
 # scripts/probes/codex-rules-check.mjs that no Codex rules file lets one out
 # of the sandbox. The job gets no credentials.
 on:
@@ -18,6 +19,7 @@ on:
   pull_request:
     paths:
       - scripts/agent-review-loop-lib.mjs
+      - scripts/ringi-doctor.mjs
       - scripts/providers/codex.mjs
       - scripts/providers/contract.mjs
       - scripts/messages/**
@@ -106,6 +108,30 @@ jobs:
 
       - name: Sandbox check
         run: node scripts/probes/codex-sandbox-check.mjs --expect "$PROBE_EXPECT" --layout "$PROBE_LAYOUT"
+
+      # ringi doctor in a small project. Only its entry implementer-sandbox
+      # counts: another one can fail here, for example without the claude CLI.
+      - name: Doctor check
+        if: matrix.layout == 'plain'
+        run: |
+          ringi="$PWD/bin/ringi.mjs"
+          cd "$(mktemp -d)"
+          git init --quiet --initial-branch doctor-check
+          echo '{ "name": "synthetic", "private": true, "scripts": { "test": "node --test" } }' > package.json
+          echo '{ "name": "synthetic", "lockfileVersion": 3, "packages": {} }' > package-lock.json
+          node "$ringi" init
+          git add .
+          git -c user.name=ci -c user.email=ci@example.invalid commit --quiet -m synthetic
+          node "$ringi" doctor --json > doctor.json || true
+          node -e '
+          const { checks } = JSON.parse(require("node:fs").readFileSync("doctor.json", "utf8"));
+          const entry = checks.find(({ id }) => id === "implementer-sandbox");
+          console.log(entry ?? checks);
+          const met = process.env.PROBE_EXPECT === "pass"
+            ? entry?.status === "ok"
+            : entry?.status === "fail" && entry.detail.includes("gave no result");
+          process.exit(met ? 0 : 1);
+          '
 
       # Rounds of codex exec with a server on 127.0.0.1 instead of the model.
       # Only where the sandbox works, and once: the round check makes its own

@@ -92,8 +92,9 @@ Options:
 
 Checks Node.js, Git, the branch, staged changes, package.json and the pnpm
 Corepack cache or npm, AGENTS.md and CLAUDE.md, ringi.config.mjs and its providers,
-the installed dependencies and the agent CLIs (their --version only), with the
-runner's own preflight functions. Read-only; no model calls, no network.
+the installed dependencies, the agent CLIs (their --version) and the sandbox of the
+Codex writer, with the runner's own preflight functions. Read-only; no model calls,
+no network.
 
 Options:
   --json      Print the result as JSON
@@ -334,7 +335,7 @@ async function doctorCommand(args) {
       COMMAND_HELP.doctor,
     );
   const { runner, last } = createCopyRunner();
-  // A signal during these checks first ends the package manager, and the
+  // A signal during these checks first ends the process they started, and the
   // check removes its temporary files; then the signal ends this process.
   const guarded = async (check) => {
     let received;

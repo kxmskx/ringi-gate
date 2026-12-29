@@ -1,6 +1,6 @@
 // Tests of the ringi command (bin/ringi.mjs): init, doctor and run, on
 // synthetic repositories in the system temporary directory, with stand-in
-// scripts for the agent CLIs (they answer --version only). No model, no
+// scripts for the agent CLIs (they answer --version, codex also the sandbox check). No model, no
 // network, no installation; pnpm runs offline from the local Corepack cache
 // in the run test only.
 import './fixtures/test-setup.mjs';
@@ -103,10 +103,14 @@ async function createProject({ branch = 'feat/ringi-test', files = {} } = {}) {
 }
 
 // Stand-in programs: git (the real one), a pnpm that finds nothing wrong, and
-// agent CLIs that only answer --version.
+// agent CLIs that only answer --version, and codex also the sandbox check of
+// the core: onSandbox is shell code with the check command as "$@", by default
+// the answer of a sandbox that holds (the nonce is the fourth argument).
+const SANDBOX_HOLDS =
+  'echo "RINGI-SANDBOX-CHECK $4 {\\"outside\\":\\"EPERM\\",\\"git\\":\\"EPERM\\",\\"network\\":\\"EPERM\\"}"';
 const pnpmAnswer = ([command]) =>
   command === '--version' ? PNPM_VERSION : command === 'config' ? '{}' : '';
-async function createStubBin(versions = {}) {
+async function createStubBin(versions = {}, onSandbox = SANDBOX_HOLDS) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'ringi-cli-bin-')));
   const script = (body) => `#!/bin/sh\n${body}\n`;
   await writeFile(
@@ -125,7 +129,11 @@ async function createStubBin(versions = {}) {
     await writeFile(
       join(directory, name),
       script(
-        `if [ "$1" = "--version" ]; then echo ${JSON.stringify(version)}; exit 0; fi\nexit 64`,
+        `if [ "$1" = "--version" ]; then echo ${JSON.stringify(version)}; exit 0; fi\n${
+          name === 'codex'
+            ? `if [ "$1" = sandbox ]; then while [ "$1" != -- ]; do shift; done; shift\n${onSandbox}\nexit; fi\n`
+            : ''
+        }exit 64`,
       ),
     );
     await chmod(join(directory, name), 0o755);
@@ -473,12 +481,18 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
     'providers',
     'repository-layout',
     'implementer-cli',
+    'implementer-sandbox',
     'reviewer-cli',
   ];
   const doctor = (cwd, extra) => {
     const child = ringi(cwd, ['doctor', '--json'], env(extra));
     const result = JSON.parse(child.stdout);
-    assert.deepEqual(result.checks.map(({ id }) => id), ids);
+    // Only once codex is known as the writer.
+    const codexWriter = result.checks.some(({ detail }) => detail.startsWith('implementer codex,'));
+    assert.deepEqual(
+      result.checks.map(({ id }) => id),
+      ids.filter((id) => codexWriter || id !== 'implementer-sandbox'),
+    );
     return { child, result, check: (id) => result.checks.find((c) => c.id === id) };
   };
   const contractPath = join(runnerRoot, 'scripts', 'providers', 'contract.mjs');
@@ -583,7 +597,7 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
         assert.match(table.stdout, /^ok +implementer-cli +codex: codex-cli 0\.160\.0$/m);
         assert.match(table.stdout, /^ok +reviewer-cli +claude: 2\.1\.285 \(Claude Code\)$/m);
         assert.match(table.stdout, /^ok +runner-location +runner installed outside the repository$/m);
-        assert.match(table.stdout, /ringi doctor: 16 ok, 0 warn, 0 fail\n$/);
+        assert.match(table.stdout, /ringi doctor: 17 ok, 0 warn, 0 fail\n$/);
         assert.match(
           table.stdout,
           /^ok +profile-committed +ringi\.config\.mjs is committed and matches HEAD \(checked before the import\)$/m,
@@ -640,7 +654,7 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
         const table = ringi(project, ['doctor'], env(extra));
         assert.equal(table.status, 0, table.stderr);
         assert.match(table.stdout, /^warn +implementer-cli +codex: codex-cli 0\.165\.0 \(UNPROBED_VERSION: /m);
-        assert.match(table.stdout, /ringi doctor: 14 ok, 2 warn, 0 fail\n$/);
+        assert.match(table.stdout, /ringi doctor: 15 ok, 2 warn, 0 fail\n$/);
       } finally {
         await cleanup(project, unprobedBin);
       }
@@ -858,6 +872,8 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
                 return { code: child.status, signal: null, stdout: child.stdout, stderr: child.stderr, timedOut: false };
               }
               const versions = { codex: CODEX_VERSION, claude: CLAUDE_VERSION };
+              if (args[0] === 'sandbox')
+                versions.codex = `RINGI-SANDBOX-CHECK ${args[args.indexOf('--') + 4]} {"outside":"EPERM","git":"EPERM","network":"EPERM"}`;
               return { code: 0, signal: null, stdout: `${versions[program] ?? pnpmAnswer(args)}\n`, stderr: '', timedOut: false };
             },
             isCancelled: () => false,
@@ -952,6 +968,71 @@ test('ringi doctor: every check ok, then each check fails on its own condition',
       }));
   } finally {
     await cleanup(corepack, emptyCorepack, bin, binWithoutCodex, binWithoutClaude);
+  }
+});
+
+test('ringi doctor: implementer-sandbox tells a sandbox that holds from one without a result and one that does not hold, in a temporary repository', async () => {
+  const project = await createProject({ files: healthyFiles() });
+  const corepack = await createCorepackHome();
+  const temporary = await realpath(await mkdtemp(join(tmpdir(), 'ringi-cli-sandbox-')));
+  const state = async () => [
+    git(project, ['status', '--porcelain', '--untracked-files=all', '--ignored']),
+    (await readdir(join(project, '.git'), { recursive: true })).sort(),
+  ];
+  const before = await state();
+  const code = 'IMPLEMENTER_PREFLIGHT_FAILED';
+  const hint =
+    'On Linux see docs/providers.md#codex-on-linux. Until this check passes, ringi run does not start a round with codex as the writer; ringi run --review-only needs no writer.';
+  try {
+    for (const [onSandbox, message] of [
+      [SANDBOX_HOLDS],
+      ['exit 1', 'The sandbox check of codex gave no result (exit 1). The system may block this sandbox; Ubuntu 24.04 does so by default.'],
+      // Runs the check command without a sandbox.
+      ['"$@"', 'The sandbox of codex does not hold: a write outside the repository was not blocked (outside-write).'],
+    ]) {
+      const bin = await createStubBin(
+        { codex: CODEX_VERSION, claude: CLAUDE_VERSION },
+        `echo "$6" > "$TMPDIR/git-canary"\n${onSandbox}`,
+      );
+      try {
+        const child = ringi(project, ['doctor', '--json'], {
+          PATH: `${bin}:/usr/bin:/bin`,
+          HOME: process.env.HOME,
+          COREPACK_HOME: corepack,
+          TMPDIR: temporary,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+        });
+        const { checks } = JSON.parse(child.stdout);
+        assert.deepEqual(
+          checks.find(({ id }) => id === 'implementer-sandbox'),
+          {
+            id: 'implementer-sandbox',
+            ...(message
+              ? { status: 'fail', detail: `${code}: ${message}`, hint, code, message }
+              : {
+                  status: 'ok',
+                  detail:
+                    'the sandbox of codex starts and blocks the network and writes outside the repository or to .git (tried in a temporary repository)',
+                  hint: null,
+                }),
+          },
+        );
+        assert.equal(child.status, message ? 1 : 0, child.stdout);
+        // The check wrote, or tried to, in its own repository, now removed.
+        const canary = await readFile(join(temporary, 'git-canary'), 'utf8');
+        assert.ok(canary.startsWith(join(temporary, 'ringi-sandbox-')), canary);
+        assert.deepEqual(
+          (await readdir(temporary)).filter((name) => name.startsWith('ringi-')),
+          [],
+        );
+        assert.deepEqual(await state(), before);
+      } finally {
+        await cleanup(bin);
+      }
+    }
+  } finally {
+    await cleanup(project, corepack, temporary);
   }
 });
 

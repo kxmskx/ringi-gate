@@ -182,8 +182,8 @@ so installing the tarball fetches nothing.
   `doctor --json` (`runner-location` is `warn` in both variants, because the
   runner lives in `node_modules` of the repository; without agent CLIs on
   `PATH` every other check is `ok` except `implementer-cli` and
-  `reviewer-cli`, `fail`; with stand-in CLIs every
-  other check is `ok`) and `run --dry-run` (`DRY_RUN_OK`, nothing changed in
+  `reviewer-cli`, `fail`, and `implementer-sandbox`, `not checked`; with
+  stand-in CLIs every other check is `ok`) and `run --dry-run` (`DRY_RUN_OK`, nothing changed in
   the repository). Finally a real run with a stand-in writer that changes
   `scripts/agent-review-loop-lib.mjs` in `node_modules` and then fails: the
   run stops with `RUNNER_MODIFIED` at stage `post-implementer`, and the round's own
@@ -290,8 +290,8 @@ node scripts/probes/codex-sandbox-check.mjs --diagnose
 In CI, `.github/workflows/codex-sandbox.yml` installs an exact version of
 `@openai/codex` from npm (0.180.0 by default) and runs the probe on
 `ubuntu-latest`, `ubuntu-24.04-arm` and `macos-latest`. It runs on pull
-requests that change the core, the `codex` or contract module, the probes
-or the workflow, and by hand (`workflow_dispatch`) with another
+requests that change the core, `ringi doctor`, the `codex` or contract module,
+the probes or the workflow, and by hand (`workflow_dispatch`) with another
 `major.minor.patch` version as input. The job gets no secrets and is not a
 required check. The matrix runs each host with each layout (`plain`,
 `worktree`, `submodule`, passed as `--layout "$PROBE_LAYOUT"`), and each
@@ -300,8 +300,11 @@ host sets the expected result, passed to the probe as `--expect
 `ubuntu-24.04-arm`, where the Codex CLI sandbox does not start under the
 default AppArmor restriction of unprivileged user namespaces
 ([Linux probes](providers/probes/codex-implementer.md#linux), L15 and L17). A
-job fails when the result changes in either direction. Nothing in the workflow
-runs with `sudo`, installs system packages or changes kernel or AppArmor
+job fails when the result changes in either direction. With the `plain` layout it
+also runs `ringi doctor --json` in a small npm project and compares only the entry
+`implementer-sandbox`: `ok` where `pass` is expected, `fail` without a result
+of the check where `stop` is.
+Nothing in the workflow runs with `sudo`, installs system packages or changes kernel or AppArmor
 settings. On Linux a read-only step first prints `uname -a`, the user namespace
 settings, the exit code of `unshare --user --map-root-user` (with and
 without a network namespace), whether `bwrap` is on `PATH`, its version,

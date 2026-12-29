@@ -37,7 +37,8 @@ You need:
   below create short ones);
 - the CLIs of the two agents, signed in. By default the Codex CLI (`codex`) writes and
   the Claude Code CLI (`claude`) reviews. The hooks and `--review-only` need only the
-  reviewer (`ringi doctor` still reports a missing writer as `fail`).
+  reviewer (`ringi doctor` still reports a missing writer, or a Codex sandbox that does
+  not work, as `fail`).
 
 Details are in [What a repository needs](docs/cli.md#what-a-repository-needs). Run this
 in the root of your repository:
@@ -260,8 +261,9 @@ guarantees are checked against the real CLIs, and on Linux none with a real mode
 
 On Linux the Codex writer needs a system that lets the sandbox of Codex start. The Ubuntu
 26.04 machines of GitHub do. Ubuntu 24.04 blocks it by default, and the run stops before
-the writer starts (see [Codex on Linux](docs/providers.md#codex-on-linux)). Other CLIs
-can be added as [provider modules](docs/providers.md).
+the writer starts; `ringi doctor` tells you so beforehand (see [Codex on
+Linux](docs/providers.md#codex-on-linux)). Other CLIs can be added as [provider
+modules](docs/providers.md).
 
 ## Status and contributing
 

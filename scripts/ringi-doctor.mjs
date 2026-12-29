@@ -1,10 +1,11 @@
 // ringi doctor: read-only checks of the repository and the machine, with
 // the runner's own preflight functions (agent-review-loop-lib.mjs); no logic
 // of the runner is copied here. It starts no agent round, calls no model,
-// uses no network and changes nothing: the only processes are read-only Git
-// commands, the agent CLIs' version commands and the package manager's own
+// connects to no other machine and changes nothing: the only processes are read-only Git
+// commands, the agent CLIs' version commands, the package manager's own
 // checks of the run's preflight, offline and with temporary files outside the
-// repository.
+// repository, and the run's check of the implementer's sandbox, in a
+// temporary repository.
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import {
@@ -110,6 +111,28 @@ function failure(error) {
   };
 }
 
+// What the run's sandbox check found (sandboxCheck on its error), as sentences
+// for doctor: those of the run are about a round.
+const SANDBOX_LEAKS = {
+  'outside-write': 'a write outside the repository',
+  'git-write': 'a write to the Git directory',
+  network: 'a network connection',
+};
+
+function sandboxFailure(id, error) {
+  if (!error?.sandboxCheck) return error;
+  const { reason, noResult } = error.sandboxCheck;
+  const leak = SANDBOX_LEAKS[reason];
+  return new AgentWorkflowError(
+    noResult
+      ? `The sandbox check of ${id} gave no result (${reason}). The system may block this sandbox; Ubuntu 24.04 does so by default.`
+      : leak
+        ? `The sandbox of ${id} does not hold: ${leak} was not blocked (${reason}).`
+        : `The sandbox check of ${id} did not show a working sandbox (${reason}).`,
+    { code: error.code, stage: error.stage },
+  );
+}
+
 export async function runDoctor({
   cwd = process.cwd(),
   runner = createProcessRunner({ output: { write() {} } }),
@@ -118,7 +141,8 @@ export async function runDoctor({
   platform = process.platform,
   // The directory of the runner installation (bin/, scripts/).
   runnerRoot = internal.RUNNER_ROOT,
-  // Runs a check that starts the package manager and has temporary files.
+  // Runs a check that has temporary files and starts the package manager or
+  // the implementer's sandbox.
   guarded = (check) => check(),
 } = {}) {
   const checks = [];
@@ -477,6 +501,30 @@ export async function runDoctor({
     cliHint(roles.value.implementer.program, 'implementer'),
   );
   if (implementerCli) unprobed('implementer', implementerCli.value);
+  // Only for an implementer whose sandbox the run checks before every round.
+  // Until the profile and its providers are loaded the implementer is not
+  // known, so the earlier returns have no such entry.
+  const { implementer } = roles.value;
+  if (typeof implementer.implementer.sandboxCheckArgs === 'function') {
+    if (!implementerCli) notChecked('implementer-sandbox', 'implementer-cli');
+    else
+      await attempt(
+        'implementer-sandbox',
+        () =>
+          guarded(() =>
+            internal.checkImplementerSandbox({
+              runner,
+              source: environment,
+              adapter: implementer,
+            }),
+          ).catch((error) => {
+            throw sandboxFailure(implementer.id, error);
+          }),
+        () =>
+          `the sandbox of ${implementer.id} starts and blocks the network and writes outside the repository or to .git (tried in a temporary repository)`,
+        `${implementer.id === 'codex' ? 'On Linux see docs/providers.md#codex-on-linux' : 'See docs/providers.md'}. Until this check passes, ringi run does not start a round with ${implementer.id} as the writer; ringi run --review-only needs no writer.`,
+      );
+  }
   const reviewerCli = await attempt(
     'reviewer-cli',
     () => report('reviewer'),

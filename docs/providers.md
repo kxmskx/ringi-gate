@@ -423,8 +423,11 @@ implementer some checks without a model ran on Linux in CI, see below.
 - A stopped round can leave empty directories `.agents`, `.aws` and `.codex` in the
   repository. Git does not show them, and you can delete them.
 - No round with a real model was run on Linux.
-- `ringi doctor` does not run this check, so it can be green on a system where
-  the run then stops.
+- `ringi doctor` runs the same check once, as `implementer-sandbox`, in a
+  temporary repository. It shows whether the sandbox works on this machine, not in
+  the layout of your repository (linked worktree, submodule); the run still checks
+  that before every round.
+- `ringi run --review-only` needs no writer, so this check does not stop it.
 - `claude` as the writer was not checked on Linux, so we cannot recommend it as
   a way around the stop.
 - In the sandbox of Codex on Linux, with the network off, Node.js programs that

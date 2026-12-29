@@ -5677,6 +5677,46 @@ async function checkProjectDependencies({
   }
 }
 
+// The sandbox check of a round outside a run (doctor), with the round's
+// isolated environment and in an empty repository of its own: where the
+// sandbox does not hold, the check command writes to the Git directory for a
+// moment. The temporary directory is removed.
+async function checkImplementerSandbox({ runner, source, adapter }) {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'ringi-sandbox-')));
+  try {
+    const tempRoot = join(base, 'temp');
+    const repositoryRoot = join(base, 'repository');
+    const env = await createIsolatedCodexEnvironment({
+      tempRoot,
+      source,
+      corepackHome: join(base, 'corepack'),
+    });
+    await requiredRun(
+      runner,
+      'git',
+      ['init', '--quiet', repositoryRoot],
+      {
+        cwd: base,
+        env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+        stage: 'preflight',
+        timeoutMs: 15_000,
+      },
+      'git init',
+    );
+    await runSandboxCheck({
+      runner,
+      adapter,
+      taskMode: DEFAULT_TASK_MODE,
+      repositoryRoot,
+      tempRoot,
+      env,
+      round: 1,
+    });
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+}
+
 function parsePinnedPnpmSpecification(specification) {
   if (typeof specification !== 'string') {
     throw new AgentWorkflowError(
@@ -10618,7 +10658,8 @@ function sandboxCheckPathPresent(path) {
 // connection made and none received, exit code 0 and exactly one result
 // line with this check's nonce. Anything else, including a sandbox that
 // cannot start, a timeout or a CLI that cannot be run, is
-// IMPLEMENTER_PREFLIGHT_FAILED; an interrupt stays INTERRUPTED.
+// IMPLEMENTER_PREFLIGHT_FAILED; an interrupt stays INTERRUPTED. The message
+// is about the round; sandboxCheck on the error has the reason for doctor.
 async function runSandboxCheck({
   runner,
   adapter,
@@ -10631,9 +10672,12 @@ async function runSandboxCheck({
   const sandboxCheckArgs = adapter.implementer.sandboxCheckArgs;
   if (typeof sandboxCheckArgs !== 'function') return;
   const fail = (reason, key = 'preflight.sandboxUnconfirmed') =>
-    new AgentWorkflowError(
-      msg(key, { id: adapter.id, round, reason }),
-      { code: 'IMPLEMENTER_PREFLIGHT_FAILED', stage: 'preflight' },
+    Object.assign(
+      new AgentWorkflowError(
+        msg(key, { id: adapter.id, round, reason }),
+        { code: 'IMPLEMENTER_PREFLIGHT_FAILED', stage: 'preflight' },
+      ),
+      { sandboxCheck: { reason, noResult: key === 'preflight.sandboxNoResult' } },
     );
   const resolved = await sandboxCheckGitDirectory(repositoryRoot);
   if (!resolved) throw fail('git-directory');
@@ -15976,6 +16020,7 @@ export const internal = {
   assertCheckPrograms,
   checkNpmProject,
   checkProjectDependencies,
+  checkImplementerSandbox,
   assertSupportedPnpmVersion,
   MINIMUM_PNPM_VERSION,
   parsePinnedPnpmSpecification,

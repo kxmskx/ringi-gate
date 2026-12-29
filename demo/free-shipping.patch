@@ -1,0 +1,89 @@
+diff --git a/src/order.js b/src/order.js
+index 842231f..8ffcac7 100644
+--- a/src/order.js
++++ b/src/order.js
+@@ -5,6 +5,6 @@ import { shippingCost } from './shipping.js';
+ export function orderSummary({ items, discountCode, shippingMethod = 'standard' }) {
+   const subtotal = cartSubtotal(items);
+   const discount = discountAmount(subtotal, discountCode);
+-  const shipping = shippingCost(shippingMethod);
++  const shipping = shippingCost(shippingMethod, subtotal);
+   return { subtotal, discount, shipping, total: subtotal - discount + shipping };
+ }
+diff --git a/src/shipping.js b/src/shipping.js
+index 272bec2..298e499 100644
+--- a/src/shipping.js
++++ b/src/shipping.js
+@@ -3,8 +3,11 @@ const PRICE_BY_METHOD = new Map([
+   ['express', 1499],
+ ]);
+
+-export function shippingCost(method) {
++const FREE_STANDARD_SHIPPING_FROM = 5000;
++
++export function shippingCost(method, orderValue) {
+   const price = PRICE_BY_METHOD.get(method);
+   if (price === undefined) throw new Error(`Unknown shipping method: ${method}`);
++  if (method === 'standard' && orderValue >= FREE_STANDARD_SHIPPING_FROM) return 0;
+   return price;
+ }
+diff --git a/test/order.test.js b/test/order.test.js
+index 45df651..f708e19 100644
+--- a/test/order.test.js
++++ b/test/order.test.js
+@@ -25,3 +25,27 @@ test('takes the discount off the total', () => {
+ test('adds express shipping when it is chosen', () => {
+   assert.equal(orderSummary({ items: mugs(1), shippingMethod: 'express' }).total, 2749);
+ });
++
++test('ships a larger order for free', () => {
++  assert.deepEqual(orderSummary({ items: mugs(4) }), {
++    subtotal: 5000,
++    discount: 0,
++    shipping: 0,
++    total: 5000,
++  });
++});
++
++test('ships a larger order with a discount code for free', () => {
++  assert.deepEqual(orderSummary({ items: mugs(6), discountCode: 'WELCOME10' }), {
++    subtotal: 7500,
++    discount: 750,
++    shipping: 0,
++    total: 6750,
++  });
++});
++
++test('charges express shipping on a larger order', () => {
++  const summary = orderSummary({ items: mugs(4), shippingMethod: 'express' });
++  assert.equal(summary.shipping, 1499);
++  assert.equal(summary.total, 6499);
++});
+diff --git a/test/shipping.test.js b/test/shipping.test.js
+index 173c7b2..3e6cf5d 100644
+--- a/test/shipping.test.js
++++ b/test/shipping.test.js
+@@ -3,10 +3,20 @@ import test from 'node:test';
+ import { shippingCost } from '../src/shipping.js';
+
+ test('has a price for each method', () => {
+-  assert.equal(shippingCost('standard'), 499);
+-  assert.equal(shippingCost('express'), 1499);
++  assert.equal(shippingCost('standard', 1000), 499);
++  assert.equal(shippingCost('express', 1000), 1499);
++});
++
++test('standard shipping is free from 5000 cents', () => {
++  assert.equal(shippingCost('standard', 4999), 499);
++  assert.equal(shippingCost('standard', 5000), 0);
++  assert.equal(shippingCost('standard', 12000), 0);
++});
++
++test('express shipping is never free', () => {
++  assert.equal(shippingCost('express', 5000), 1499);
+ });
+
+ test('rejects an unknown method', () => {
+-  assert.throws(() => shippingCost('pigeon'), /Unknown shipping method/);
++  assert.throws(() => shippingCost('pigeon', 1000), /Unknown shipping method/);
+ });

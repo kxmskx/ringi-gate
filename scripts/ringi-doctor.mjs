@@ -1,7 +1,7 @@
 // ringi doctor: read-only checks of the repository and the machine, with
 // the runner's own preflight functions (agent-review-loop-lib.mjs); no logic
 // of the runner is copied here. It starts no agent round, calls no model,
-// uses no network and changes nothing: the only processes are read-only Git
+// connects to no other machine and changes nothing: the only processes are read-only Git
 // commands, the agent CLIs' version commands, the package manager's own
 // checks of the run's preflight, offline and with temporary files outside the
 // repository, and the run's check of the implementer's sandbox, in a

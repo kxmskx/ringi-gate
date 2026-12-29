@@ -18,11 +18,18 @@ and ends with an approval or a stop with a reason. It never commits, pushes or m
 you decide what happens with the change.
 
 <p align="center">
-  <img src="assets/demo.svg" width="720" alt="Terminal: ringi run tasks/free-shipping.md ends with APPROVE in round 2 of 3; all five stages passed, there are no findings, and below are the time, the cost and one observation that the reviewer did not report as a finding">
+  <img src="assets/demo-review.svg" width="720" alt="Terminal: ringi run tasks/free-shipping.md --review-only ends with NEEDS DECISION after 1m 13s; all three gates passed, and the reviewer reports two findings: HIGH, free shipping is decided by the order value before the discount instead of after it, and MEDIUM about the tests; the review cost 0.63 USD">
 </p>
 
-The end of a real `ringi run` with version 2.6.1 on a synthetic repository; both agents
-are stand-in scripts, so no model ran and the cost and tokens are made up.
+A real review of a small change in [`demo/`](https://github.com/kxmskx/ringi-gate/tree/main/demo).
+We planted the bug in it ourselves: the task says that the order value after the discount
+counts, and the code uses the value before it. Lint and tests were green, because no test
+has an order that the discount takes below the threshold.
+
+The reviewer reported the bug in 3 of 3 runs; the image shows the first. A run took 1m 13s
+to 1m 23s and cost 0.52 to 0.63 USD by the CLI's own figures (Ringi 2.7.1, Claude Code
+2.1.355 with `claude-fable-5`, 2026-12-29). Three runs of one example are an example, not a
+measurement.
 
 ## Start
 

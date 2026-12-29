@@ -1,0 +1,13 @@
+{
+  "name": "small-shop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "lint": "find src test -name '*.js' -print0 | xargs -0 -n 1 node --check",
+    "test": "node --test"
+  }
+}

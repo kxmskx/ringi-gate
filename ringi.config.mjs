@@ -22,7 +22,7 @@ export const PROFILE = {
   },
   reviewer: {
     provider: 'claude',
-    profiles: { standard: [{ model: 'claude-opus-5', effort: 'medium' }] },
+    profiles: { standard: [{ model: 'claude-opus-5-6', effort: 'medium' }] },
     defaultProfile: 'standard',
     fallbackProfile: null,
   },

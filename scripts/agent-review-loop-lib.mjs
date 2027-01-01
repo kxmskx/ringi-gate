@@ -11153,12 +11153,20 @@ async function runClaudeReview({
       env: providerEnvironment(
         adapter,
         'reviewer',
-        credentials === undefined
-          ? safeAgentEnvironment()
-          : {
-              ...safeAgentEnvironment(),
-              ...validReviewerCredentials(credentials),
-            },
+        {
+          ...safeAgentEnvironment(),
+          // Within a subscription's plan Claude Code caches prompts for 1
+          // hour, and such a write costs more than one for 5 minutes. Each
+          // read renews the time: in the reviews measured at effort medium,
+          // at most about 150 s passed between two requests.
+          // Versions before 2.1.242 ignore the variable.
+          ...(adapter.program === 'claude'
+            ? { CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' }
+            : {}),
+          ...(credentials === undefined
+            ? {}
+            : validReviewerCredentials(credentials)),
+        },
         undefined,
         'reviewer',
       ),

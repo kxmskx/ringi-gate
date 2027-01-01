@@ -119,7 +119,14 @@ receive the writer's reasoning or self-assessment: the reviewer gets the task,
 the repository instructions, the full diff and the runner's own gate report,
 and is told not to present the writer's claims as runner results. Later
 reviews also get the previous findings and the writer's formal responses.
-The reviewer runs with an allowlisted set of environment variables.
+The reviewer runs with an allowlisted set of environment variables. When its
+CLI is `claude`, Ringi adds `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`: Claude Code then
+keeps its [prompt cache](https://code.claude.com/docs/en/prompt-caching) for 5
+minutes instead of the 1 hour that it uses by default within the limits of a
+Claude subscription. Each read renews the time. With an API key or usage credits
+5 minutes is already the default.
+Claude Code before 2.1.242 ignores the variable. The writer does not get it, and
+your Claude Code settings do not change.
 
 ### Roles and providers
 

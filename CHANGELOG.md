@@ -5,6 +5,22 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
+## Unreleased
+
+- **With a Claude subscription, the `claude` reviewer now keeps its prompt cache for 5
+  minutes instead of 1 hour.** Writing to the 5-minute cache costs less by Anthropic's
+  price list (1.25 times the input price instead of 2 times), and each read renews the
+  time. If one step of a review takes longer than 5 minutes, the cache expires and is
+  written again.
+  - Nothing changes with an API key, or with usage credits beyond the plan's limits: 5
+    minutes is already the default there.
+  - We measured it with the effort `medium`, where no step took that long, and not with
+    `high` or `xhigh` on large changes. We did not measure how it changes the use of a
+    subscription's limits.
+  - Ringi sets `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` only for the reviewer's process. The
+    writer and your Claude Code settings do not change. It needs Claude Code 2.1.242 or
+    newer; older versions ignore it.
+
 ## 2.7.1 — 2026-12-29
 
 A run that was stopped under 2.7.0 cannot be continued with `--resume` in 2.7.1, as

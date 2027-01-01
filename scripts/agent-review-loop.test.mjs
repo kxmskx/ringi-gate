@@ -10816,6 +10816,60 @@ test('reviewer credentials (ringi ci review): only in the reviewer process envir
   assert.equal(environments.length, 2);
 });
 
+test('the 5-minute prompt cache is only in the environment of the claude reviewer', async () => {
+  const name = 'CLAUDE_CODE_PROMPT_CACHE_TTL';
+  const directory = await createRepository();
+  const runId = 'claude-cache-ttl';
+  try {
+    const calls = [];
+    const review = (options, answer) =>
+      internal.runClaudeReview({
+        runner: {
+          run: async (program, _args, { env }) => {
+            calls.push([program, env[name]]);
+            return result(JSON.stringify(answer));
+          },
+          isCancelled: () => false,
+        },
+        task: { path: 'task.md', markdown: taskMarkdown },
+        snapshot: {
+          root: directory,
+          instructionsPath: 'AGENTS.md',
+          diffPath: 'task.md',
+          gatesPath: '.review-context/trusted-gates.json',
+        },
+        timeoutMs: 1_000,
+        ...options,
+      });
+    const approved = approveReview().review;
+    await review({}, { structured_output: approved });
+    const { reviewer } = internal.resolveRunnerProfile(EXAMPLE_PROVIDER_PROFILE);
+    await internal.runClaudeReviewWithPolicy({
+      profile: 'standard',
+      reviewer,
+      reviewAttempt: (options) =>
+        review(options, { type: 'review', ok: true, review: approved }),
+    });
+    await mkdir(join(directory, '.agent-review-loop', 'runs', runId), { recursive: true });
+    const { call } = await goldenCodexRound(
+      loopExports,
+      directory,
+      runId,
+      { profile: CLAUDE_IMPLEMENTER_PROFILE, round: 1, taskMode: 'implementation' },
+      () => result(claudeEnvelope({ structured_output: CLAUDE_IMPLEMENTATION_REPORT })),
+    );
+    assert.ok(call.options.env.PATH);
+    calls.push([call.program, call.options.env[name]]);
+    assert.deepEqual(calls, [
+      ['claude', '5m'],
+      ['example-agent', undefined],
+      ['claude', undefined],
+    ]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('Codex args enforce model, reasoning, sandbox, no approval and the Git guard', async () => {
   const directory = await createRepository();
   const runDirectory = join(
@@ -18511,7 +18565,10 @@ test('adapter compatibility: Claude argv, environment and prompt from the adapte
       const call = calls.at(-1);
       assert.equal(call.program, 'claude');
       assert.deepEqual(call.args, claudeReviewerArgsRestricted({ model, effort }));
-      assert.deepEqual(call.options.env, legacySafeAgentEnvironment());
+      assert.deepEqual(call.options.env, {
+        ...legacySafeAgentEnvironment(),
+        CLAUDE_CODE_PROMPT_CACHE_TTL: '5m',
+      });
       assert.equal(call.options.input, legacyClaudePrompt({ task, ...snapshot }));
       assert.equal(call.options.cwd, directory);
       assert.equal(call.options.stage, 'reviewer');

@@ -1159,6 +1159,7 @@ test('runner surface contract: internal keys', () => {
       'resolveTaskMode',
       'reviewLanePackages',
       'reviewLanePathsMatch',
+      'reviewerEnvironment',
       'reviewerPrompt',
       'roleProvider',
       'runChecks',

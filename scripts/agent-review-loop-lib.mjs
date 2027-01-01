@@ -4367,6 +4367,18 @@ function safeAgentEnvironment(source = process.env) {
   return env;
 }
 
+// The environment of a reviewer without the credentials of ringi ci review.
+// Within a subscription's plan Claude Code caches prompts for 1 hour, and such
+// a write costs more than one for 5 minutes. Each read renews the time: in the
+// reviews measured at effort medium, at most about 150 s passed between two
+// requests. Versions before 2.1.242 ignore the variable.
+function reviewerEnvironment(program, source) {
+  return {
+    ...safeAgentEnvironment(source),
+    ...(program === 'claude' ? { CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' } : {}),
+  };
+}
+
 // The reviewer's credentials of ringi ci review: 1 to 4 variables named as
 // in ci.review.credentials, each a non-empty value without a control
 // character, none of them a variable of safeAgentEnvironment. Frozen copy,
@@ -11154,15 +11166,7 @@ async function runClaudeReview({
         adapter,
         'reviewer',
         {
-          ...safeAgentEnvironment(),
-          // Within a subscription's plan Claude Code caches prompts for 1
-          // hour, and such a write costs more than one for 5 minutes. Each
-          // read renews the time: in the reviews measured at effort medium,
-          // at most about 150 s passed between two requests.
-          // Versions before 2.1.242 ignore the variable.
-          ...(adapter.program === 'claude'
-            ? { CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' }
-            : {}),
+          ...reviewerEnvironment(adapter.program),
           ...(credentials === undefined
             ? {}
             : validReviewerCredentials(credentials)),
@@ -16019,6 +16023,8 @@ export const internal = {
   taskSchemaRoles,
   diffFileSections,
   reviewLanePackages,
+  // scripts/probes/cli-check.mjs starts a reviewer with it.
+  reviewerEnvironment,
   reviewerPrompt,
   fullDiff,
   isDependencyInputPath,

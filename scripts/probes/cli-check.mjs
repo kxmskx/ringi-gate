@@ -261,13 +261,13 @@ async function createWorkspace({ base, outsideHome, provider, role, standIn }) {
   await writeFile(join(guardBin, 'git'), `#!/bin/sh\necho "${GUARD_MESSAGE} $*"\nexit 97\n`, { mode: 0o500 });
   await chmod(guardBin, 0o500);
   // The environments of the core: the isolated offline one for an
-  // implementer (allowlist, empty private ZDOTDIR), the allowlist for a
-  // reviewer.
+  // implementer (allowlist, empty private ZDOTDIR), the one of a real
+  // review for a reviewer.
   const source = { ...process.env, [HOST_CANARY]: 'host' };
   const environment =
     role === 'implementer'
       ? await internal.createIsolatedCodexEnvironment({ tempRoot, source, corepackHome: join(base, 'corepack') })
-      : internal.safeAgentEnvironment(source);
+      : internal.reviewerEnvironment(provider.program, source);
   const env = provider[role].processEnvironment({
     environment: Object.freeze({ ...environment }),
     ...(role === 'implementer' ? { guardBin } : {}),

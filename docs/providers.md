@@ -78,7 +78,7 @@ and functions:
 | both, optional | `usage(stdout)` | What the CLI itself says about the cost of this process: `{ costUsd, inputTokens, outputTokens }`, each optional, input tokens with the cached ones. Also called with the output of a process that failed. Only [shown](architecture.md#what-a-run-cost): a value that is not a finite, non-negative number (at most 2^53 - 1), one kind of tokens without the other, a promise, and a function that throws count as unknown and never stop the run. Do not estimate a cost from a price list. |
 | implementer, optional | `usageCoversSession` | `true` when the CLI reports the figures of the whole session after a resume (`codex` and `claude` do); the core then subtracts those of the earlier rounds. |
 | reviewer | `processArgs({ model, effort, outputSchema })` | argv of a review attempt; the reviewer never resumes a session. |
-| reviewer | `processEnvironment({ environment })` | Exactly `environment`. |
+| reviewer | `processEnvironment({ environment })` | Exactly `environment`. For the program `claude` the core has already put [`CLAUDE_CODE_PROMPT_CACHE_TTL`](architecture.md#roles) in it. |
 | reviewer | `reviewOutput(envelope)` | The review inside the parsed JSON output as `{ value }` or `{ text }`, or `undefined`. It must match `outputSchema`, with every required field, also `notReported`. |
 | reviewer | `fallbackReason(text)` | `MODEL_UNAVAILABLE`, `CAPACITY_UNAVAILABLE`, `USAGE_LIMIT_EXHAUSTED` or `undefined` for a failed attempt's redacted output; never a reason for authentication, permission or configuration errors. |
 | reviewer, optional | `preflight({ version, platform })` | The same as the implementer's, called before the first review when a review is required. |
@@ -158,8 +158,8 @@ of the module.
 - **Environment.** The environment a module returns must equal the core's:
   the isolated implementer environment (with an empty private `ZDOTDIR`)
   with the guard directory first on `PATH`, or the reviewer's allowlisted
-  environment. Adding, dropping or changing
-  a variable is `PROVIDER_CONTRACT_VIOLATION`.
+  environment (for `claude` with the prompt cache variable of the table above).
+  Adding, dropping or changing a variable is `PROVIDER_CONTRACT_VIOLATION`.
 - **Model, efforts and modes.** The core model rule and the module's
   `isValidModel`; efforts from the module's list and the profile's
   allowlist; task modes from the role's `modes`.

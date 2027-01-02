@@ -8567,7 +8567,7 @@ test('a failed gate with a long green beginning: the error and the report keep t
 let green = '';
 for (let index = 0; index < 20000; index += 1) green += 'ok ' + index + '\\n';
 process.stderr.write('a warning on stderr\\n');
-process.stdout.write('the first line\\n…[log truncated: 1 bytes left out]…\\n' + green + 'not ok: the last test\\n', () => process.exit(3));
+process.stdout.write('the first line\\n…[log truncated: about 1 bytes left out]…\\n' + green + 'not ok: the last test\\n', () => process.exit(3));
 `;
   const runner = createProcessRunner({ output: { write() {} } });
   await assert.rejects(
@@ -8686,11 +8686,16 @@ test('redaction takes linear time on a text made to slow it down', () => {
 test('characters that a terminal does not show cannot hide the output of a gate or forge the marker of a cut', () => {
   const redactor = createStreamingRedactor({ keepEnds: true });
   redactor.append('one\u009d two\u0090 three\n');
+  const markers = [
+    ' truncated: 5 bytes left out]…\n',
+    ' truncated: about 5 bytes left out]…\n',
+    ' obcięty: pominięto około 5 B]…\n',
+  ];
   for (const hidden of ['\u009c', '\u202a'])
-    redactor.append(`…[log${hidden} truncated: 5 bytes left out]…\n`);
+    for (const marker of markers) redactor.append(`…[log${hidden}${marker}`);
   assert.equal(
     stripAnsi(redactor.flush()),
-    `one two three\n${'...[log truncated: 5 bytes left out]…\n'.repeat(2)}`,
+    `one two three\n${markers.map((marker) => `...[log${marker}`).join('').repeat(2)}`,
   );
 });
 
@@ -12006,7 +12011,7 @@ test('a model that the Claude CLI does not know starts the fallback model', asyn
     duration_ms: 998,
     credential_expires_at: '2027-01-01T00:00:00.000Z',
   })}\n`;
-  const review = async (firstStderr) => {
+  const review = async (firstStderr, firstStdout = stdout) => {
     const models = [];
     const processes = createProcessRunner({ output: { write() {} } });
     const runner = {
@@ -12014,7 +12019,7 @@ test('a model that the Claude CLI does not know starts the fallback model', asyn
         models.push(args[args.indexOf('--model') + 1]);
         const answer =
           models.length === 1
-            ? [stdout, firstStderr, 1]
+            ? [firstStdout, firstStderr, 1]
             : [JSON.stringify({ structured_output: approveReview().review }), '', 0];
         const source = `const [out, err, code] = ${JSON.stringify(answer)};
 process.stderr.write(err);
@@ -12050,6 +12055,11 @@ process.exitCode = code;`;
   const denied = await review(`${stderr}authentication failed\n`);
   assert.equal(denied.error?.code, 'REVIEWER_PROCESS_FAILED');
   assert.equal(denied.models.length, 1);
+
+  // A failed review that quotes the answer does not start the fallback.
+  const quoted = await review('', JSON.stringify({ is_error: true, result: `The fixture has ${stdout}` }));
+  assert.equal(quoted.error?.code, 'REVIEWER_PROCESS_FAILED');
+  assert.equal(quoted.models.length, 1);
 });
 
 // The CLI answers in these tests have the shape of recorded ones.

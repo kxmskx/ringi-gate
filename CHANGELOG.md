@@ -57,8 +57,9 @@ with every new version: start it again.
   not exist or that your account has no access to it.** Until now Ringi did not
   recognize this message (recorded with Claude Code 2.1.355), and the review failed.
 - Fixed: when a long gate output was cut, the number of left-out bytes could be wrong,
-  and even negative when the output was not valid UTF-8. It is now never negative and
-  never more than the whole output. It is not always exact, so the marker says "about":
+  and even negative when the output was not valid UTF-8. It is now never negative. It is
+  still not always exact, and can be too high for an output that is not valid UTF-8 or
+  has many redacted values, so the marker says "about":
   `…[log truncated: about 163101 bytes left out]…`.
 - **With a Claude subscription, the `claude` reviewer now keeps its prompt cache for 5
   minutes instead of 1 hour.** Writing to the 5-minute cache costs less by Anthropic's

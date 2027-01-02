@@ -1003,8 +1003,8 @@ stands at its end, however many lines that is, and the end starts after such tex
 its start, up to some 16 KiB of it, and one more line: it could be a private key
 whose last or first line is in the missing part, and other base64, such as a hash,
 looks the same. The marker counts these bytes too, but after decoding and redaction,
-so its number is not always exact: it says "about", and it is never more than the
-whole output. Of an output of that size in a single
+so its number is not always exact: it says "about", and it can be too high for an
+output that is not valid UTF-8 or has many redacted values. Of an output of that size in a single
 line only the beginning is therefore kept, and of one without any whitespace
 nothing.
 

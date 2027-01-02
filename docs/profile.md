@@ -878,25 +878,27 @@ first fails with model unavailability, capacity or usage limit errors. Every
 other profile has exactly one attempt. A profile that breaks this rule is
 `INVALID_CONFIGURATION`, so every planned attempt can run.
 
-The built-in default (the review profiles used before profiles could declare
-them):
+The built-in default (these models since 2.8.0; a minor version can change them,
+see [contract.md](contract.md)):
 
 ```js
 reviewer: {
   provider: 'claude',
   profiles: {
     critical: [
-      { model: 'claude-fable-5', effort: 'high' },
-      { model: 'claude-opus-5', effort: 'xhigh' },
+      { model: 'claude-opus-5-6', effort: 'high' },
+      { model: 'claude-fable-5-2', effort: 'high' },
     ],
-    'critical-opus': [{ model: 'claude-opus-5', effort: 'xhigh' }],
-    standard: [{ model: 'claude-opus-5', effort: 'high' }],
-    economy: [{ model: 'claude-opus-5', effort: 'medium' }],
+    'critical-opus': [{ model: 'claude-opus-5-6', effort: 'xhigh' }],
+    standard: [{ model: 'claude-opus-5-6', effort: 'high' }],
+    economy: [{ model: 'claude-opus-5-6', effort: 'medium' }],
   },
   defaultProfile: 'critical',
   fallbackProfile: 'critical',
 },
 ```
+
+In this default `standard` is the first attempt of `critical` without its fallback.
 
 `--review-profile` selects a profile from `profiles`. The CLI rejects any
 other name as an argument error (error and usage message, exit code 2). The

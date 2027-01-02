@@ -14,7 +14,7 @@ In this repository's profile the `docs` check set is `git diff --check`, and the
 
 Checks that a task requests explicitly always run as well, also `pnpm check` written by a person into a docs task. No class adds a gate beyond its check set. A change that needs a specific gate, such as integration tests, must request it in the accepted task; a profile can require it for given paths with `requiredGateRules` (this repository's profile declares none). A change to the runner itself is `critical`.
 
-`analysis` is a separate read-only track with a mandatory review of the analysis and the integrity checks, without command gates. No class, or an explicit `implementation`, keeps that contract; any other explicit class in `analysis` is refused. The class does not change the model or effort of the writer or the reviewer. The default review profile, `critical`, is `claude-fable-5` at `high` effort with a controlled fallback (see [profile.md](../profile.md#reviewer)).
+`analysis` is a separate read-only track with a mandatory review of the analysis and the integrity checks, without command gates. No class, or an explicit `implementation`, keeps that contract; any other explicit class in `analysis` is refused. The class does not change the model or effort of the writer or the reviewer. The default review profile, `critical`, is `claude-opus-5-6` at `high` effort with a controlled fallback (see [profile.md](../profile.md#reviewer)).
 
 ## Docs path boundary
 

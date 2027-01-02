@@ -630,7 +630,8 @@ ${task.markdown}
 // Copy of the model, effort and review profile constants, profile selection,
 // codex/claude process argv and environment, session ID parsing and fallback
 // classification from the legacy core (providers embedded in lib); used only
-// as an equivalence baseline for the provider adapters.
+// as an equivalence baseline for the provider adapters. The review profiles have
+// the default models of 2.8.0.
 const LEGACY_IMPLEMENTER_MODEL = 'gpt-6.1-sol';
 const LEGACY_IMPLEMENTER_EFFORTS = Object.freeze(['medium', 'high', 'xhigh', 'max']);
 const LEGACY_DEFAULT_IMPLEMENTER_EFFORT = 'high';
@@ -638,12 +639,12 @@ const LEGACY_DEFAULT_REVIEW_PROFILE = 'critical';
 const LEGACY_CLAUDE_FALLBACK_PROFILE = 'critical';
 const LEGACY_REVIEW_PROFILES = deepFreeze({
   critical: [
-    { model: 'claude-fable-5', effort: 'high' },
-    { model: 'claude-opus-5', effort: 'xhigh' },
+    { model: 'claude-opus-5-6', effort: 'high' },
+    { model: 'claude-fable-5-2', effort: 'high' },
   ],
-  'critical-opus': [{ model: 'claude-opus-5', effort: 'xhigh' }],
-  standard: [{ model: 'claude-opus-5', effort: 'high' }],
-  economy: [{ model: 'claude-opus-5', effort: 'medium' }],
+  'critical-opus': [{ model: 'claude-opus-5-6', effort: 'xhigh' }],
+  standard: [{ model: 'claude-opus-5-6', effort: 'high' }],
+  economy: [{ model: 'claude-opus-5-6', effort: 'medium' }],
 });
 const LEGACY_CLAUDE_FALLBACK_REASONS = Object.freeze({
   MODEL_UNAVAILABLE: [
@@ -5554,7 +5555,7 @@ for (const [codexModel, solEffort] of [
         [codexModel, codexModel, codexModel],
       );
       assert.equal(receivedEfforts[2].sessionId, receivedEfforts[1].sessionId);
-      assert.equal(report.reviewer.effectiveModel, 'claude-fable-5');
+      assert.equal(report.reviewer.effectiveModel, 'claude-opus-5-6');
       assert.equal(receivedEfforts[0].sessionId, undefined);
       assert.match(receivedEfforts[1].sessionId, /^[0-9a-f-]{36}$/);
       assert.equal(report.implementer.effort, solEffort);
@@ -7210,8 +7211,8 @@ test('a baseline synthetic URL does not block, but a new secret in the same file
     assert.equal(report.status, 'DRY_RUN_OK');
     assert.equal(report.reviewer.profile, 'critical');
     assert.deepEqual(report.reviewer.plannedAttempts, [
-      { model: 'claude-fable-5', effort: 'high' },
-      { model: 'claude-opus-5', effort: 'xhigh' },
+      { model: 'claude-opus-5-6', effort: 'high' },
+      { model: 'claude-fable-5-2', effort: 'high' },
     ]);
     assert.equal(report.reviewer.plannedAttemptCount, 2);
     assert.equal(report.reviewer.fallbackAllowed, true);
@@ -7232,8 +7233,8 @@ test('a baseline synthetic URL does not block, but a new secret in the same file
     assert.equal(report.agents.reviewer.plannedAttemptCount, 2);
     assert.equal(report.agents.reviewer.fallbackAllowed, true);
     assert.deepEqual(report.agents.reviewer.plannedAttempts, [
-      { model: 'claude-fable-5', effort: 'high' },
-      { model: 'claude-opus-5', effort: 'xhigh' },
+      { model: 'claude-opus-5-6', effort: 'high' },
+      { model: 'claude-fable-5-2', effort: 'high' },
     ]);
   } finally {
     await rm(dryRunDirectory, { recursive: true, force: true });
@@ -7301,12 +7302,12 @@ test('dry-run critical-opus explicitly reports one Opus xhigh attempt without fa
     assert.deepEqual(report.reviewer, {
       provider: 'claude',
       profile: 'critical-opus',
-      model: 'claude-opus-5',
+      model: 'claude-opus-5-6',
       effort: 'xhigh',
       effectiveModel: null,
       effectiveEffort: null,
       attemptCount: 0,
-      plannedAttempts: [{ model: 'claude-opus-5', effort: 'xhigh' }],
+      plannedAttempts: [{ model: 'claude-opus-5-6', effort: 'xhigh' }],
       plannedAttemptCount: 1,
       fallbackAllowed: false,
       fallbackUsed: false,
@@ -7317,7 +7318,7 @@ test('dry-run critical-opus explicitly reports one Opus xhigh attempt without fa
     assert.equal(report.agents.reviewer.plannedAttemptCount, 1);
     assert.equal(report.agents.reviewer.fallbackAllowed, false);
     assert.deepEqual(report.agents.reviewer.plannedAttempts, [
-      { model: 'claude-opus-5', effort: 'xhigh' },
+      { model: 'claude-opus-5-6', effort: 'xhigh' },
     ]);
     assert.equal(JSON.stringify(report).includes('claude-fable-5'), false);
   } finally {
@@ -8566,7 +8567,7 @@ test('a failed gate with a long green beginning: the error and the report keep t
 let green = '';
 for (let index = 0; index < 20000; index += 1) green += 'ok ' + index + '\\n';
 process.stderr.write('a warning on stderr\\n');
-process.stdout.write('the first line\\n…[log truncated: 1 bytes left out]…\\n' + green + 'not ok: the last test\\n', () => process.exit(3));
+process.stdout.write('the first line\\n…[log truncated: about 1 bytes left out]…\\n' + green + 'not ok: the last test\\n', () => process.exit(3));
 `;
   const runner = createProcessRunner({ output: { write() {} } });
   await assert.rejects(
@@ -8685,11 +8686,16 @@ test('redaction takes linear time on a text made to slow it down', () => {
 test('characters that a terminal does not show cannot hide the output of a gate or forge the marker of a cut', () => {
   const redactor = createStreamingRedactor({ keepEnds: true });
   redactor.append('one\u009d two\u0090 three\n');
+  const markers = [
+    ' truncated: 5 bytes left out]…\n',
+    ' truncated: about 5 bytes left out]…\n',
+    ' obcięty: pominięto około 5 B]…\n',
+  ];
   for (const hidden of ['\u009c', '\u202a'])
-    redactor.append(`…[log${hidden} truncated: 5 bytes left out]…\n`);
+    for (const marker of markers) redactor.append(`…[log${hidden}${marker}`);
   assert.equal(
     stripAnsi(redactor.flush()),
-    `one two three\n${'...[log truncated: 5 bytes left out]…\n'.repeat(2)}`,
+    `one two three\n${markers.map((marker) => `...[log${marker}`).join('').repeat(2)}`,
   );
 });
 
@@ -8933,6 +8939,35 @@ test('live output far over the limit has one marker, which counts exactly what w
     const at = text.indexOf(`\n${end.slice(0, end.indexOf('\n') + 1)}`) + 1;
     assert.equal(Number(bytes), Buffer.byteLength(text.slice(beginning.length, at)));
   }
+});
+
+test('the marker of a cut never counts less than what was lost or more than what was not shown, also with bytes that are no UTF-8', () => {
+  // Each of these bytes is shown as a character of three bytes.
+  const invalid = (count) => Buffer.alloc(count, 0xff);
+  const lines = Array(300).fill(Buffer.concat([invalid(7), Buffer.from('\n')]));
+  const count = (text) => Number(text.match(/…\[[^\]]*?(-?\d+)[^\]]*\]…/)[1]);
+  // Of an output over 1,600 bytes the first 400 and the last 1,200 are kept.
+  for (const output of [Buffer.concat(lines), invalid(2_400)]) {
+    const redactor = createStreamingRedactor({ maxBytes: 1_600, keepEnds: true });
+    redactor.append(output);
+    const left = count(redactor.flush());
+    assert.ok(left >= 800 && left <= 2_400, String(left));
+  }
+  // Live: 1,600 bytes are on the screen, then lines that look like a private
+  // key and a line of such bytes, which goes with them.
+  const shown = 'ok line\n'.repeat(200);
+  const rest = Buffer.concat([
+    Buffer.from(`${'Ab1/'.repeat(16)}\n`.repeat(20)),
+    invalid(800),
+    Buffer.from('\nthe end\n'),
+  ]);
+  const screen = liveOutput(Buffer.concat([Buffer.from(shown), rest]), {
+    maxBytes: 1_600,
+    size: 1_600,
+  });
+  assert.ok(screen.startsWith(shown) && screen.endsWith('…\nthe end\n'), screen);
+  const left = count(screen);
+  assert.ok(left >= rest.length - 1_200 && left <= rest.length, String(left));
 });
 
 test('the chunk that crosses the limit is redacted together with the text before it', () => {
@@ -11359,11 +11394,11 @@ test('codex exec and both resumes use DEFAULT_IMPLEMENTER_MODEL and the same sel
 test('critical and critical-opus profiles have an explicit, fixed attempt contract', () => {
   assert.equal(DEFAULT_REVIEW_PROFILE, 'critical');
   assert.deepEqual(REVIEW_PROFILES.critical, [
-    { model: 'claude-fable-5', effort: 'high' },
-    { model: 'claude-opus-5', effort: 'xhigh' },
+    { model: 'claude-opus-5-6', effort: 'high' },
+    { model: 'claude-fable-5-2', effort: 'high' },
   ]);
   assert.deepEqual(REVIEW_PROFILES['critical-opus'], [
-    { model: 'claude-opus-5', effort: 'xhigh' },
+    { model: 'claude-opus-5-6', effort: 'xhigh' },
   ]);
   assert.equal(internal.resolveReviewProfile('critical').fallbackAllowed, true);
   assert.deepEqual(internal.resolveReviewProfile('critical-opus'), {
@@ -11373,13 +11408,13 @@ test('critical and critical-opus profiles have an explicit, fixed attempt contra
   });
 });
 
-test('no review profile plans Opus 5 with effort max', () => {
+test('no review profile plans effort max', () => {
   for (const [profile, attempts] of Object.entries(REVIEW_PROFILES)) {
     for (const attempt of attempts) {
-      assert.equal(
-        attempt.model === 'claude-opus-5' && attempt.effort === 'max',
-        false,
-        `Profile ${profile} must not plan claude-opus-5/max.`,
+      assert.notEqual(
+        attempt.effort,
+        'max',
+        `Profile ${profile} must not plan ${attempt.model}/max.`,
       );
     }
   }
@@ -11564,7 +11599,7 @@ test('a single Claude attempt enforces model, effort and read-only tools without
         call.args.indexOf('--model'),
         call.args.indexOf('--model') + 2,
       ),
-      ['--model', 'claude-fable-5'],
+      ['--model', 'claude-opus-5-6'],
     );
     assert.equal(call.args.includes('--fallback-model'), false);
     assert.deepEqual(
@@ -11772,7 +11807,7 @@ test('critical-opus passes the exact Opus xhigh argv without Fable or CLI fallba
       '--no-session-persistence',
       '--disable-slash-commands',
       '--model',
-      'claude-opus-5',
+      'claude-opus-5-6',
       '--effort',
       'xhigh',
       '--permission-mode',
@@ -11791,7 +11826,7 @@ test('critical-opus passes the exact Opus xhigh argv without Fable or CLI fallba
     assert.equal(outcome.execution.attemptCount, 1);
     assert.equal(outcome.execution.fallbackUsed, false);
     assert.deepEqual(outcome.execution.completed, {
-      model: 'claude-opus-5',
+      model: 'claude-opus-5-6',
       effort: 'xhigh',
     });
   } finally {
@@ -11815,11 +11850,11 @@ function syntheticClaudeFailure(
 
 test('the default and explicit profiles select the exact model and effort', async (t) => {
   const cases = [
-    [undefined, 'critical', 'claude-fable-5', 'high', true],
-    ['critical', 'critical', 'claude-fable-5', 'high', true],
-    ['critical-opus', 'critical-opus', 'claude-opus-5', 'xhigh', false],
-    ['standard', 'standard', 'claude-opus-5', 'high', false],
-    ['economy', 'economy', 'claude-opus-5', 'medium', false],
+    [undefined, 'critical', 'claude-opus-5-6', 'high', true],
+    ['critical', 'critical', 'claude-opus-5-6', 'high', true],
+    ['critical-opus', 'critical-opus', 'claude-opus-5-6', 'xhigh', false],
+    ['standard', 'standard', 'claude-opus-5-6', 'high', false],
+    ['economy', 'economy', 'claude-opus-5-6', 'medium', false],
   ];
   for (const [
     profile,
@@ -11850,7 +11885,7 @@ test('the default and explicit profiles select the exact model and effort', asyn
   }
 });
 
-test('a Fable success does not start Opus', async () => {
+test('a success of the first model does not start the fallback', async () => {
   const calls = [];
   const outcome = await internal.runClaudeReviewWithPolicy({
     profile: 'critical',
@@ -11859,7 +11894,7 @@ test('a Fable success does not start Opus', async () => {
       return approveReview();
     },
   });
-  assert.deepEqual(calls, [{ model: 'claude-fable-5', effort: 'high' }]);
+  assert.deepEqual(calls, [{ model: 'claude-opus-5-6', effort: 'high' }]);
   assert.equal(outcome.execution.fallbackUsed, false);
   assert.equal(outcome.execution.fallbackReason, null);
 });
@@ -11882,7 +11917,7 @@ test('critical-opus stops fail-closed after one Opus error without automatic fal
         attempts: [
           {
             attempt: 1,
-            requestedModel: 'claude-opus-5',
+            requestedModel: 'claude-opus-5-6',
             requestedEffort: 'xhigh',
             status: 'FAILED',
             failureCode: 'REVIEWER_PROCESS_FAILED',
@@ -11896,10 +11931,10 @@ test('critical-opus stops fail-closed after one Opus error without automatic fal
       return true;
     },
   );
-  assert.deepEqual(calls, [{ model: 'claude-opus-5', effort: 'xhigh' }]);
+  assert.deepEqual(calls, [{ model: 'claude-opus-5-6', effort: 'xhigh' }]);
 });
 
-test('every allowed Fable error class starts exactly one Opus xhigh fallback', async (t) => {
+test('every allowed error class of the first model starts exactly one fallback', async (t) => {
   const cases = [
     ['MODEL_UNAVAILABLE', 'model_not_found'],
     ['CAPACITY_UNAVAILABLE', 'overloaded_error'],
@@ -11933,8 +11968,8 @@ test('every allowed Fable error class starts exactly one Opus xhigh fallback', a
       assert.deepEqual(
         calls.map(({ model, effort }) => ({ model, effort })),
         [
-          { model: 'claude-fable-5', effort: 'high' },
-          { model: 'claude-opus-5', effort: 'xhigh' },
+          { model: 'claude-opus-5-6', effort: 'high' },
+          { model: 'claude-fable-5-2', effort: 'high' },
         ],
       );
       assert.equal(beforeCount, 2);
@@ -11943,11 +11978,88 @@ test('every allowed Fable error class starts exactly one Opus xhigh fallback', a
       assert.equal(outcome.execution.fallbackReason, reason);
       assert.equal(outcome.execution.attemptCount, 2);
       assert.deepEqual(outcome.execution.completed, {
-        model: 'claude-opus-5',
-        effort: 'xhigh',
+        model: 'claude-fable-5-2',
+        effort: 'high',
       });
     });
   }
+});
+
+test('a model that the Claude CLI does not know starts the fallback model', async () => {
+  // Recorded with Claude Code 2.1.355 and a model name that does not exist;
+  // the IDs and the time are synthetic.
+  const stderr =
+    '[claude-code:unrecognized_model] {"model":"claude-opus-99","query_source":"sdk"}\n';
+  const stdout = `${JSON.stringify({
+    duration_api_ms: 0,
+    stop_reason: 'stop_sequence',
+    session_id: TEST_SESSION_ID,
+    total_cost_usd: 0,
+    modelUsage: {},
+    permission_denials: [],
+    terminal_reason: 'api_error',
+    fast_mode_state: 'off',
+    fast_mode_disabled_reason: 'sdk_opt_in_required',
+    is_error: true,
+    num_turns: 1,
+    subtype: 'success',
+    api_error_status: 404,
+    api_error_type: 'not_found_error',
+    result:
+      "There's an issue with the selected model (claude-opus-99). It may not exist or you may not have access to it. Run --model to pick a different model.",
+    type: 'result',
+    duration_ms: 998,
+    credential_expires_at: '2027-01-01T00:00:00.000Z',
+  })}\n`;
+  const review = async (firstStderr, firstStdout = stdout) => {
+    const models = [];
+    const processes = createProcessRunner({ output: { write() {} } });
+    const runner = {
+      run: (program, args, options) => {
+        models.push(args[args.indexOf('--model') + 1]);
+        const answer =
+          models.length === 1
+            ? [firstStdout, firstStderr, 1]
+            : [JSON.stringify({ structured_output: approveReview().review }), '', 0];
+        const source = `const [out, err, code] = ${JSON.stringify(answer)};
+process.stderr.write(err);
+process.stdout.write(out);
+process.exitCode = code;`;
+        return processes.run(process.execPath, ['-e', source], options);
+      },
+      isCancelled: () => false,
+    };
+    const outcome = await internal
+      .runClaudeReviewWithPolicy({
+        profile: 'critical',
+        runner,
+        task: { path: 'task.md', markdown: taskMarkdown },
+        snapshot: {
+          root: process.cwd(),
+          instructionsPath: 'AGENTS.md',
+          diffPath: 'task.md',
+          gatesPath: '.review-context/trusted-gates.json',
+        },
+        timeoutMs: 30_000,
+      })
+      .catch((error) => ({ error, execution: error.reviewerExecution }));
+    return { ...outcome, models };
+  };
+
+  const { execution, models } = await review(stderr);
+  assert.equal(execution.fallbackReason, 'MODEL_UNAVAILABLE');
+  assert.deepEqual(models, LEGACY_REVIEW_PROFILES.critical.map(({ model }) => model));
+  assert.equal(execution.completed.model, models[1]);
+
+  // A denial still wins.
+  const denied = await review(`${stderr}authentication failed\n`);
+  assert.equal(denied.error?.code, 'REVIEWER_PROCESS_FAILED');
+  assert.equal(denied.models.length, 1);
+
+  // A failed review that quotes the answer does not start the fallback.
+  const quoted = await review('', JSON.stringify({ is_error: true, result: `The fixture has ${stdout}` }));
+  assert.equal(quoted.error?.code, 'REVIEWER_PROCESS_FAILED');
+  assert.equal(quoted.models.length, 1);
 });
 
 // The CLI answers in these tests have the shape of recorded ones.
@@ -12175,7 +12287,7 @@ test('usage: a value that is not a finite, non-negative number is unknown, never
   }
 });
 
-test('disallowed errors stop the review without Opus', async (t) => {
+test('disallowed errors stop the review without the fallback', async (t) => {
   const cases = [
     [
       'schema',
@@ -12225,7 +12337,7 @@ test('disallowed errors stop the review without Opus', async (t) => {
   }
 });
 
-test('a Fable and Opus error stops fail-closed after two attempts', async () => {
+test('an error of the first model and of the fallback stops fail-closed after two attempts', async () => {
   let calls = 0;
   await assert.rejects(
     internal.runClaudeReviewWithPolicy({
@@ -12233,7 +12345,7 @@ test('a Fable and Opus error stops fail-closed after two attempts', async () => 
       reviewAttempt: async () => {
         calls += 1;
         if (calls === 1) throw syntheticClaudeFailure('overloaded_error');
-        throw syntheticClaudeFailure('synthetic Opus failure');
+        throw syntheticClaudeFailure('synthetic fallback failure');
       },
     }),
     (error) =>
@@ -12254,7 +12366,7 @@ test('the whole workflow stops fail-closed after both attempts fail', async () =
         claudeReview: async () => {
           calls += 1;
           if (calls === 1) throw syntheticClaudeFailure('overloaded_error');
-          throw syntheticClaudeFailure('synthetic Opus failure');
+          throw syntheticClaudeFailure('synthetic fallback failure');
         },
       }),
       (error) =>
@@ -12289,12 +12401,12 @@ test('the critical-opus workflow reports fail-closed after exactly one attempt',
         assert.deepEqual(error.report?.reviewer, {
           provider: 'claude',
           profile: 'critical-opus',
-          model: 'claude-opus-5',
+          model: 'claude-opus-5-6',
           effort: 'xhigh',
           effectiveModel: null,
           effectiveEffort: null,
           attemptCount: 1,
-          plannedAttempts: [{ model: 'claude-opus-5', effort: 'xhigh' }],
+          plannedAttempts: [{ model: 'claude-opus-5-6', effort: 'xhigh' }],
           plannedAttemptCount: 1,
           fallbackAllowed: false,
           fallbackUsed: false,
@@ -12304,7 +12416,7 @@ test('the critical-opus workflow reports fail-closed after exactly one attempt',
         return true;
       },
     );
-    assert.deepEqual(calls, [{ model: 'claude-opus-5', effort: 'xhigh' }]);
+    assert.deepEqual(calls, [{ model: 'claude-opus-5-6', effort: 'xhigh' }]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -12321,17 +12433,17 @@ test('the critical-opus report and dashboard show Opus xhigh, one attempt and no
       },
       workflow: { reviewProfile: 'critical-opus' },
     });
-    assert.deepEqual(calls, [{ model: 'claude-opus-5', effort: 'xhigh' }]);
+    assert.deepEqual(calls, [{ model: 'claude-opus-5-6', effort: 'xhigh' }]);
     assert.equal(report.reviewer.profile, 'critical-opus');
     assert.deepEqual(report.reviewer.plannedAttempts, [
-      { model: 'claude-opus-5', effort: 'xhigh' },
+      { model: 'claude-opus-5-6', effort: 'xhigh' },
     ]);
     assert.equal(report.reviewer.plannedAttemptCount, 1);
     assert.equal(report.reviewer.fallbackAllowed, false);
     assert.equal(report.reviewer.attemptCount, 1);
     assert.equal(report.reviewer.fallbackUsed, false);
     assert.deepEqual(report.reviewer.fallbackReasons, []);
-    assert.equal(report.reviewer.effectiveModel, 'claude-opus-5');
+    assert.equal(report.reviewer.effectiveModel, 'claude-opus-5-6');
     assert.equal(report.reviewer.effectiveEffort, 'xhigh');
     assert.deepEqual(report.rounds[0].reviewer.execution, {
       profile: 'critical-opus',
@@ -12339,12 +12451,12 @@ test('the critical-opus report and dashboard show Opus xhigh, one attempt and no
       attempts: [
         {
           attempt: 1,
-          requestedModel: 'claude-opus-5',
+          requestedModel: 'claude-opus-5-6',
           requestedEffort: 'xhigh',
           status: 'COMPLETED',
         },
       ],
-      completed: { model: 'claude-opus-5', effort: 'xhigh' },
+      completed: { model: 'claude-opus-5-6', effort: 'xhigh' },
       fallbackUsed: false,
       fallbackReason: null,
       attemptCount: 1,
@@ -12397,8 +12509,8 @@ test('the report and dashboard disclose the fallback without raw diagnostics', a
         if (calls === 1) {
           throw syntheticClaudeFailure(`overloaded_error ${sensitive}`);
         }
-        assert.equal(model, 'claude-opus-5');
-        assert.equal(effort, 'xhigh');
+        assert.equal(model, 'claude-fable-5-2');
+        assert.equal(effort, 'high');
         return approveReview();
       },
     });
@@ -12408,21 +12520,21 @@ test('the report and dashboard disclose the fallback without raw diagnostics', a
     assert.equal(report.reviewer.attemptCount, 2);
     assert.equal(report.reviewer.fallbackUsed, true);
     assert.deepEqual(report.reviewer.fallbackReasons, ['CAPACITY_UNAVAILABLE']);
-    assert.equal(report.reviewer.effectiveModel, 'claude-opus-5');
-    assert.equal(report.reviewer.effectiveEffort, 'xhigh');
+    assert.equal(report.reviewer.effectiveModel, 'claude-fable-5-2');
+    assert.equal(report.reviewer.effectiveEffort, 'high');
     assert.equal(JSON.stringify(report).includes(sensitive), false);
     assert.deepEqual(report.rounds[0].reviewer.execution.attempts, [
       {
         attempt: 1,
-        requestedModel: 'claude-fable-5',
+        requestedModel: 'claude-opus-5-6',
         requestedEffort: 'high',
         status: 'FALLBACK_ELIGIBLE',
         failureCode: 'CAPACITY_UNAVAILABLE',
       },
       {
         attempt: 2,
-        requestedModel: 'claude-opus-5',
-        requestedEffort: 'xhigh',
+        requestedModel: 'claude-fable-5-2',
+        requestedEffort: 'high',
         status: 'COMPLETED',
       },
     ]);
@@ -13801,7 +13913,7 @@ test('CLI usage explicitly lists the implementer effort and critical-opus', asyn
   );
   assert.match(
     child.stderr,
-    /critical-opus: model claude-opus-5; effort xhigh; próby 1; fallback brak\./,
+    /critical-opus: model claude-opus-5-6; effort xhigh; próby 1; fallback brak\./,
   );
 });
 
@@ -14472,7 +14584,7 @@ test('the workflow emits the stage sequence and writes bounded redacted logs', a
     const reviewStart = events.find(
       (event) => event.type === 'stage:start' && event.badge === 'REVIEWER',
     );
-    assert.equal(reviewStart.model, 'claude-fable-5');
+    assert.equal(reviewStart.model, 'claude-opus-5-6');
     assert.equal(reviewStart.effort, 'high');
     assert.equal(reviewStart.attempt, 1);
     assert.equal(reviewStart.attemptLimit, 2);
@@ -18315,7 +18427,7 @@ test('agent roles: default roles reproduce the legacy constants, and an explicit
   assert.equal(Object.isFrozen(explicit.implementer.allowedEfforts), true);
   assert.equal(Object.isFrozen(explicit.reviewer.profiles), true);
   assert.equal(Object.isFrozen(explicit.reviewer.profiles.critical[1]), true);
-  // Default models unchanged.
+  // Default models.
   assert.equal(DEFAULT_IMPLEMENTER_MODEL, LEGACY_IMPLEMENTER_MODEL);
   assert.deepEqual(REVIEW_PROFILES, LEGACY_REVIEW_PROFILES);
   assert.deepEqual(IMPLEMENTER_EFFORTS, LEGACY_IMPLEMENTER_EFFORTS);
@@ -18587,7 +18699,7 @@ test('adapter compatibility: Claude argv, environment and prompt from the adapte
         });
         assert.deepEqual(outcome.review, approveReview().review);
         expectedCall({
-          model: attempt.model ?? 'claude-fable-5',
+          model: attempt.model ?? 'claude-opus-5-6',
           effort: attempt.effort ?? 'high',
         });
       }
@@ -18761,8 +18873,8 @@ test('adapter compatibility: model, effort and review profile selection, fallbac
       },
     });
     assert.deepEqual(calls, [
-      { model: 'claude-fable-5', effort: 'high', provider: 'claude' },
-      { model: 'claude-opus-5', effort: 'xhigh', provider: 'claude' },
+      { model: 'claude-opus-5-6', effort: 'high', provider: 'claude' },
+      { model: 'claude-fable-5-2', effort: 'high', provider: 'claude' },
     ]);
     assert.deepEqual(outcome.execution, {
       profile: 'critical',
@@ -18770,19 +18882,19 @@ test('adapter compatibility: model, effort and review profile selection, fallbac
       attempts: [
         {
           attempt: 1,
-          requestedModel: 'claude-fable-5',
+          requestedModel: 'claude-opus-5-6',
           requestedEffort: 'high',
           status: 'FALLBACK_ELIGIBLE',
           failureCode: 'CAPACITY_UNAVAILABLE',
         },
         {
           attempt: 2,
-          requestedModel: 'claude-opus-5',
-          requestedEffort: 'xhigh',
+          requestedModel: 'claude-fable-5-2',
+          requestedEffort: 'high',
           status: 'COMPLETED',
         },
       ],
-      completed: { model: 'claude-opus-5', effort: 'xhigh' },
+      completed: { model: 'claude-fable-5-2', effort: 'high' },
       fallbackUsed: true,
       fallbackReason: 'CAPACITY_UNAVAILABLE',
       attemptCount: 2,
@@ -19555,7 +19667,7 @@ test('agent roles report: schemaVersion, stage values and existing fields unchan
     assert.equal(report.implementer.provider, 'codex');
     assert.equal(report.reviewer.provider, 'claude');
     assert.equal(report.implementer.model, 'gpt-6.1-sol');
-    assert.equal(report.reviewer.model, 'claude-fable-5');
+    assert.equal(report.reviewer.model, 'claude-opus-5-6');
     assert.equal(report.reviewer.profile, 'critical');
     assert.deepEqual(Object.keys(report.findings), [
       'closedAfterConfirmed',
@@ -25837,7 +25949,7 @@ const POLISH_LITERAL_EXCEPTIONS = deepFreeze({
     'elementy odłożone',
     'elementy odłożone',
     // The marker of a cut output.
-    '/…\\[log (?:truncated: (\\d+) bytes left out|obcięty: pominięto (\\d+) B)\\]…/g',
+    '/…\\[log (?:truncated: (?:about )?(\\d+) bytes left out|obcięty: pominięto (?:około )?(\\d+) B)\\]…/g',
     '/…\\[(?:log|podsumowanie) [^\\]]*obcięt[^\\]]*\\]…/iu',
     '/…\\[log pominięty:[^\\]]*\\]…/u',
   ],
@@ -31138,7 +31250,7 @@ test('routing: a class rule sets the implementer effort, the review profile, the
     assert.deepEqual(writerCalls.map(({ solEffort }) => solEffort), ['xhigh']);
     assert.ok(writerCalls[0].checks.includes('pnpm lint'));
     assert.deepEqual(reviewCalls.map(({ lane }) => lane.id), ['correctness', 'tests']);
-    assert.ok(reviewCalls.every(({ model, effort }) => model === 'claude-opus-5' && effort === 'high'));
+    assert.ok(reviewCalls.every(({ model, effort }) => model === 'claude-opus-5-6' && effort === 'high'));
     assert.ok(ranGate(runner, 'pnpm lint'));
     assert.deepEqual(report.quality.effectiveGates, [...TEST_GATES.checkSets.base, 'pnpm lint']);
     assert.deepEqual(report.reviewer.lanes.map(({ id, profile }) => [id, profile]), [

@@ -83,6 +83,10 @@ const CLAUDE_FALLBACK_REASONS = Object.freeze({
   MODEL_UNAVAILABLE: [
     /\bmodel(?: is| was)? (?:currently )?(?:unavailable|not available|not found|unsupported)\b/i,
     /\bmodel_not_found\b/i,
+    // What the CLI gives as the result (recorded with 2.1.355) for a model that
+    // it does not know or the account cannot use. Only a result that starts with
+    // it counts, not a review that quotes it: quotes inside a result are escaped.
+    /"result":"There's an issue with the selected model \([^()"]+\)\. It may not exist or you may not have access to it\./,
   ],
   CAPACITY_UNAVAILABLE: [
     /\boverloaded_error\b/i,

@@ -17,25 +17,27 @@ import { isValidModelId } from './providers/contract.mjs';
 
 export { isValidModelId };
 
-// Defaults of the profile sections implementer and reviewer (the values used
-// before the profile could declare them).
+// Defaults of the profile section reviewer. The models and efforts can change in
+// a minor version (docs/contract.md).
 export const DEFAULT_REVIEW_PROFILE = 'critical';
 export const REVIEW_PROFILES = Object.freeze({
   critical: Object.freeze([
-    Object.freeze({ model: 'claude-fable-5', effort: 'high' }),
-    Object.freeze({ model: 'claude-opus-5', effort: 'xhigh' }),
+    Object.freeze({ model: 'claude-opus-5-6', effort: 'high' }),
+    Object.freeze({ model: 'claude-fable-5-2', effort: 'high' }),
   ]),
   'critical-opus': Object.freeze([
-    Object.freeze({ model: 'claude-opus-5', effort: 'xhigh' }),
+    Object.freeze({ model: 'claude-opus-5-6', effort: 'xhigh' }),
   ]),
   standard: Object.freeze([
-    Object.freeze({ model: 'claude-opus-5', effort: 'high' }),
+    Object.freeze({ model: 'claude-opus-5-6', effort: 'high' }),
   ]),
   economy: Object.freeze([
-    Object.freeze({ model: 'claude-opus-5', effort: 'medium' }),
+    Object.freeze({ model: 'claude-opus-5-6', effort: 'medium' }),
   ]),
 });
 
+// Defaults of the profile section implementer (the values used before the
+// profile could declare them).
 export const DEFAULT_IMPLEMENTER = Object.freeze({
   provider: 'codex',
   model: 'gpt-6.1-sol',

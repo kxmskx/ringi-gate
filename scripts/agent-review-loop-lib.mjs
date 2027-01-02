@@ -1856,9 +1856,10 @@ const redactedJson = (value, indent) =>
 // that says how much is left out. Test runners print the failures at the end,
 // so the end gets three quarters of the room.
 const HEAD_SHARE = 1 / 4;
-// The marker in both locales (log.truncated).
+// The marker in both locales (log.truncated), also without the word "about", as
+// earlier versions wrote it.
 const CUT_MARKER =
-  /…\[log (?:truncated: (\d+) bytes left out|obcięty: pominięto (\d+) B)\]…/g;
+  /…\[log (?:truncated: (?:about )?(\d+) bytes left out|obcięty: pominięto (?:około )?(\d+) B)\]…/g;
 
 const joinEnds = (head, bytes, tail) =>
   [head, msg('log.truncated', { bytes }), tail].filter(Boolean).join('\n');
@@ -1957,6 +1958,15 @@ function createEndsBuffer(maxBytes) {
     const at = (bytes - head.length) % ring.length;
     return Buffer.concat([ring.subarray(at), ring.subarray(0, at)]);
   };
+  // How many bytes of a part are not in what is kept of it. When cleaning or
+  // redaction changed what is kept, only the cleaned text can be compared, so the
+  // number is not exact. A byte that is no UTF-8 is three bytes in a text, so a
+  // part never counts more than its own length.
+  const dropped = (part, text, kept) => {
+    const raw = part.toString('utf8');
+    const from = raw.startsWith(kept) || raw.endsWith(kept) ? raw : text;
+    return Math.min(part.length, Buffer.byteLength(from) - Buffer.byteLength(kept));
+  };
   return {
     append(chunk) {
       const taken = bytes < head.length ? chunk.copy(head, bytes) : 0;
@@ -1999,7 +2009,10 @@ function createEndsBuffer(maxBytes) {
       const from = Math.max(open.length, openKeyEnd(last));
       const [end] = last.slice(from).match(/(?<=[\r\n])[^\r\n][^]*|$/);
       const left =
-        bytes - Buffer.byteLength(beginning) - Buffer.byteLength(end);
+        inRing -
+        ring.length +
+        dropped(head, first + start.slice(openKey ?? start.length), beginning) +
+        dropped(lastBytes(), last, end);
       return joinEnds(beginning, left, end);
     },
     // For an output over maxBytes whose first bytes, up to the offset shown, are
@@ -2031,7 +2044,11 @@ function createEndsBuffer(maxBytes) {
       const key = openKeyEnd(all) - same;
       const [end] =
         key > 0 ? rest.slice(key).match(/(?<=[\r\n])[^\r\n][^]*|$/) : [rest];
-      const more = Buffer.byteLength(rest) - Buffer.byteLength(end);
+      // At most as much as it was made from, as in finish().
+      const more = Math.min(
+        Buffer.byteLength(rest) - Buffer.byteLength(end),
+        last.length - from,
+      );
       return joinEnds('', left + more, end);
     },
   };

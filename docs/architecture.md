@@ -986,7 +986,7 @@ holds at most 128 KiB of stdout and of stderr each in memory. Every place that
 shows the output keeps its beginning and its end when it is too long, and the
 end gets three quarters of the room, because test runners print the failures
 there. Between them stands how much is missing:
-`…[log truncated: 163101 bytes left out]…`. The same text in the output of the
+`…[log truncated: about 163101 bytes left out]…`. The same text in the output of the
 gate itself is changed to start with `...`, so it cannot pass for this marker.
 
 | Place | At most |
@@ -1002,7 +1002,9 @@ name is in the missing part. The beginning also ends before long base64 text tha
 stands at its end, however many lines that is, and the end starts after such text at
 its start, up to some 16 KiB of it, and one more line: it could be a private key
 whose last or first line is in the missing part, and other base64, such as a hash,
-looks the same. The marker counts these bytes too. Of an output of that size in a single
+looks the same. The marker counts these bytes too, but after decoding and redaction,
+so its number is not always exact: it says "about", and it can be too high for an
+output that is not valid UTF-8 or has many redacted values. Of an output of that size in a single
 line only the beginning is therefore kept, and of one without any whitespace
 nothing.
 

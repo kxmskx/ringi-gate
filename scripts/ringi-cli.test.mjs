@@ -1286,7 +1286,7 @@ test('ringi run: profile errors stop with INVALID_CONFIGURATION before any proce
         assert.equal(child.status, 2);
         assert.equal(child.stdout, '');
         assert.match(child.stderr, /Nieznana opcja: --unknown\nUsage: ringi run path\/to\/task\.md \[--task-mode implementation\|analysis\]/);
-        assert.match(child.stderr, /critical-opus: model claude-opus-5; effort xhigh; attempts 1; fallback none\./);
+        assert.match(child.stderr, /critical-opus: model claude-opus-5-6; effort xhigh; attempts 1; fallback none\./);
       } finally {
         await cleanup(project);
       }

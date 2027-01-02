@@ -217,10 +217,11 @@ const { appendFileSync, readFileSync } = require('node:fs');
 if (process.argv[2] === '--version') { console.log('2.1.348 (Claude Code)'); process.exit(0); }
 const prompt = readFileSync(0, 'utf8');
 const effort = process.argv[process.argv.indexOf('--effort') + 1];
+const model = process.argv[process.argv.indexOf('--model') + 1];
 const source = readFileSync('packages/core/index.mjs', 'utf8');
 const log = ${JSON.stringify(reviews)};
 const calls = readFileSync(log, 'utf8').split('\\n').length - 1;
-appendFileSync(log, JSON.stringify({ prompt, cwd: process.cwd(), source, effort }) + '\\n');
+appendFileSync(log, JSON.stringify({ prompt, cwd: process.cwd(), source, effort, model }) + '\\n');
 const answer = (findings, notReported = []) => console.log(JSON.stringify({ type: 'result', is_error: false, total_cost_usd: 0.25,
   usage: { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 50 },
   structured_output: { verdict: findings.length ? 'REQUEST_CHANGES' : 'APPROVE', findings, notReported, checks: ['read the diff'], confirmedNoChanges: true } }));
@@ -427,9 +428,9 @@ test('ringi sabotage --review: a bug only in notReported is noticed, never found
 test('ringi sabotage --review-profiles: two profiles get the same bugs, the table and the JSON agree, the gates measure once, and a fallback is named', async () => {
   const { base, project, temporary, reviews, sabotage, terminal } = await createWorkspace({
     // economy (medium) always criticizes line 7; the first model of critical
-    // (high) is not available for the bug there, and its fallback finds it.
+    // is not available for the bug there, and its fallback finds it.
     reviewer: `const planted = source.includes('total > 1000');
-if (effort === 'high' && planted) { console.error('overloaded_error'); process.exit(1); }
+if (effort === 'high' && model === 'claude-opus-5-6' && planted) { console.error('overloaded_error'); process.exit(1); }
 answer(effort === 'medium' || planted ? [finding] : []);`,
   });
   try {
@@ -443,20 +444,20 @@ answer(effort === 'medium' || planted ? [finding] : []);`,
     const report = JSON.parse(child.stdout);
     assert.equal(report.status, 'COMPLETED');
     assert.equal(Object.hasOwn(report, 'review'), false);
-    const high = { model: 'claude-fable-5', effort: 'high', fallback: false };
-    const xhigh = { model: 'claude-opus-5', effort: 'xhigh', fallback: true };
+    const first = { model: 'claude-opus-5-6', effort: 'high', fallback: false };
+    const fallback = { model: 'claude-fable-5-2', effort: 'high', fallback: true };
     const usage = { costUsd: 0.75, inputTokens: 3330, outputTokens: 150 };
     assert.deepEqual(
       report.reviewProfiles.map(({ durationMs, ...entry }) => (assert.ok(durationMs > 0), entry)),
       [
         {
           profile: 'economy', result: 'completed', found: 0, noticed: 0, missed: 1, unclear: 1, unchangedFindings: 1,
-          answeredBy: [{ model: 'claude-opus-5', effort: 'medium', fallback: false, answers: 3 }],
+          answeredBy: [{ model: 'claude-opus-5-6', effort: 'medium', fallback: false, answers: 3 }],
           calls: 3, callsWithCost: 3, ...usage,
         },
         {
           profile: 'critical', result: 'completed', found: 1, noticed: 0, missed: 1, unclear: 0, unchangedFindings: 0,
-          answeredBy: [{ ...high, answers: 2 }, { ...xhigh, answers: 1 }],
+          answeredBy: [{ ...first, answers: 2 }, { ...fallback, answers: 1 }],
           calls: 4, callsWithCost: 3, ...usage,
         },
       ],
@@ -471,12 +472,16 @@ answer(effort === 'medium' || planted ? [finding] : []);`,
         [7, [['economy', 'unclear'], ['critical', 'found']]],
       ],
     );
-    assert.deepEqual(report.mutations[2].reviews[1].answeredBy, [xhigh]);
+    assert.deepEqual(report.mutations[2].reviews[1].answeredBy, [fallback]);
 
     const calls = (await readFile(reviews, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
     assert.deepEqual(
-      calls.map(({ effort }) => effort),
-      ['medium', 'medium', 'medium', 'high', 'high', 'high', 'xhigh'],
+      calls.map(({ model, effort }) => `${model} ${effort}`),
+      [
+        ...Array(3).fill('claude-opus-5-6 medium'),
+        ...Array(3).fill('claude-opus-5-6 high'),
+        'claude-fable-5-2 high',
+      ],
     );
     assert.equal(new Set(calls.map(({ source }) => source)).size, 3);
     assert.equal(new Set(calls.map(({ prompt }) => prompt)).size, 1);
@@ -485,7 +490,7 @@ answer(effort === 'medium' || planted ? [finding] : []);`,
     assert.equal(status, 0);
     assert.match(stdout, /^ {2}economy +0 of 2 +0 +1 +1 +1 .* 3 +0\.75 USD +3,330 in, 150 out$/m);
     assert.match(stdout, /^ {2}critical +1 of 2 +0 +1 +0 +0 .* 4 +0\.75 USD \(reported for 3 of them\) /m);
-    assert.match(stdout, /critical: found \(answered by the fallback claude-opus-5 xhigh\), HIGH: /);
+    assert.match(stdout, /critical: found \(answered by the fallback claude-fable-5-2 high\), HIGH: /);
     assert.doesNotMatch(stdout, /\bbest\b|false alarm/i);
     assert.deepEqual(await contents(project), before);
     assert.deepEqual(await leftovers(temporary), []);

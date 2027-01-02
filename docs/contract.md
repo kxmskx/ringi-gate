@@ -26,7 +26,10 @@ This is the contract of 2.0 (the changes from 1.x are in
   new situation, a ledger event type, a `stage` value, a field of an
   event's `data`. A new STOP code is not resumable unless the minor version
   that adds it lists it as resumable ([STOP codes](#stop-codes)) for its
-  new situation only.
+  new situation only. The default models and efforts of the built-in profiles
+  can also change in a minor version; a project that needs fixed ones sets them
+  in its profile ([`reviewer`](profile.md#reviewer),
+  [`implementer`](profile.md#implementer)).
 - **Patch**: fixes that keep every listed name and meaning. A fix may stop
   a run that a bug let through (fail-closed); such a stop uses an existing
   code.

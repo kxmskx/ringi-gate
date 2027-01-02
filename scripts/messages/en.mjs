@@ -13,7 +13,7 @@ export default Object.freeze({
   'provider.environmentChanged': 'the process environment differs from the core environment',
 
   'log.omitted': '…[log omitted: diagnostic limit exceeded]…',
-  'log.truncated': '…[log truncated: {bytes} bytes left out]…',
+  'log.truncated': '…[log truncated: about {bytes} bytes left out]…',
   'log.noOutput': '[no process output]',
   'log.saveFailed': 'Cannot save the bounded diagnostic log: {detail}',
   'log.implementerRound': 'IMPLEMENTER round {round}',

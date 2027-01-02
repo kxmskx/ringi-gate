@@ -31,7 +31,7 @@
       },
       "subtrees": {
         "constants": {
-          "sha256": "09e8c46c6a99f3dc2e54648ad71dc7d569599e87ef3fa6b000c492afb5ff4422"
+          "sha256": "a8e74fbbb716b2193be54dfa93f3aff53e0c02d3cf05b634b95fe3b3ab2a5e89"
         },
         "shape": {
           "sha256": "ee30680325560932b27c97532c9fc8dfea361ae5ea4a44b07f9ba2ae84082546"
@@ -205,7 +205,7 @@
           "--no-session-persistence",
           "--disable-slash-commands",
           "--model",
-          "claude-fable-5",
+          "claude-opus-5-6",
           "--effort",
           "high",
           "--permission-mode",
@@ -220,7 +220,7 @@
       },
       "subtrees": {
         "outputs": {
-          "sha256": "7f90ce7a625e1449e20a65da2ce381308c898b55c95422e19018ddc4dccd8bbf"
+          "sha256": "1e0db451a5081eada93f5cf4d71de263e2ce37bb35b4f2ee10d1413fff52e090"
         }
       }
     },
@@ -794,7 +794,7 @@
           "--no-session-persistence",
           "--disable-slash-commands",
           "--model",
-          "claude-fable-5",
+          "claude-opus-5-6",
           "--effort",
           "high",
           "--permission-mode",
@@ -810,14 +810,14 @@
       },
       "subtrees": {
         "call": {
-          "sha256": "ab511eead3d16c6a22b92d84b26a357b1961225b3fd826611f0abf88ec4b4ad7"
+          "sha256": "02d9fd9f9e891048bcd8e8536b2ffa33672d73399781265494add26fcf729305"
         },
         "outcome": {
           "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"
         }
       }
     },
-    "runClaudeReview 1 claude-fable-5/high": {
+    "runClaudeReview 1 claude-opus-5-6/high": {
       "header": {
         "program": "claude",
         "args": [
@@ -828,7 +828,7 @@
           "--no-session-persistence",
           "--disable-slash-commands",
           "--model",
-          "claude-fable-5",
+          "claude-opus-5-6",
           "--effort",
           "high",
           "--permission-mode",
@@ -844,14 +844,14 @@
       },
       "subtrees": {
         "call": {
-          "sha256": "ab511eead3d16c6a22b92d84b26a357b1961225b3fd826611f0abf88ec4b4ad7"
+          "sha256": "02d9fd9f9e891048bcd8e8536b2ffa33672d73399781265494add26fcf729305"
         },
         "outcome": {
           "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"
         }
       }
     },
-    "runClaudeReview 2 claude-opus-5/xhigh": {
+    "runClaudeReview 2 claude-fable-5-2/high": {
       "header": {
         "program": "claude",
         "args": [
@@ -862,7 +862,41 @@
           "--no-session-persistence",
           "--disable-slash-commands",
           "--model",
-          "claude-opus-5",
+          "claude-fable-5-2",
+          "--effort",
+          "high",
+          "--permission-mode",
+          "dontAsk",
+          "--tools",
+          "Read,Glob,Grep",
+          "--output-format",
+          "json",
+          "--json-schema",
+          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (1476 znaków)"
+        ],
+        "cwd": "<repo>"
+      },
+      "subtrees": {
+        "call": {
+          "sha256": "6e1f28ab55404b52dedca639dba9d290723cd8aab4aad7b630a5c13430995e23"
+        },
+        "outcome": {
+          "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"
+        }
+      }
+    },
+    "runClaudeReview 3 claude-opus-5-6/xhigh": {
+      "header": {
+        "program": "claude",
+        "args": [
+          "-p",
+          "--safe-mode",
+          "--restricted",
+          "--strict-mcp-config",
+          "--no-session-persistence",
+          "--disable-slash-commands",
+          "--model",
+          "claude-opus-5-6",
           "--effort",
           "xhigh",
           "--permission-mode",
@@ -878,14 +912,14 @@
       },
       "subtrees": {
         "call": {
-          "sha256": "d8908674ee943e012e907fbcc3124764d7fbc682af8f83afa60cc3b057059bac"
+          "sha256": "a64bb0739b26d53b43bbbb4bd19e684a1c9f10114eb584e9a3be3c707ebdafa5"
         },
         "outcome": {
           "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"
         }
       }
     },
-    "runClaudeReview 3 claude-opus-5/xhigh": {
+    "runClaudeReview 4 claude-opus-5-6/high": {
       "header": {
         "program": "claude",
         "args": [
@@ -896,41 +930,7 @@
           "--no-session-persistence",
           "--disable-slash-commands",
           "--model",
-          "claude-opus-5",
-          "--effort",
-          "xhigh",
-          "--permission-mode",
-          "dontAsk",
-          "--tools",
-          "Read,Glob,Grep",
-          "--output-format",
-          "json",
-          "--json-schema",
-          "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"v… (1476 znaków)"
-        ],
-        "cwd": "<repo>"
-      },
-      "subtrees": {
-        "call": {
-          "sha256": "d8908674ee943e012e907fbcc3124764d7fbc682af8f83afa60cc3b057059bac"
-        },
-        "outcome": {
-          "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"
-        }
-      }
-    },
-    "runClaudeReview 4 claude-opus-5/high": {
-      "header": {
-        "program": "claude",
-        "args": [
-          "-p",
-          "--safe-mode",
-          "--restricted",
-          "--strict-mcp-config",
-          "--no-session-persistence",
-          "--disable-slash-commands",
-          "--model",
-          "claude-opus-5",
+          "claude-opus-5-6",
           "--effort",
           "high",
           "--permission-mode",
@@ -946,14 +946,14 @@
       },
       "subtrees": {
         "call": {
-          "sha256": "efe191b425fa3f820bce608b45168265e9207eefad132c0b973e92d74a49a7f9"
+          "sha256": "02d9fd9f9e891048bcd8e8536b2ffa33672d73399781265494add26fcf729305"
         },
         "outcome": {
           "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"
         }
       }
     },
-    "runClaudeReview 5 claude-opus-5/medium": {
+    "runClaudeReview 5 claude-opus-5-6/medium": {
       "header": {
         "program": "claude",
         "args": [
@@ -964,7 +964,7 @@
           "--no-session-persistence",
           "--disable-slash-commands",
           "--model",
-          "claude-opus-5",
+          "claude-opus-5-6",
           "--effort",
           "medium",
           "--permission-mode",
@@ -980,7 +980,7 @@
       },
       "subtrees": {
         "call": {
-          "sha256": "422dc5137577a9af62364f0338ab4b67ae16caa090860864c87e3b11892dad09"
+          "sha256": "91a23cad33b0c32ba59b849e8d7c13ccc399479a965c9653498813bfd588f05b"
         },
         "outcome": {
           "sha256": "462b2ffb6528f396029194a6d04f9babe68c3125d2f82145cc6cd2aada55a1c6"

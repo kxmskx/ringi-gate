@@ -110,10 +110,10 @@ export const PROFILE = {
     profiles: {
       // The fallback profile has exactly two attempts; others have one.
       critical: [
-        { model: 'claude-fable-5', effort: 'high' },
-        { model: 'claude-opus-5', effort: 'xhigh' },
+        { model: 'claude-opus-5-6', effort: 'high' },
+        { model: 'claude-fable-5-2', effort: 'high' },
       ],
-      standard: [{ model: 'claude-opus-5', effort: 'high' }],
+      standard: [{ model: 'claude-opus-5-6', effort: 'high' }],
     },
     defaultProfile: 'standard',
     fallbackProfile: 'critical',

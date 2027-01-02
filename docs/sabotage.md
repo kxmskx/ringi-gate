@@ -231,31 +231,31 @@ rate:
 results side by side (the numbers of this example are made up):
 
 ```sh
-ringi sabotage tasks/shipping.md --review 2 --review-profiles standard,critical
+ringi sabotage tasks/shipping.md --review 2 --review-profiles economy,critical
 ```
 
 ```text
 Review: 2 review profiles got the same 2 of the 3 that survived, one at a time
 
   profile   found   noticed  missed  unclear  unchanged  model time  calls  cost                               tokens
-  standard  1 of 2  0        1       0        2          4 min       3      1.12 USD                           412,000 in, 9,800 out
+  economy   1 of 2  0        1       0        2          4 min       3      1.12 USD                           412,000 in, 9,800 out
   critical  2 of 2  0        0       0        1          7 min       4      2.95 USD (reported for 3 of them)  530,000 in, 16,400 out
 
   unchanged: findings on the unchanged version, without a planted bug; they can be right
-  standard: answered by claude-opus-5 high (3)
-  critical: answered by claude-fable-5 high (2), the fallback claude-opus-5 xhigh (1)
+  economy: answered by claude-opus-5-6 medium (3)
+  critical: answered by claude-opus-5-6 high (2), the fallback claude-fable-5-2 high (1)
 
 The same bugs for every profile:
   packages/core/src/index.mjs:9  boundary
     - if (total >= threshold && !express) return 0;
     + if (total > threshold && !express) return 0;
-    standard: missed
+    economy: missed
     critical: found, HIGH: An order of exactly the threshold pays for shipping.
   packages/core/src/index.mjs:14  guard
     - if (!Array.isArray(order.items)) {
     + if (false) {
-    standard: found, HIGH: An order without a list of items throws a TypeError.
-    critical: found (answered by the fallback claude-opus-5 xhigh), HIGH: Items are not checked any more.
+    economy: found, HIGH: An order without a list of items throws a TypeError.
+    critical: found (answered by the fallback claude-fable-5-2 high), HIGH: Items are not checked any more.
 
 2 bugs: a small sample. Another review, or other bugs, can give other numbers.
 ```

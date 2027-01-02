@@ -13,7 +13,7 @@ export default Object.freeze({
   'provider.environmentChanged': 'środowisko procesu różni się od środowiska rdzenia',
 
   'log.omitted': '…[log pominięty: przekroczono limit diagnostyczny]…',
-  'log.truncated': '…[log obcięty: pominięto {bytes} B]…',
+  'log.truncated': '…[log obcięty: pominięto około {bytes} B]…',
   'log.noOutput': '[brak wyjścia procesu]',
   'log.saveFailed': 'Nie można zapisać ograniczonego logu diagnostycznego: {detail}',
   'log.implementerRound': 'WYKONAWCA runda {round}',

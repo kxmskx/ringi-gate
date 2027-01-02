@@ -331,7 +331,7 @@ test('ringi hook: the failure at the end of a long gate output reaches the agent
       // Claude Code cuts a text over 10,000 characters.
       assert.ok(block.reason.length < 9_500);
       assert.match(block.reason, /^\| ok 0$/m);
-      assert.match(block.reason, /^\| …\[log truncated: \d{6} bytes left out\]…$/m);
+      assert.match(block.reason, /^\| …\[log truncated: about \d{6} bytes left out\]…$/m);
       assert.match(block.reason, /^\| ok 19999\n\| not ok: the last test\n\| Ringi: APPROVE$/m);
       assert.match(block.reason, /^\| a warning on stderr$/m);
       assert.match(block.reason, /^Log: .*gate-\d\d\.log$/m);
@@ -383,7 +383,7 @@ test('ringi hook: a message too long for the host is cut in the middle: its firs
       const text = await deliver();
       assert.ok(text.length > 9_000 && text.length <= 9_500, String(text.length));
       assert.match(text, /^Ringi: NEEDS YOU\nSubagent /);
-      assert.match(text, /^…\[log truncated: \d+ bytes left out\]…\n… \(cut; the reports are in \.agent-review-loop\/runs\/\)$/m);
+      assert.match(text, /^…\[log truncated: about \d+ bytes left out\]…\n… \(cut; the reports are in \.agent-review-loop\/runs\/\)$/m);
       assert.match(text, /^Checked state: fingerprint [0-9a-f]{12} of /m);
       assert.match(text, /\nThis is not an approval: a person decides\. Show the findings to the user\.$/);
     }

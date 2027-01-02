@@ -5,8 +5,61 @@ is tagged `v<version>` and published to npm as `ringi-gate`. Version 0.1.0
 is published by hand, without provenance; later versions are published by
 `.github/workflows/release.yml`.
 
-## Unreleased
+## 2.8.0 — 2027-01-02
 
+A run that was stopped under 2.7.1 cannot be continued with `--resume` in 2.8.0, as
+with every new version: start it again.
+
+- **New default models for the `claude` reviewer.** After the update they also apply to
+  existing projects whose profile has no `reviewer` section of its own. A profile that
+  names its models keeps them.
+
+  | Review profile | Until now | 2.8.0 |
+  | --- | --- | --- |
+  | `critical` (the default) | `claude-fable-5` `high`, fallback `claude-opus-5` `xhigh` | `claude-opus-5-6` `high`, fallback `claude-fable-5-2` `high` |
+  | `critical-opus` | `claude-opus-5` `xhigh` | `claude-opus-5-6` `xhigh` |
+  | `standard` | `claude-opus-5` `high` | `claude-opus-5-6` `high` |
+  | `economy` | `claude-opus-5` `medium` | `claude-opus-5-6` `medium` |
+
+  - We planted 12 bugs in two changes. Each model reviewed both changes with the effort
+    `high`: the two new ones twice, `claude-fable-5` once. `claude-opus-5-6` found 21 of
+    24 (4 reviews for 3.15 USD, 133 seconds each on average), `claude-fable-5-2` 20 of 24
+    (4 reviews for 8.95 USD, 373 seconds) and `claude-fable-5` 9 of 12 (2 reviews for
+    7.75 USD, 598 seconds). None of them reported a problem that was not there.
+  - This is a small sample from one repository, and `claude-fable-5` had only half as
+    many reviews as the others. Your changes can give other numbers.
+  - We did not measure `critical-opus` with `xhigh`. It moves to the successor of the
+    same model.
+  - `standard` is now the same as `critical` without the fallback.
+  - To keep the old models, add this section to `PROFILE` in `ringi.config.mjs` and
+    commit the file:
+
+    ```js
+    reviewer: {
+      provider: 'claude',
+      profiles: {
+        critical: [
+          { model: 'claude-fable-5', effort: 'high' },
+          { model: 'claude-opus-5', effort: 'xhigh' },
+        ],
+        'critical-opus': [{ model: 'claude-opus-5', effort: 'xhigh' }],
+        standard: [{ model: 'claude-opus-5', effort: 'high' }],
+        economy: [{ model: 'claude-opus-5', effort: 'medium' }],
+      },
+      defaultProfile: 'critical',
+      fallbackProfile: 'critical',
+    },
+    ```
+
+  - [docs/contract.md](docs/contract.md) now says that the default models and efforts
+    can change in a minor version.
+- **Fixed: the fallback model now also starts when Claude Code says that the model does
+  not exist or that your account has no access to it.** Until now Ringi did not
+  recognize this message (recorded with Claude Code 2.1.355), and the review failed.
+- Fixed: when a long gate output was cut, the number of left-out bytes could be wrong,
+  and even negative when the output was not valid UTF-8. It is now never negative and
+  never more than the whole output. It is not always exact, so the marker says "about":
+  `…[log truncated: about 163101 bytes left out]…`.
 - **With a Claude subscription, the `claude` reviewer now keeps its prompt cache for 5
   minutes instead of 1 hour.** Writing to the 5-minute cache costs less by Anthropic's
   price list (1.25 times the input price instead of 2 times), and each read renews the
@@ -14,9 +67,10 @@ is published by hand, without provenance; later versions are published by
   written again.
   - Nothing changes with an API key, or with usage credits beyond the plan's limits: 5
     minutes is already the default there.
-  - We measured it with the effort `medium`, where no step took that long, and not with
-    `high` or `xhigh` on large changes. We did not measure how it changes the use of a
-    subscription's limits.
+  - In our reviews with the effort `high` the longest step took less than 5 minutes with
+    both new default models, and 6 minutes in one review with `claude-fable-5`. With
+    `medium` no step took 5 minutes. We did not measure `xhigh`, or how the change
+    affects the use of a subscription's limits.
   - Ringi sets `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` only for the reviewer's process. The
     writer and your Claude Code settings do not change. It needs Claude Code 2.1.242 or
     newer; older versions ignore it.
